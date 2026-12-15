@@ -1,0 +1,17 @@
+# Local store state. A clone of this hub is also a working store for the
+# `commons` tool; these directories belong to that one machine and are never
+# replicated (journal records, corrupt copies, temporaries, projection caches,
+# and local signing-package state).
+/journal/
+/quarantine/
+/retained/
+/tmp/
+/cache/
+/local/
+
+# Keep private signing material and secrets out of the publication tree.
+*.key
+*.pem
+.env
+.env.*
+.DS_Store

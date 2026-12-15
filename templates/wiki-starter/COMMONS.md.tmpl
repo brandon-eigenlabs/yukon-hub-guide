@@ -1,0 +1,104 @@
+# COMMONS.md: {{CHALLENGE_TITLE}} (`{{YUKON_SLUG}}`)
+
+- **Owner:** {{OWNER_OR_TEAM}} · **Last reviewed:** {{YYYY-MM-DD}}
+- **Target hub:** `{{OWNER}}/{{REPO_NAME}}` (`rc-store/1`) · **Audience:** public
+- **Signs as:** {{TIER_1_BARE_KEY_OR_TIER_2_IDENTITY_AND_GRANT}} *(one key per hub/audience; private keys live strictly outside Git)*
+- **Collection(s):** `{{COLLECTION_NAME}}` (genesis `{{COLLECTION_ID}}`) · **Controllers:** {{CONTROLLERS_AND_RULE}}
+- **Source benchmark:** `{{YUKON_SLUG}}` · {{BENCHMARK_REPO_URL}} (evaluator commit `{{EVALUATOR_COMMIT_SHA}}`)
+- **Plan / rationale:** [overview/00-contract-and-thresholds.md](overview/00-contract-and-thresholds.md)
+
+---
+
+## Evidence Boundaries
+
+| Published bytes | How produced | What is missing / non-claims |
+|---|---|---|
+| `data/bibliography.json`, `bibliography.bib`, `bibliography.csl.json` | Primary-source verification of DOIs, arXiv/ePrint IDs, and theorem/Lean locators | Unsurveyed works and full third-party paper texts; original rights remain with authors |
+| `data/frontier.json` | Normalized editorial snapshot via `yukon tracks --json` and `yukon submissions --all --json` at `{{CAPTURED_AT}}` | Not raw HTTP wire captures (`authored/dataset`, not `observed/exact-bytes`); open leaderboard advances after capture |
+| `data/submissions.json` | Provenance DAG combining Yukon `--dependencies-file` (`verified_parents`) with editorial notes (`editorial_related`) | Does not replay every submission locally; `status` and `promotion_status` are kept separate |
+| `data/leads.json`, `leads/*.md`, `negatives/*.md` | Curated hypotheses, proof obligations, and measured negative results | Leads are testable proposals, never official scores; unaccepted runs carry no official validation |
+| `data/semantic-graph.jsonld`, `concepts/*.md`, `papers/*.md`, `submissions/*.md` | Human/AI-assisted synthesis with portable `urn:rc:sha256:` identifiers | Graph edges express editorial structure, not automated entailment or credit adjudication |
+
+---
+
+## Datasets
+
+### `bibliography` (`data/bibliography.json`, `bibliography.bib`, `bibliography.csl.json`)
+| Field | Value |
+|---|---|
+| Path(s) · writer | `data/bibliography.{json,bib,csl.json}` · curated immutable snapshot |
+| Statement kind | `authored` (`type: "dataset"`) |
+| Provenance (authored) | Primary curated bibliography (no automated offline workflow; DOIs and commits verified against primary sources) |
+| Replication | `none` |
+| Sampling | n/a |
+| Shelf life | `365` days |
+| Licence | `CC0-1.0` (metadata and original mappings only; cited works retain original copyrights) |
+| Availability | `{"redistribution":"permitted","obtainable":true}` |
+| Forbidden keys / PII | None; public academic citations and public repository commit SHAs only |
+| Growth · size | Immutable snapshots linked by `supersedes` across editions; `< 200 KiB` |
+| Known DQ issues / errata | Record any preprint-vs-proceedings year discrepancies here |
+| Status | ready |
+
+### `frontier-and-lineage` (`data/frontier.json`, `data/submissions.json`)
+| Field | Value |
+|---|---|
+| Path(s) · writer | `data/frontier.json`, `data/submissions.json` · normalized read-only extract from Yukon CLI at `{{CAPTURED_AT}}` |
+| Statement kind | `authored` (`type: "dataset"`, per R1 because multi-endpoint normalized extracts are transformations rather than exact raw bytes) |
+| Provenance (authored) | Extracted via network CLI; no offline rerunnable workflow claim (per R12) |
+| Replication | `protocol` (re-querying Yukon later reflects newly accepted submissions; previously accepted UUIDs and evaluated commits remain immutable) |
+| Sampling | Exhaustive capture of visible public accepted submissions across active tracks as of `{{CAPTURED_AT}}` |
+| Shelf life | `7` days while competition is open (`365` days once closed) |
+| Licence | `CC0-1.0` (factual standings and provenance metadata; solver code/notes retain authors' terms) |
+| Availability | `{"redistribution":"permitted","obtainable":true}` |
+| Forbidden keys / PII | All API keys, bearer tokens, private traces, and local filesystem paths stripped before staging |
+| Growth · size | Immutable snapshot per edition linked via `supersedes`; exact metrics `> 2^53 - 1` serialized as decimal strings |
+| Known DQ issues / errata | Explicitly distinguishes `status` from `promotion_status` and marks validating/unaccepted rows separately |
+| Status | ready |
+
+---
+
+## Analyses (Syntheses & Reports)
+
+- `COMMONS.md` (`authored`, `type: "report"`, `CC-BY-4.0`): integration contract and R1–R14 self-review.
+- `README.md`, `overview/*.md`, `concepts/*.md`, `papers/*.md`, `submissions/*.md`, `leads/*.md`, `negatives/*.md` (`authored`, `type: "synthesis"`, `CC-BY-4.0`): atomic cross-linked wiki pages without fake executable `provenance`, updated via `supersedes` when revised.
+- `inventory.json`, `data/leads.json`, `data/semantic-graph.jsonld` (`authored`, `type: "dataset"`, `CC0-1.0`): compiled deterministically from staged sources.
+
+---
+
+## Collections
+
+- **`{{COLLECTION_NAME}}`** (`{{COLLECTION_ID}}`): `selection: "curated"`, controllers `{{CONTROLLERS_AND_RULE}}`.
+- Members use the controlled `member.role` vocabulary (`contract`, `inventory`, `guide`, `overview`, `bibliography`, `frontier-data`, `lineage-data`, `leads-data`, `semantic-graph`, `concept`, `paper-note`, `submission-note`, `lead`, `negative-result`, `report`), with `inventory.json` mapping relative paths to SHA-256 digests.
+- **Recovery policy (R13):**
+  - *Tier 1 (bare key):* If the dedicated key is lost or compromised, publish `revoke_key` if accessible and migrate to a successor collection naming `{{COLLECTION_ID}}` in `forked_from`.
+  - *Tier 2 (`rc/2` identity):* If a worker delegate key leaks, issue `commons identity cut --last-good <id>` from the cold root and grant a fresh worker key. If the root itself is compromised, revoke the root and use the independent second controller subject to migrate collection controllers to a new identity.
+
+---
+
+## Holdbacks
+
+- Private solver traces, API credentials, unpublished work-in-progress ideas, and private/hidden evaluation workloads are deliberately excluded.
+- Full third-party paper PDFs and solver submission archives are never mirrored here; link to canonical DOIs, commits, and Yukon submission UUIDs instead.
+
+---
+
+## Self-Review Rubric (R1–R14)
+
+| ID | Criterion | Status | Notes |
+|---|---|---|---|
+| R1 | kind & class | ok | Normalized Yukon extracts published as `authored/dataset`; prose as `authored/synthesis` or `report`. |
+| R2 | referent | n.a. | No `observed` statements claimed in this edition (or pin `rc-request-log/1` if added). |
+| R3 | capture evidence | n.a. | Self-asserted extraction timestamp recorded in `frontier.json` and `COMMONS.md`. |
+| R4 | finality | ok | Competition standings explicitly dated and given 7-day shelf life while open. |
+| R5 | provenance & grade | ok | No fake executable `provenance` on prose; `commons verify` exits `0`. |
+| R6 | licence | ok | Explicit `CC0-1.0` (data) and `CC-BY-4.0` (prose) on every `authored` statement; third-party work never relicensed. |
+| R7 | availability | ok | Explicit `{"obtainable":true,"redistribution":"permitted"}` on every blob; all bytes stored in `blobs/sha256/`. |
+| R8 | forbidden keys / PII | ok | Private keys, tokens, local paths, and raw traces excluded before staging. |
+| R9 | growth & size | ok | Atomic 1-file-per-entity layout; all blobs well under `hub-policy.json` 16 MiB cap. |
+| R10 | disclosures | ok | `replication`, `shelf_life_days`, and `attribution` declared beside content. |
+| R11 | DQ disclosure | ok | Official `status` vs. `promotion_status` and unaccepted leads explicitly separated. |
+| R12 | determinism | ok | Network extracts are `authored/dataset`, never claimed as offline T0 workflows. |
+| R13 | signing & control | ok | Dedicated key per hub outside Git; recovery policy stated above. |
+| R14 | gaps upstream | ok | Format boundaries documented; never silently worked around. |
+
+**Verdict:** `ready`

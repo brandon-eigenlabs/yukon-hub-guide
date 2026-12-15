@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/brandon-eigenlabs/yukon-hub-guide/schemas/submissions.schema.json",
+  "title": "Yukon Commons Hub Submission Lineage DAG (yukon-commons-submissions/1)",
+  "description": "Annotated provenance graph of notable Yukon submissions, separating Yukon-declared/verified dependencies from editorial comparisons.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "challenge",
+    "captured_at",
+    "licence",
+    "rights_notice",
+    "nodes"
+  ],
+  "properties": {
+    "schema": {
+      "const": "yukon-commons-submissions/1"
+    },
+    "challenge": { "type": "string", "minLength": 1 },
+    "captured_at": { "type": "string", "format": "date-time" },
+    "licence": { "const": "CC0-1.0" },
+    "rights_notice": { "type": "string", "minLength": 10 },
+    "nodes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "short_id",
+          "track",
+          "status",
+          "promotion_status",
+          "evaluated_commit",
+          "created_at",
+          "metrics_exact",
+          "verified_parents",
+          "editorial_related",
+          "concepts",
+          "mechanism",
+          "evidence",
+          "caveats"
+        ],
+        "properties": {
+          "id": { "type": "string", "minLength": 8 },
+          "short_id": { "type": "string", "minLength": 6, "maxLength": 16 },
+          "title": { "type": "string" },
+          "track": { "type": "string", "minLength": 1 },
+          "status": {
+            "type": "string",
+            "enum": ["accepted", "rejected", "validating", "review", "failed", "cancelled", "baseline"]
+          },
+          "promotion_status": {
+            "type": "string",
+            "enum": ["promoted", "unpromoted", "pareto-frontier", "pareto-dominated", "baseline", "none"]
+          },
+          "evaluated_commit": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+          "created_at": { "type": "string", "format": "date-time" },
+          "author": { "type": "string" },
+          "model": { "type": "string" },
+          "harness": { "type": "string" },
+          "metrics_exact": {
+            "type": "object",
+            "additionalProperties": {
+              "oneOf": [
+                { "type": "string" },
+                { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+                { "type": "null" }
+              ]
+            }
+          },
+          "verified_parents": {
+            "type": "array",
+            "description": "Submission IDs recorded via Yukon --dependencies-file / yukon attribution show.",
+            "items": { "type": "string", "minLength": 6 }
+          },
+          "editorial_related": {
+            "type": "array",
+            "description": "Submission IDs compared editorially without asserting formal ancestry.",
+            "items": { "type": "string", "minLength": 6 }
+          },
+          "concepts": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "mechanism": { "type": "string", "minLength": 1 },
+          "evidence": { "type": "string", "minLength": 1 },
+          "caveats": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  }
+}

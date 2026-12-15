@@ -1,0 +1,25 @@
+## Change Surface (Check Exactly One — H-32)
+
+- [ ] **Data surface only** (`blobs/sha256/*` and `statements/*/*` only)
+- [ ] **Control plane only** (`README.md`, `hub-policy.json`, `.github/`, `docs/`, etc. — zero data paths)
+
+## Summary
+
+- Affected edition / collection ID:
+- Source Yukon challenge / track / snapshot timestamp (UTC):
+
+## Verification Checklist
+
+### For Data Surface PRs
+- [ ] Private signing key lives outside all Git repositories (`~/.commons-keys/`).
+- [ ] Every new `authored` statement explicitly declares `--type`, `--media-type`, SPDX `--licence` (`CC0-1.0` or `CC-BY-4.0`), and `--availability`.
+- [ ] No secrets, private local paths, or unattributed third-party full texts are included.
+- [ ] `commons fsck` passes cleanly.
+- [ ] `commons hub check --base origin/<store-branch>` exits `0` with zero `unreferenced`, `FORK`, or `detached` labels.
+- [ ] Exact integer/rational metrics above `2^53 - 1` are serialized as decimal strings.
+
+### For Control Plane PRs
+- [ ] Zero changes under `blobs/` or `statements/`.
+- [ ] All GitHub Actions and `TOOL_REF` remain pinned by 40-character commit SHA.
+- [ ] `hub-policy.json` retains explicit `limits.blob_bytes` (<= 100 MiB) and fail-closed checks.
+- [ ] `commons hub check --base origin/<store-branch>` exits `0` with only expected H-33 control-plane paths.

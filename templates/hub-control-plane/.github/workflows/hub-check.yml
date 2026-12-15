@@ -1,0 +1,143 @@
+name: hub-check
+# Gate every change to this hub with `commons hub check`.
+# Hardened against research-commons#318 (fail-silent next push + force-push audit
+# fallback) and research-commons#321 (strict curated-hub label enforcement):
+# - pull_request_target ensures the workflow always comes from the base branch.
+# - The PR head is checked out as DATA only; `commons` is built from a pinned
+#   upstream commit BEFORE the hub tree is checked out.
+# - No credentials persisted; no Actions cache.
+# - Unreachable non-zero $BASE fails closed (exit 2) instead of falling back to
+#   Audit mode (no --base).
+# - Curated label gate fails loudly on accidental unreferenced blobs, log FORKs,
+#   detached statements, or denied/unknown rc/2 identity actors.
+on:
+  pull_request_target:
+    branches: [main, next]
+  push:
+    branches: [main, next]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hub-check-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Full 40-char commit SHA of research-common/research-commons (next, v1.0.0-rc.1+)
+      TOOL_REF: "60eab7694d0139f4589a48de874fce1e8c75d974"
+      # Comma-separated labels treated as hard CI failures for this curated hub.
+      # Set empty ("") only if this hub intentionally accepts unreferenced/forked intake.
+      STRICT_FAIL_LABELS: "unreferenced,FORK,detached"
+    steps:
+      - name: validate tool pin
+        run: |
+          if [ "$TOOL_REF" = "0000000000000000000000000000000000000000" ]; then
+            echo "::error::hub-check.yml still pins a placeholder TOOL_REF."
+            exit 1
+          fi
+          case "$TOOL_REF" in
+            *[!0-9a-f]*|"") echo "::error::TOOL_REF must be a lowercase 40-hex commit SHA"; exit 1 ;;
+          esac
+          [ "${#TOOL_REF}" -eq 40 ] || { echo "::error::TOOL_REF must be 40 hex characters"; exit 1; }
+
+      - name: checkout research-commons tool (pinned)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: research-common/research-commons
+          ref: ${{ env.TOOL_REF }}
+          path: tool
+          persist-credentials: false
+
+      - name: set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: tool/go.mod
+          cache: false
+
+      - name: build commons binary
+        working-directory: tool
+        env:
+          CGO_ENABLED: "0"
+          GOFLAGS: -mod=readonly
+        run: |
+          go build -trimpath -o "$RUNNER_TEMP/commons" ./cmd/commons
+          echo "tool $(git rev-parse HEAD)"
+          "$RUNNER_TEMP/commons" --version
+
+      - name: checkout hub (PR head as DATA only)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: hub
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: run commons hub check (fail-closed base + strict curated label gate)
+        working-directory: hub
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          CREATED: ${{ github.event.created }}
+        run: |
+          set -euo pipefail
+          ZERO="0000000000000000000000000000000000000000"
+          ARGS=()
+
+          if [ "$EVENT" = "pull_request_target" ]; then
+            if [ -z "$BASE" ] || [ "$BASE" = "$ZERO" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+              echo "::error::PR base commit '$BASE' is unavailable; refusing to evaluate PR under its own hub-policy.json (H-12)."
+              exit 2
+            fi
+            ARGS=(--base "$BASE")
+          elif [ "$EVENT" = "push" ]; then
+            if [ -n "$BASE" ] && [ "$BASE" != "$ZERO" ]; then
+              if ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+                echo "::error::Push base commit '$BASE' is unreachable (possible force-push); refusing Audit-mode fallback (research-commons#318)."
+                exit 2
+              fi
+              ARGS=(--base "$BASE")
+            elif [ "$CREATED" != "true" ]; then
+              echo "::error::Push has zero/empty base without github.event.created=true; refusing Audit-mode fallback."
+              exit 2
+            fi
+          else
+            echo "::error::Unsupported trigger event '$EVENT'."
+            exit 2
+          fi
+
+          # Emit human report to logs and JSON report for strict label auditing.
+          set +e
+          "$RUNNER_TEMP/commons" hub check "${ARGS[@]}"
+          HUMAN_RC=$?
+          "$RUNNER_TEMP/commons" hub check "${ARGS[@]}" --json > "$RUNNER_TEMP/hub-check.json"
+          JSON_RC=$?
+          set -e
+
+          if [ "$HUMAN_RC" -ne 0 ] || [ "$JSON_RC" -ne 0 ]; then
+            echo "::error::commons hub check failed (human exit=$HUMAN_RC, json exit=$JSON_RC)."
+            exit "${JSON_RC:-$HUMAN_RC}"
+          fi
+
+          if [ -n "$STRICT_FAIL_LABELS" ]; then
+            BAD=$(jq -r --arg labels "$STRICT_FAIL_LABELS" '
+              ($labels | split(",")) as $ban |
+              [(.objects // [])[] |
+                select(
+                  ((.labels // []) | any(. as $l | $ban | index($l) != null))
+                  or
+                  (.actor != null and (.actor.state == "denied" or .actor.state == "unknown"))
+                ) |
+                "\(.path): labels=\(.labels // []) actor=\(.actor.state // "none")"
+              ] | join("\n")
+            ' "$RUNNER_TEMP/hub-check.json")
+            if [ -n "$BAD" ]; then
+              echo "::error::Curated hub strict label gate tripped:"
+              printf '%s\n' "$BAD"
+              exit 1
+            fi
+          fi

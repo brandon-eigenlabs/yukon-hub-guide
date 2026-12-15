@@ -1,0 +1,133 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/brandon-eigenlabs/yukon-hub-guide/schemas/inventory.schema.json",
+  "title": "Yukon Commons Hub Signed Inventory (yukon-commons-inventory/1)",
+  "description": "Bijective mapping from human-readable wiki paths to content-addressed SHA-256 digests, semantic edition member roles, rc/1 authored types, media types, and SPDX licences. Excludes inventory.json itself to avoid circular hashing; the signed collection edition includes inventory.json (role: 'inventory') plus every entry in files[].",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "collection",
+    "challenge",
+    "tag",
+    "captured_at",
+    "self_role",
+    "files"
+  ],
+  "properties": {
+    "schema": {
+      "const": "yukon-commons-inventory/1"
+    },
+    "collection": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "64-char lowercase hex genesis statement ID of the curated Research Commons collection."
+    },
+    "challenge": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Canonical Yukon challenge slug (<setter>/<challenge> or <setter>/<challenge>/<track>)."
+    },
+    "tag": {
+      "type": "string",
+      "pattern": "^edition-[0-9]{3,}$",
+      "description": "Paired edition tag name (e.g., edition-001)."
+    },
+    "captured_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "RFC 3339 UTC timestamp when this edition snapshot was compiled."
+    },
+    "self_role": {
+      "const": "inventory"
+    },
+    "prev_edition": {
+      "type": ["string", "null"],
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "Optional predecessor edition ID (or collection genesis ID for edition-001)."
+    },
+    "files": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "content",
+          "size",
+          "role",
+          "type",
+          "media_type",
+          "licence",
+          "title"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "pattern": "^(?!/)(?!.*\\.\\.)(?!.*\\\\)(?!\\.git(?:/|$))[A-Za-z0-9._/-]+$",
+            "description": "Normalized relative POSIX path on the orphan wiki branch."
+          },
+          "content": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "contract",
+              "inventory",
+              "guide",
+              "overview",
+              "bibliography",
+              "frontier-data",
+              "lineage-data",
+              "leads-data",
+              "semantic-graph",
+              "concept",
+              "paper-note",
+              "submission-note",
+              "lead",
+              "negative-result",
+              "report"
+            ]
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "dataset",
+              "workflow",
+              "skill",
+              "synthesis",
+              "report",
+              "other"
+            ]
+          },
+          "media_type": {
+            "type": "string",
+            "minLength": 3
+          },
+          "licence": {
+            "type": "string",
+            "minLength": 2,
+            "description": "SPDX licence expression (typically CC0-1.0 for data, CC-BY-4.0 for prose)."
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "supersedes": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "description": "Prior edition's content digest for this logical path when modified."
+          }
+        }
+      }
+    }
+  }
+}

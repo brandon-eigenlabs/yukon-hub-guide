@@ -1,0 +1,130 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/brandon-eigenlabs/yukon-hub-guide/schemas/bibliography.schema.json",
+  "title": "Yukon Commons Hub Bibliography (yukon-commons-bibliography/1)",
+  "description": "Structured annotated bibliography pairing verified primary-source identifiers with exact theorem/Lean locators and applicability to a Yukon competition contract.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "challenge",
+    "as_of",
+    "licence",
+    "rights_notice",
+    "entries"
+  ],
+  "properties": {
+    "schema": {
+      "const": "yukon-commons-bibliography/1"
+    },
+    "challenge": {
+      "type": "string",
+      "minLength": 1
+    },
+    "as_of": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}:[0-9]{2}Z)?$"
+    },
+    "licence": {
+      "const": "CC0-1.0"
+    },
+    "rights_notice": {
+      "type": "string",
+      "minLength": 10
+    },
+    "domains": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "name"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "name": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "entries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "title",
+          "authors",
+          "year",
+          "venue",
+          "identifiers",
+          "locators",
+          "transfer_status",
+          "concepts",
+          "relevance",
+          "limitations"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+            "description": "Stable citation key matching BibTeX/CSL-JSON id and papers/<id>.md."
+          },
+          "title": { "type": "string", "minLength": 1 },
+          "authors": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "year": {
+            "type": "integer",
+            "minimum": 1800,
+            "maximum": 2100
+          },
+          "venue": { "type": "string", "minLength": 1 },
+          "domain": { "type": "string" },
+          "identifiers": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "doi": { "type": "string" },
+              "arxiv": { "type": "string" },
+              "eprint": { "type": "string" },
+              "hal": { "type": "string" },
+              "url": { "type": "string", "format": "uri" },
+              "commit": { "type": "string", "pattern": "^[0-9a-f]{40}$" }
+            }
+          },
+          "locators": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["location", "claim"],
+              "properties": {
+                "location": { "type": "string", "minLength": 1 },
+                "claim": { "type": "string", "minLength": 1 }
+              }
+            }
+          },
+          "transfer_status": {
+            "type": "string",
+            "enum": [
+              "deployed",
+              "foundational",
+              "positive-lead",
+              "refuted-negative",
+              "surpassed",
+              "context-only"
+            ]
+          },
+          "concepts": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "relevance": { "type": "string", "minLength": 1 },
+          "limitations": { "type": "string", "minLength": 1 },
+          "verified_at": { "type": "string" }
+        }
+      }
+    }
+  }
+}
