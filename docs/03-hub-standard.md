@@ -152,6 +152,32 @@ Allowed `status` values: `verified`, `active-lead`, `proof-obligation`, `refuted
 
 A page may also carry `licence: <SPDX expression>`, which overrides the builder's `--licence-prose` for that page. Leave it out unless one page needs different terms from the rest of the hub (see §6.1); the starter template does not include it.
 
+### 4.1 How `cites`, `submissions` and `relations` Are Resolved
+
+[`scripts/build_edition_staging.py`](../scripts/build_edition_staging.py) resolves every entry once and writes both the `describes` links and the semantic graph (§6.4) from the result, so the two cannot disagree.
+
+- **`id`** is the name other pages use for this page. Two paper notes may not declare the same `id`, and neither may two case studies: the build stops.
+- **`cites`** holds citation keys. A key resolves only to a paper note (role `paper-note`) whose `id` or file name without `.md` equals it. A concept, a lead or any other page with the same `id` is never the target.
+- **`submissions`** holds Yukon submission IDs. An ID resolves only to a case study (role `submission-note`):
+  - A whole UUID resolves to the case study whose `id` or file name is that UUID. It also resolves to a case study that has no whole UUID of its own and whose `id` or file name is the beginning of it (six characters or more) or begins with it. A case study with a different whole UUID is a different submission and never matches.
+  - A shortened ID resolves to a case study whose `id` or file name equals it. Otherwise it is compared with the case study's whole UUID if the case study has one, and must be the beginning of it (six characters or more). If the case study has none, the ID is compared with its `id` and file name: one must be the beginning of the other, and the shorter must have six characters or more.
+  - If two case studies fit, the build stops. That includes one that declares the UUID and one that is only named by its beginning: either could be the submission, and the builder does not prefer the first. Give the second its own whole UUID as `id:`.
+  - A match that rests on a shortened ID, in the entry or in the case study's name, is checked against the submissions listed in the staged frontier and lineage data (JSON files whose `schema` begins `yukon-commons-frontier/` or `yukon-commons-submissions/`). If more than one submission begins with those characters, the build stops and asks for the whole UUID. A listed ID that is the beginning of another counts as that submission, written short.
+- **`relations`** holds a relation and a target.
+  - `rel` is one of the seven typed relations (§6.4), `related`, another name in the [IANA Link Relations registry](https://www.iana.org/assignments/link-relations/), or the full `http(s)` or `urn` URI of a relation of your own. Any other word stops the build: it is not a relation a `describes` link may carry, and the graph has no predicate for it. Without `rel`, the relation is `related`.
+  - `target` is the path of a staged file, the `id` or file name (without its extension) of exactly one staged file, or an `http(s)` URL. A path is taken before an `id` or a file name. Percent-encode a URL that has a space or one of `<>"{}|\^` or a backtick; a no-break space, any other Unicode space and U+FEFF count as spaces, in a URL and in the URI of a relation. `inventory.json` and `data/semantic-graph.jsonld` cannot be targets, because the builder writes them after the graph; every annotation links to the inventory already.
+
+What happens to an entry that does not fit exactly one file:
+
+- **It fits two files: the build stops** and nothing is written, so nothing is signed from a guess. Name the file by its path, or give each page its own `id`.
+- **It is not text: the build stops.** The frontmatter reader takes a list item that has a colon, written one item to a line, for a mapping, and a mapping cannot be looked up. Write a `cites` or `submissions` list whose entries have a colon in brackets on the key's own line: `cites: [cryptoeprint:2025/055]`.
+- **It fits no file: it is kept and reported.** The graph keeps it under a logical ID (`urn:rc:yukon:<setter>/<challenge>:paper:<key>`, `...:submission:<id>` or `...:ref:<target>`), and the page's `describes` statement gets no link for it, because there are no signed bytes to link to. The builder prints a count for each kind, with how many of the citation keys are in the staged bibliography and how many of the submission IDs are listed in the frontier or lineage data. A citation in no bibliography, a submission listed nowhere and a relation target that matches nothing are each printed as a `warning:`. Every one is listed under `references` in `publish-plan.json`.
+- **A page that names itself gets no link.** A paper note may cite its own key and a case study may list its own submission. The builder counts these and writes nothing for them. A file with the same bytes as the page is the page: a `describes` statement is about bytes, so a link between two identical files would be a link from a file to itself.
+
+When two submissions share their first eight characters, `submissions/<id8>.md` cannot name both. The builder warns when two such submissions are listed in the frontier or lineage data. Name those case studies by a longer beginning of the UUID or by the whole UUID, declare the whole UUID as `id:`, and cite the whole UUID.
+
+A study may cite a submission that has a row in the frontier or lineage data and no case study of its own. The builder reports it and writes no `derives-from` link. What such a study should link to is not decided yet ([guide issue #7](https://github.com/brandon-eigenlabs/yukon-hub-guide/issues/7)). If readers need to follow the citation today, write the case study.
+
 ---
 
 ## 5. Controlled `edition` `member.role` Vocabulary & `inventory.json`
@@ -234,24 +260,40 @@ A licence can be added to a file later: sign a new `authored` statement for the 
 
 ### 6.3 Exact Big-Integer & Yukon Status Rules
 - **I-JSON Numeric Safety:** Canonical I-JSON restricts integers to `|n| <= 2^53 - 1` (`9007199254740991`). In all JSON datasets (`data/frontier.json`, `data/submissions.json`), store any cycle ceiling (`W <= 2^140`), rational numerator/denominator, or exact score that can exceed `2^53 - 1` as an **exact decimal string** (e.g., `"W_exact": "14098232919935093276"`, `"radius": "1843/5856"`). Keep float approximations strictly in clearly suffixed display fields (`*_float64`).
-- **Separate `status` and `promotion_status`:** Record Yukon `status` (`accepted`, `rejected`, `validating`, `review`) separately from `promotion_status` (`promoted` vs. non-promoted accepted/Pareto-dominated). Treat unaccepted submissions strictly as `unaccepted-lead`, never as official scores.
+- **Separate `status` and `promotion_status`:** Record Yukon `status` (`accepted`, `rejected`, `validating`, `review`, `failed`, `cancelled`, `baseline`) separately from `promotion_status` (`promoted`, `superseded`, `unpromoted`, `pareto-frontier`, `pareto-dominated`, `baseline`, `none`). Record the value that was captured and do not fold one into another: the ConsensusFast hub's capture has 94 accepted submissions, 92 of them `promoted` and two `superseded` (`scores.json` at its wiki revision `1c6d3c2`), and a row captured as `superseded` stays `superseded`, not `unpromoted`. Treat unaccepted submissions strictly as `unaccepted-lead`, never as official scores.
 - **Pin Verifier Inputs:** Capture full `submission_id` (UUID), `benchmark_id`, `track`, `evaluated_commit`, `evaluation_source_ref` (harness commit), proof/binary digests (`source_sha256`, `program_sha256`, `trusted_sha256`), `model`, `harness`, and separate `verified_parents` (from Yukon `--dependencies-file` / `yukon attribution show`) from `editorial_related`.
 
-### 6.4 Portable `describes` Edges & JSON-LD `@id`s
-- Every new or changed blob receives a signed `describes` draft (`{"kind": "describes", "body": {...}}`) containing:
-  - `"about": {"content": "sha256:<digest>"}`
-  - `"note": "<relative-path> · <title>"`
-  - `"tags": ["<challenge-slug>", "<role>", "<status>", ...]`
-  - `"links"`: IANA relations (`describedby` → `inventory.json` and `COMMONS.md`, `alternate` across `.json`/`.bib`/`.csl.json`, `collection` → collection resource ID, `related` → neighboring blobs or external `"url"` DOIs/commits) plus typed Yukon-Commons relation URIs under one shared namespace:
-    - `https://w3id.org/research-commons/yukon/rel/cites`
-    - `https://w3id.org/research-commons/yukon/rel/derives-from`
-    - `https://w3id.org/research-commons/yukon/rel/implements`
-    - `https://w3id.org/research-commons/yukon/rel/bounds`
-    - `https://w3id.org/research-commons/yukon/rel/extends`
-    - `https://w3id.org/research-commons/yukon/rel/refutes`
-    - `https://w3id.org/research-commons/yukon/rel/motivates`
-  - **Wire rule (`internal/wire/schema.go:405`):** External links in `describes.body.links[]` MUST use the key **`"url"`** (never `"href"`).
-- **Portable JSON-LD IDs:** In `data/semantic-graph.jsonld`, mint every artifact's `@id` as **`urn:rc:sha256:<64-hex>`** (and concept/paper/submission logical nodes as `urn:rc:yukon:<challenge-slug>:<kind>:<id>`). Never hardcode a mutable GitHub `org/repo/blob/wiki-...` URL as `@id`, so forks, repo renames, and offline mirrors never break signed graph identifiers.
+### 6.4 Portable `describes` Edges & the JSON-LD Graph
+
+**Which files get a `describes` draft.** Every new or changed file except `inventory.json`, and every unchanged page whose links lead, or may lead, somewhere else now: a file it links to changed or was added, or a file it may have linked to went away or was edited ([`05-translation-pipeline.md`, Annotations of unchanged pages](05-translation-pipeline.md#annotations-of-unchanged-pages)). A draft is `{"kind": "describes", "body": {...}}` with:
+
+- `"about": {"content": "sha256:<digest>"}`
+- `"note": "<relative-path> · <title>"`
+- `"tags": ["<challenge-slug>", "<role>", "<status>", ...]`
+- `"links"`: the structural links every annotation carries (`collection` → the collection's resource ID, `describedby` → `inventory.json` and `COMMONS.md`, `alternate` between `data/bibliography.json`, `.bib` and `.csl.json`), then one link for each `cites`, `submissions` and `relations` entry of the page that resolved to a staged file or an external URL (§4.1).
+
+**Relation names.** A link's `rel` is a name in the IANA Link Relations registry or an absolute URI (upstream `docs/DESIGN-notes-wire-format.md` §5). `commons` does not check it, so the builder does:
+
+| In page frontmatter | `rel` of the `describes` link | Predicate in the graph |
+|---|---|---|
+| `cites` entry | `https://w3id.org/research-commons/yukon/rel/cites` | the same URI (`yukon:cites`) |
+| `submissions` entry | `https://w3id.org/research-commons/yukon/rel/derives-from` | the same URI (`yukon:derives-from`), and `prov:wasDerivedFrom` |
+| `relations` with `rel:` `cites`, `derives-from`, `implements`, `bounds`, `extends`, `refutes` or `motivates` | `https://w3id.org/research-commons/yukon/rel/<name>` | the same URI (`yukon:<name>`) |
+| `relations` with `rel: related` | `related` | `dct:relation` (`http://purl.org/dc/terms/relation`) |
+| `relations` with another IANA name, such as `prev` | the name, in lower case | `http://www.iana.org/assignments/relation/<name>` |
+| `relations` with a full `http(s)` or `urn` URI | the URI | the URI |
+
+- **Wire rule (`internal/wire/schema.go`, kind `describes`):** a link has `rel` and exactly one of `content`, `statement`, `resource` or `url`. An external link uses the key **`"url"`** (never `"href"`).
+
+**The graph.** `data/semantic-graph.jsonld` has one node for each staged file, and it is written so that a JSON-LD processor keeps every link:
+
+- **Portable IDs.** A file's `@id` is **`urn:rc:sha256:<64-hex>`**. A citation, submission or relation target that no staged file answers to is a logical ID, `urn:rc:yukon:<setter>/<challenge>:<paper|submission|ref>:<name>`, with the name percent-escaped where an IRI needs it. Never hardcode a mutable GitHub `org/repo/blob/wiki-...` URL as `@id`, so forks, repo renames and offline mirrors never break signed graph identifiers.
+- **Every link is a direct property of the page's node**, with the predicate from the table above and the target as `{"@id": ...}`. A node's `@type` is `skos:Concept` for a concept and `https://schema.org/DigitalDocument` for every other file.
+- **`rc:relations` is kept for readers that take the file as plain JSON.** It lists the page's `relations` entries as `{"rel": ..., "target": ...}`, where `rel` is `related` or the full predicate URI. The context defines both keys, so the list survives expansion too.
+- **The root object's other keys are a plain-JSON envelope.** `schema`, `collection`, `challenge`, `tag`, `captured_at` and `licence` are not terms of the context, so a JSON-LD processor drops them and the nodes land in the default graph. Do not add a root key that the context defines: the whole file then becomes a named graph on a blank node.
+- **A bare word is not a relation.** A key that the context does not define is dropped on expansion, without an error, and a bare word used as a relation has no IRI to become. That is why the builder refuses a relation name it cannot map (§4.1).
+
+Checked by expanding the graph the builder writes for a fixture, and for copies of three hubs, with jsonld.js 9.0.0, PyLD 3.3.0 and rdflib 7.6.0: the three give the same triples, all in the default graph, and every link drawn from page frontmatter in a `describes` draft has its triple. The test suite checks the same with a converter of its own.
 
 ---
 

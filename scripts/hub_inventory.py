@@ -110,18 +110,18 @@ def _fold(path: str) -> str:
     return unicodedata.normalize("NFC", path).casefold()
 
 
-def path_set_errors(paths: list[str]) -> list[str]:
-    """Problems that only show when the paths are read together.
+def path_set_findings(paths: list[str]) -> list[tuple[str, str, dict[str, Any]]]:
+    """Problems that only show when the paths are read together, as (rule, message, detail).
 
     Duplicate names, a name that is both a file and a directory, and names that
     differ only by letter case or Unicode normalization (they would be one file
     on the default macOS and Windows file systems).
     """
-    errors: list[str] = []
+    found: list[tuple[str, str, dict[str, Any]]] = []
     seen: set[str] = set()
     for p in paths:
         if p in seen:
-            errors.append(f"duplicate path in inventory: {p}")
+            found.append(("inventory-path-duplicate", f"duplicate path in inventory: {p}", {"path": p}))
         seen.add(p)
 
     directories: set[str] = set()
@@ -130,14 +130,21 @@ def path_set_errors(paths: list[str]) -> list[str]:
         for i in range(1, len(parts)):
             directories.add("/".join(parts[:i]))
     for p in sorted(seen & directories):
-        errors.append(f"path is both a file and a directory in inventory: {p}")
+        found.append(("inventory-path-file-and-directory", f"path is both a file and a directory in inventory: {p}", {"path": p}))
 
     folded: dict[str, set[str]] = {}
     for name in seen | directories:
         folded.setdefault(_fold(name), set()).add(name)
     for names in sorted(sorted(v) for v in folded.values() if len(v) > 1):
-        errors.append("paths differ only by case or Unicode normalization: " + ", ".join(names))
-    return errors
+        found.append(
+            ("inventory-path-case-collision", "paths differ only by case or Unicode normalization: " + ", ".join(names), {"paths": names})
+        )
+    return found
+
+
+def path_set_errors(paths: list[str]) -> list[str]:
+    """The messages of path_set_findings."""
+    return [message for _rule, message, _detail in path_set_findings(paths)]
 
 
 # ---------------------------------------------------------------- edition members
@@ -154,6 +161,8 @@ class Selection:
     count: int | None = None
     endorsed: int | None = None
     notes: list[str] = field(default_factory=list)
+    # The approval statements the report lists for this edition: {"statement", "signer", "counted"}.
+    approvals: list[dict[str, Any]] = field(default_factory=list)
 
     def content_pairs(self) -> list[tuple[str, str]]:
         return [(member, role) for by, member, role in self.rows if by == "content"]
@@ -188,6 +197,26 @@ def _rows_from_signed_body(members: Any) -> list[tuple[str, str, str]]:
             raise InventoryError(f"a signed member does not name exactly one of content, statement, resource: {m!r}")
         rows.append((kinds[0], m[kinds[0]], m["role"]))
     return rows
+
+
+def _approvals_of(report: dict[str, Any], edition: str | None) -> list[dict[str, Any]]:
+    """The approvals a report lists for one edition: under `pinned_edition`, or in `resource_view.editions`."""
+    candidates: list[Any] = []
+    pinned = report.get("pinned_edition")
+    if isinstance(pinned, dict) and pinned.get("edition") == edition:
+        candidates.append(pinned.get("approvals"))
+    rv = report.get("resource_view")
+    for row in (rv.get("editions") if isinstance(rv, dict) and isinstance(rv.get("editions"), list) else []):
+        if isinstance(row, dict) and row.get("edition") == edition:
+            candidates.append(row.get("approvals"))
+    for rows in candidates:
+        if isinstance(rows, list) and rows:
+            return [
+                {"statement": a["statement"], "signer": a.get("signer"), "counted": a.get("counted")}
+                for a in rows
+                if isinstance(a, dict) and isinstance(a.get("statement"), str)
+            ]
+    return []
 
 
 def selection_from_report(report: Any) -> Selection:
@@ -225,6 +254,7 @@ def selection_from_report(report: Any) -> Selection:
             sel.count = membership["count"]
         if isinstance(membership.get("endorsed"), int):
             sel.endorsed = membership["endorsed"]
+        sel.approvals = _approvals_of(report, edition)
         return sel
 
     pinned = report.get("pinned_edition")
@@ -260,6 +290,7 @@ def selection_from_report(report: Any) -> Selection:
                     "(research-commons#325), so the list is the approval's own signed members "
                     "and member rule outcomes were not read"
                 )
+                sel.approvals = _approvals_of(report, edition)
                 return sel
         raise InventoryError(
             "the report pins an edition that is not the current one and does not list its members. "
@@ -308,20 +339,24 @@ def inventory_rows(inv_obj: Any) -> list[tuple[str, str, str]]:
     return rows
 
 
-def inventory_errors(inv_obj: Any, inv_digest: str, selection: Selection | None) -> list[str]:
-    """Every way the inventory disagrees with the convention or with the edition."""
+def inventory_findings(inv_obj: Any, inv_digest: str, selection: Selection | None) -> list[tuple[str, str, dict[str, Any]]]:
+    """Every way the inventory disagrees with the convention or with the edition, as (rule, message, detail)."""
     try:
         rows = inventory_rows(inv_obj)
     except InventoryError as exc:
-        return [str(exc)]
-    errors = path_set_errors([path for path, _, _ in rows])
+        return [("inventory-invalid", str(exc), {})]
+    found = path_set_findings([path for path, _, _ in rows])
     if selection is None:
-        return errors
+        return found
 
     if selection.collection and inv_obj.get("collection") != selection.collection:
-        errors.append(
-            f"inventory.json names collection {inv_obj.get('collection')!r}, "
-            f"but the edition belongs to {selection.collection}"
+        found.append(
+            (
+                "inventory-collection-mismatch",
+                f"inventory.json names collection {inv_obj.get('collection')!r}, "
+                f"but the edition belongs to {selection.collection}",
+                {},
+            )
         )
 
     listed = Counter((content, role) for _, content, role in rows)
@@ -329,16 +364,37 @@ def inventory_errors(inv_obj: Any, inv_digest: str, selection: Selection | None)
     selected[(inv_digest, INVENTORY_ROLE)] -= 1
     selected = +selected
     for (content, role), n in sorted((listed - selected).items()):
-        errors.append(f"inventory lists {content} as {role!r} {n} more time(s) than the edition selects it")
+        found.append(
+            (
+                "inventory-lists-unselected-file",
+                f"inventory lists {content} as {role!r} {n} more time(s) than the edition selects it",
+                {"content": content, "role": role, "times": n},
+            )
+        )
     for (content, role), n in sorted((selected - listed).items()):
-        errors.append(f"the edition selects {content} as {role!r} {n} more time(s) than the inventory lists it")
+        found.append(
+            (
+                "edition-selects-unlisted-file",
+                f"the edition selects {content} as {role!r} {n} more time(s) than the inventory lists it",
+                {"content": content, "role": role, "times": n},
+            )
+        )
 
     if selection.count is not None and selection.endorsed is not None and selection.count != selection.endorsed:
-        errors.append(
-            f"{selection.count - selection.endorsed} of {selection.count} members did not pass the edition's own rules "
-            "(see the member list's state column in the commons report)"
+        found.append(
+            (
+                "edition-member-rules-unmet",
+                f"{selection.count - selection.endorsed} of {selection.count} members did not pass the edition's own rules "
+                "(see the member list's state column in the commons report)",
+                {},
+            )
         )
-    return errors
+    return found
+
+
+def inventory_errors(inv_obj: Any, inv_digest: str, selection: Selection | None) -> list[str]:
+    """The messages of inventory_findings."""
+    return [message for _rule, message, _detail in inventory_findings(inv_obj, inv_digest, selection)]
 
 
 # ---------------------------------------------------------------- asking commons

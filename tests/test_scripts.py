@@ -3,12 +3,17 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import io
+import itertools
 import json
+import re
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -121,6 +126,51 @@ Links to [Contract](../overview/00-contract-and-thresholds.md) and [Paper](../pa
             indent=2,
         )
         + "\n",
+    )
+
+
+def populate_linked_staging(staging: Path) -> None:
+    """The minimal staging tree plus a lead and a case study that use every kind of page reference."""
+    populate_minimal_staging(staging)
+    write_text(
+        staging / "leads" / "example-lead.md",
+        """---
+id: example-lead
+title: "Example Lead"
+role: lead
+status: active-lead
+cites: [Demo2026, Knuth 1997, NotInBib2020]
+submissions: [12345678-0000-0000-0000-000000000000, 99999999-0000-0000-0000-000000000000]
+relations:
+  - { rel: motivates, target: concepts/example.md }
+  - { rel: refutes, target: https://doi.org/10.1000/182 }
+  - { rel: related, target: example-concept }
+  - { rel: prev, target: overview/00-contract-and-thresholds.md }
+  - { rel: https://example.org/vocab#tests, target: papers/Demo2026.md }
+  - { rel: extends, target: no-such-page }
+---
+
+# Example Lead
+""",
+    )
+    write_text(
+        staging / "submissions" / "12345678.md",
+        """---
+id: "12345678"
+title: "Case study 12345678"
+role: submission-note
+status: verified
+submissions: [12345678-0000-0000-0000-000000000000]
+relations:
+  - { rel: implements, target: concepts/example.md }
+---
+
+# Case study
+""",
+    )
+    write_text(
+        staging / "data" / "bibliography.json",
+        json.dumps({"schema": "yukon-commons-bibliography/1", "entries": [{"id": "Demo2026"}, {"id": "Knuth 1997"}]}) + "\n",
     )
 
 
@@ -239,6 +289,192 @@ def build_store(root: Path, extra_args: list[str] | None = None) -> tuple[Path, 
     )
     assert rc == 0
     return staging, drafts, store, populate_synthetic_store(store, staging, drafts)
+
+
+def run_builder(staging: Path, drafts: Path, *extra: str, tag: str = "edition-001") -> tuple[int, str]:
+    """Run the builder on a staging tree. Returns its exit status and what it wrote to stderr."""
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+        rc = bes.main(
+            [
+                "--staging-dir", str(staging), "--collection", COLLECTION_ID, "--challenge", "eigenlabs/demo",
+                "--tag", tag, "--captured-at", "2026-12-15T00:00:00Z", "--out-drafts", str(drafts), *extra,
+            ]
+        )
+    return rc, err.getvalue()
+
+
+def record(path: str, role: str, letter: str) -> dict[str, Any]:
+    """A file record as the builder holds it, with a synthetic digest."""
+    return {
+        "path": path, "role": role, "title": path, "media_type": "text/markdown", "licence": "CC-BY-4.0",
+        "content": "sha256:" + letter * 64,
+    }
+
+
+def both_outputs(records: list[dict], frontmatters: dict[str, dict]) -> tuple[dict[str, dict], dict[str, list[dict]]]:
+    """What the graph and the `describes` drafts each say the pages link to, keyed by path."""
+    args = ("example/demo", "0" * 64)
+    graph = bes.build_semantic_graph(*args, "edition-001", "2026-12-15T00:00:00Z", records, frontmatters)
+    drafts = dict(bes.build_describes_drafts(*args, "sha256:" + "f" * 64, records, frontmatters))
+    return {n["rc:path"]: n for n in graph["@graph"]}, {path: d["body"]["links"] for path, d in drafts.items()}
+
+
+def read_drafts(drafts: Path) -> dict[str, dict]:
+    """The body of every `describes` draft in a drafts directory, keyed by the path it annotates."""
+    out: dict[str, dict] = {}
+    for dp in sorted((drafts / "describes").glob("*.json")):
+        body = json.loads(dp.read_text(encoding="utf-8"))["body"]
+        out[body["note"].split(" · ")[0]] = body
+    return out
+
+
+def run_audit(*args: str) -> tuple[int, str, str]:
+    """Run the auditor. Returns its exit status, stdout and stderr."""
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        rc = vhw.main(list(args))
+    return rc, out.getvalue(), err.getvalue()
+
+
+def append_authored(store: Path, body: dict[str, Any]) -> tuple[str, int]:
+    """Append one `authored` statement to the synthetic store's log. Returns its ID and sequence number."""
+    stmts_dir = store / "statements" / SIGNER_DIR
+    tip_id, tip = max(
+        ((sp.name, json.loads(sp.read_text(encoding="utf-8"))) for sp in stmts_dir.iterdir()), key=lambda pair: pair[1]["seq"]
+    )
+    st = {
+        "rc": "rc/1", "alg": "ed25519", "signer": SIGNER, "seq": tip["seq"] + 1, "prev": tip_id,
+        "ts": "2026-12-15T00:02:00Z", "kind": "authored", "body": body, "sig": "0" * 128,
+    }
+    raw = json.dumps(st, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    (stmts_dir / sha256_hex(raw)).write_bytes(raw)
+    return sha256_hex(raw), st["seq"]
+
+
+RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type"
+
+
+def jsonld_quads(doc: dict[str, Any]) -> set[tuple[str, str, Any, str | None]]:
+    """(subject, predicate, object, graph) for every triple a JSON-LD 1.1 processor derives from `doc`.
+
+    A converter for the part of JSON-LD that data/semantic-graph.jsonld uses: prefix terms, a
+    term for one IRI, terms that coerce their value to an IRI (`@type` of `@id` or `@vocab`),
+    `@id`, `@type`, `@graph`, nested node objects and plain string values. A literal is
+    ("literal", text); `graph` is None for the default graph. As in the real algorithms, a key
+    the context does not define is dropped, a value that does not expand to an absolute IRI
+    yields no triple, and a root object with a property of its own turns `@graph` into a named
+    graph. On this file's fixture it returns the same quads as jsonld.js 9.0.0, PyLD 3.3.0 and
+    rdflib 7.6.0 (compared by hand; those are not dependencies of this suite).
+    """
+    terms: dict[str, tuple[str, str | None, bool]] = {}  # term -> (IRI, coercion, usable as a prefix)
+    for term, value in doc.get("@context", {}).items():
+        if isinstance(value, str):
+            terms[term] = (value, None, value[-1:] in tuple(":/?#[]@"))
+        else:
+            terms[term] = (value["@id"], value.get("@type"), bool(value.get("@prefix")))
+
+    def expand(value: Any, vocab: bool) -> str | None:
+        if not isinstance(value, str):
+            return None
+        if vocab and value in terms:
+            return terms[value][0]
+        if ":" in value[1:]:
+            prefix, suffix = value.split(":", 1)
+            if prefix != "_" and not suffix.startswith("//") and prefix in terms and terms[prefix][2]:
+                return terms[prefix][0] + suffix
+            return None if any(c.isspace() for c in value) else value
+        return None  # a relative reference: the file has no @vocab and no @base
+
+    quads: set[tuple[str, str, Any, str | None]] = set()
+    labels = (f"_:b{n}" for n in itertools.count())
+
+    def node(obj: dict[str, Any], graph: str | None) -> str | None:
+        subject = expand(obj["@id"], False) if "@id" in obj else next(labels)
+        for key, value in obj.items():
+            values = value if isinstance(value, list) else [value]
+            if key == "@type":
+                for item in values:
+                    if subject and expand(item, True):
+                        quads.add((subject, RDF_TYPE, expand(item, True), graph))
+                continue
+            predicate = None if key.startswith("@") else expand(key, True)
+            if predicate is None:
+                continue
+            coercion = terms[key][1] if key in terms else None
+            for item in values:
+                if isinstance(item, dict):
+                    target: Any = node(item, graph)
+                elif coercion in ("@id", "@vocab"):
+                    target = expand(item, coercion == "@vocab")
+                else:
+                    target = ("literal", item)
+                if subject and target:
+                    quads.add((subject, predicate, target, graph))
+        return subject
+
+    own = {k: v for k, v in doc.items() if k not in ("@context", "@graph") and (k == "@id" or expand(k, True))}
+    name = node(own, None) if own else None
+    for member in doc.get("@graph", []):
+        node(member, name)
+    return quads
+
+
+def schema_errors(schema: dict[str, Any], value: Any, where: str = "$") -> list[str]:
+    """Check `value` against the part of JSON Schema 2020-12 that the frontier and lineage schemas use.
+
+    `format` is an annotation here, as it is for a validator that was not asked to assert formats.
+    A keyword this function does not know fails the test instead of passing silently.
+    """
+    known = {
+        "$schema", "$id", "title", "description", "type", "const", "enum", "required", "properties",
+        "additionalProperties", "items", "minItems", "minLength", "maxLength", "pattern", "format",
+        "minimum", "maximum", "oneOf",
+    }
+    if set(schema) - known:
+        raise AssertionError(f"{where}: schema keyword(s) {sorted(set(schema) - known)} are not handled by this test")
+    is_number = isinstance(value, (int, float)) and not isinstance(value, bool)
+    checks = {
+        "object": isinstance(value, dict), "array": isinstance(value, list), "string": isinstance(value, str),
+        "number": is_number, "integer": is_number and float(value).is_integer(), "null": value is None,
+        "boolean": isinstance(value, bool),
+    }
+    errors: list[str] = []
+    if "type" in schema:
+        wanted = [schema["type"]] if isinstance(schema["type"], str) else schema["type"]
+        if not any(checks[name] for name in wanted):
+            return [f"{where}: not of type {schema['type']}"]
+    if "const" in schema and value != schema["const"]:
+        errors.append(f"{where}: is not {schema['const']!r}")
+    if "enum" in schema and value not in schema["enum"]:
+        errors.append(f"{where}: {value!r} is not one of {schema['enum']}")
+    if isinstance(value, str):
+        if len(value) < schema.get("minLength", 0) or len(value) > schema.get("maxLength", len(value)):
+            errors.append(f"{where}: length {len(value)} is out of range")
+        if "pattern" in schema and not re.search(schema["pattern"], value):
+            errors.append(f"{where}: does not match {schema['pattern']}")
+    if is_number and not (schema.get("minimum", value) <= value <= schema.get("maximum", value)):
+        errors.append(f"{where}: {value} is out of range")
+    if isinstance(value, list):
+        if len(value) < schema.get("minItems", 0):
+            errors.append(f"{where}: fewer than {schema['minItems']} items")
+        if "items" in schema:
+            for idx, item in enumerate(value):
+                errors += schema_errors(schema["items"], item, f"{where}[{idx}]")
+    if isinstance(value, dict):
+        errors += [f"{where}: missing {name!r}" for name in schema.get("required", []) if name not in value]
+        properties = schema.get("properties", {})
+        extra = schema.get("additionalProperties", True)
+        for name, item in value.items():
+            if name in properties:
+                errors += schema_errors(properties[name], item, f"{where}.{name}")
+            elif extra is False:
+                errors.append(f"{where}: unexpected {name!r}")
+            elif isinstance(extra, dict):
+                errors += schema_errors(extra, item, f"{where}.{name}")
+    if "oneOf" in schema and sum(1 for option in schema["oneOf"] if not schema_errors(option, value, where)) != 1:
+        errors.append(f"{where}: does not match exactly one of the allowed forms")
+    return errors
 
 
 class InventoryRuleTests(unittest.TestCase):
@@ -738,6 +974,906 @@ class YukonHubScriptsTests(unittest.TestCase):
             self.assertTrue(any("FORK" in e for e in errs))
             self.assertTrue(any("digest mismatch" in e for e in errs))
             self.assertTrue(any("extra unsigned file" in e for e in errs))
+
+
+class ReferenceTests(unittest.TestCase):
+    """How `cites`, `submissions` and `relations` in page frontmatter are resolved (guide issues #7, #8, #11)."""
+
+    CITES = bes.YUKON_REL_NS + "cites"
+    DERIVES = bes.YUKON_REL_NS + "derives-from"
+
+    def linked(self, links: list[dict], rel: str) -> list[str]:
+        return [lnk["content"] for lnk in links if lnk["rel"] == rel]
+
+    def test_citation_resolves_only_to_a_paper_note(self) -> None:
+        """Guide issue #8: a concept or a data file that shares a paper's key is not the paper."""
+        lead = record("leads/question.md", "lead", "a")
+        concept = record("concepts/silence.md", "concept", "b")
+        paper = record("papers/silence.md", "paper-note", "c")
+        dataset = record("data/silence.json", "frontier-data", "d")
+        fm = {
+            lead["path"]: {"id": "question", "cites": ["silence"]},
+            concept["path"]: {"id": "silence", "cites": ["silence"]},
+            paper["path"]: {"id": "silence", "cites": ["silence"]},
+        }
+        logical = "urn:rc:yukon:example/demo:paper:silence"
+
+        # No paper note: the citation keeps its logical ID, whatever else shares the name.
+        for records in ([lead], [lead, concept], [lead, concept, dataset]):
+            nodes, links = both_outputs(records, fm)
+            self.assertEqual(nodes[lead["path"]]["yukon:cites"], [{"@id": logical}], records)
+            self.assertEqual(self.linked(links[lead["path"]], self.CITES), [], records)
+        # A concept that cites the key it is named after does not cite itself.
+        self.assertEqual(nodes[concept["path"]]["yukon:cites"], [{"@id": logical}])
+        self.assertEqual(self.linked(links[concept["path"]], self.CITES), [])
+
+        # The absence is reported, and a bibliography says whether the key is known at all.
+        for keys, known in ((None, None), ({"silence"}, True), ({"another"}, False)):
+            refs = bes.resolve_references("example/demo", [lead, concept], fm, bibliography_keys=keys)
+            self.assertEqual(refs.errors, [])
+            self.assertEqual(
+                refs.unresolved,
+                [
+                    {"page": page["path"], "field": "cites", "reference": "silence", "problem": "no-paper-note",
+                     "logical_id": logical, "in_bibliography": known}
+                    for page in (lead, concept)
+                ],
+            )
+        self.assertTrue(any(line.startswith("warning: leads/question.md: cites 'silence'") for line in bes.reference_report(refs)))
+
+        # With the paper note staged, both outputs name the paper.
+        records = [lead, concept, dataset, paper]
+        nodes, links = both_outputs(records, fm)
+        for page in (lead, concept):
+            self.assertEqual(nodes[page["path"]]["yukon:cites"], [{"@id": "urn:rc:" + paper["content"]}])
+            self.assertEqual(self.linked(links[page["path"]], self.CITES), [paper["content"]])
+        # A paper note that cites its own key links to nothing, in either output.
+        self.assertNotIn("yukon:cites", nodes[paper["path"]])
+        self.assertEqual(self.linked(links[paper["path"]], self.CITES), [])
+        refs = bes.resolve_references("example/demo", records, fm)
+        self.assertEqual(refs.self_references, [{"page": paper["path"], "field": "cites", "reference": "silence"}])
+        self.assertEqual((refs.unresolved, refs.errors), ([], []))
+
+        # Two paper notes with one id: neither can be what a citation means.
+        twin = record("papers/silence-2.md", "paper-note", "e")
+        fm_twin = fm | {twin["path"]: {"id": "silence"}}
+        refs = bes.resolve_references("example/demo", [lead, paper, twin], fm_twin)
+        self.assertTrue(any("both declare id 'silence'" in e for e in refs.errors))
+        self.assertTrue(any(e.startswith("leads/question.md: cites 'silence' fits 2 paper notes") for e in refs.errors))
+        with self.assertRaises(bes.StagingError):
+            both_outputs([lead, paper, twin], fm_twin)
+        # A file name and another note's id can collide too.
+        refs = bes.resolve_references("example/demo", [lead, paper, twin], {lead["path"]: fm[lead["path"]], twin["path"]: {"id": "silence"}})
+        self.assertTrue(any("fits 2 paper notes" in e for e in refs.errors))
+
+    def test_whole_uuid_does_not_resolve_to_another_submission(self) -> None:
+        """Guide issue #11: a whole UUID never resolves to another submission's case study."""
+        a = "12345678-0000-4000-8000-000000000001"
+        b = "12345678-9999-4000-8000-000000000002"
+        lead = record("leads/question.md", "lead", "c")
+        first = record("submissions/12345678.md", "submission-note", "a")
+        second = record("submissions/12345678-9999.md", "submission-note", "b")
+        fm = {lead["path"]: {"submissions": [b]}, first["path"]: {"id": a}, second["path"]: {"id": b}}
+
+        def derived(records: list[dict], frontmatters: dict[str, dict]) -> tuple[list[dict], list[str]]:
+            nodes, links = both_outputs(records, frontmatters)
+            node = nodes[lead["path"]]
+            self.assertEqual(node["prov:wasDerivedFrom"], node["yukon:derives-from"])
+            return node["prov:wasDerivedFrom"], self.linked(links[lead["path"]], self.DERIVES)
+
+        # The issue's case: adding the first study must not capture a citation of the second.
+        for records in ([lead, second], [lead, first, second], [lead, second, first]):
+            self.assertEqual(derived(records, fm), ([{"@id": "urn:rc:" + second["content"]}], [second["content"]]), records)
+        # An upper-case UUID is the same submission.
+        self.assertEqual(derived([lead, first, second], fm | {lead["path"]: {"submissions": [b.upper()]}})[1], [second["content"]])
+
+        # A case study that carries only a short id is matched by prefix...
+        short = {lead["path"]: {"submissions": [b]}, first["path"]: {"id": "12345678"}}
+        self.assertEqual(derived([lead, first], short)[1], [first["content"]])
+        # ...unless the frontier or lineage data shows that two submissions share the prefix.
+        listing = ["data/submissions.json"]
+        refs = bes.resolve_references("example/demo", [lead, first], short, ledger={a: listing, b: listing})
+        self.assertEqual(len(refs.errors), 1)
+        self.assertIn("only by the prefix '12345678'", refs.errors[0])
+        self.assertIn(a, refs.errors[0])
+        self.assertIn(b, refs.errors[0])
+        self.assertEqual(refs.links, {})
+        self.assertTrue(any("share the prefix '12345678'" in note for note in refs.notes))
+        refs = bes.resolve_references("example/demo", [lead, first], short, ledger={b: listing})
+        self.assertEqual((refs.errors, refs.notes), ([], []))
+        self.assertEqual([lnk.path for lnk in refs.links[lead["path"]]], [first["path"]])
+        # A frontier that lists the submission by eight characters and a page that cites the whole
+        # UUID spell one submission two ways. A second whole UUID is a second submission.
+        refs = bes.resolve_references("example/demo", [lead, first], short, ledger={"12345678": listing})
+        self.assertEqual((refs.errors, refs.notes), ([], []))
+        self.assertEqual([lnk.path for lnk in refs.links[lead["path"]]], [first["path"]])
+        refs = bes.resolve_references("example/demo", [lead, first], short, ledger={"12345678": listing, a: listing})
+        self.assertEqual(len(refs.errors), 1)
+        self.assertIn(f"which 2 submissions share ({a}, {b})", refs.errors[0])
+
+        # A case study that declares the UUID and one that is only named by its beginning, with no
+        # whole UUID of its own: either could be the submission, so the build stops. It does not
+        # prefer the first, because the link would then depend on a file it does not name.
+        refs = bes.resolve_references("example/demo", [lead, first, second], short | {second["path"]: {"id": b}})
+        self.assertEqual(len(refs.errors), 1)
+        self.assertIn(f"submissions '{b}' fits 2 case studies ({second['path']}, {first['path']})", refs.errors[0])
+        self.assertEqual(refs.links, {})
+
+        # Two case studies that both fit by prefix: refuse instead of picking one.
+        refs = bes.resolve_references("example/demo", [lead, first, second], {lead["path"]: {"submissions": [b]}})
+        self.assertTrue(any("fits 2 case studies" in e for e in refs.errors))
+        with self.assertRaises(bes.StagingError):
+            both_outputs([lead, first, second], {lead["path"]: {"submissions": [b]}})
+        # A shortened reference that two declared UUIDs share is refused too.
+        refs = bes.resolve_references("example/demo", [lead, first, second], fm | {lead["path"]: {"submissions": ["12345678"]}})
+        self.assertTrue(any("fits 2 case studies" in e for e in refs.errors))
+        # A longer prefix that only one of them has is enough.
+        refs = bes.resolve_references("example/demo", [lead, first, second], fm | {lead["path"]: {"submissions": ["12345678-9999"]}})
+        self.assertEqual(refs.errors, [])
+        self.assertEqual([lnk.path for lnk in refs.links[lead["path"]]], [second["path"]])
+        # Two case studies may not declare the same UUID.
+        refs = bes.resolve_references("example/demo", [first, second], {first["path"]: {"id": a}, second["path"]: {"id": a.upper()}})
+        self.assertTrue(any("both declare id" in e for e in refs.errors))
+
+    def test_submission_without_a_case_study_is_reported(self) -> None:
+        """Guide issue #7: a ledger-only submission keeps its logical ID, and the build says so."""
+        uid = "114821b9-d545-4186-aaf7-516ac24c9a07"
+        study = record("submissions/30d31164.md", "submission-note", "a")
+        note = record("submissions/114821b9.md", "submission-note", "b")
+        fm = {study["path"]: {"submissions": [uid]}}
+        logical = "urn:rc:yukon:example/demo:submission:" + uid
+
+        nodes, links = both_outputs([study, note], fm)
+        self.assertEqual(nodes[study["path"]]["prov:wasDerivedFrom"], [{"@id": "urn:rc:" + note["content"]}])
+        self.assertEqual(self.linked(links[study["path"]], self.DERIVES), [note["content"]])
+
+        nodes, links = both_outputs([study], fm)
+        self.assertEqual(nodes[study["path"]]["prov:wasDerivedFrom"], [{"@id": logical}])
+        self.assertEqual([lnk for lnk in links[study["path"]] if lnk["rel"] == self.DERIVES], [])
+
+        other = "0" * 8 + uid[8:]
+        for ledger, listed in (
+            (None, None),
+            ({uid: ["data/submissions.json", "scores.json"]}, ["data/submissions.json", "scores.json"]),
+            ({other: ["scores.json"]}, []),
+        ):
+            refs = bes.resolve_references("example/demo", [study], fm, ledger=ledger)
+            self.assertEqual(
+                refs.unresolved,
+                [{"page": study["path"], "field": "submissions", "reference": uid, "problem": "no-case-study",
+                  "logical_id": logical, "in_ledger": listed}],
+            )
+            report = "\n".join(bes.reference_report(refs))
+            self.assertIn("submission references without a case study: 1", report)
+            self.assertEqual("listed in the frontier or lineage data: 1, not listed: 0" in report, bool(listed))
+            self.assertEqual(f"warning: {study['path']}: submissions '{uid}' has no case study" in report, listed == [])
+
+    def test_builder_reports_and_refuses_references(self) -> None:
+        """The same rules through the command line, with the data files read from the staging tree."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            staging = root / "staging"
+            populate_linked_staging(staging)
+            rc, err = run_builder(staging, root / "drafts")
+            self.assertEqual(rc, 0, err)
+            plan = json.loads((root / "drafts" / "publish-plan.json").read_text(encoding="utf-8"))
+            refs = plan["references"]
+            self.assertEqual((refs["to_staged_files"], refs["external"]), (10, 2))
+            self.assertEqual(
+                [(row["reference"], row["problem"], row.get("in_bibliography"), row.get("in_ledger")) for row in refs["unresolved"]],
+                [
+                    ("Knuth 1997", "no-paper-note", True, None),
+                    ("NotInBib2020", "no-paper-note", False, None),
+                    ("99999999-0000-0000-0000-000000000000", "no-case-study", None, []),
+                    ("no-such-page", "no-such-page", None, None),
+                ],
+            )
+            self.assertEqual(refs["self"], [{"page": "submissions/12345678.md", "field": "submissions", "reference": "12345678-0000-0000-0000-000000000000"}])
+            # A logical ID is escaped where an IRI needs it.
+            self.assertEqual(refs["unresolved"][0]["logical_id"], "urn:rc:yukon:eigenlabs/demo:paper:Knuth%201997")
+            self.assertIn("citations without a paper note: 2 (in the bibliography: 1, not in it: 1)", err)
+            self.assertIn("warning: leads/example-lead.md: cites 'NotInBib2020' has no paper note and is not in the bibliography", err)
+            self.assertIn("warning: leads/example-lead.md: relations 'no-such-page' is not a staged path, id or file name", err)
+            self.assertIn("references from a page to itself: 1", err)
+
+            # Without the case study, the concept's submission is one the frontier data lists.
+            (staging / "submissions" / "12345678.md").unlink()
+            rc, err = run_builder(staging, root / "drafts")
+            self.assertEqual(rc, 0, err)
+            rows = json.loads((root / "drafts" / "publish-plan.json").read_text(encoding="utf-8"))["references"]["unresolved"]
+            self.assertIn(
+                {"page": "concepts/example.md", "field": "submissions", "reference": "12345678-0000-0000-0000-000000000000",
+                 "problem": "no-case-study", "in_ledger": ["data/frontier.json"],
+                 "logical_id": "urn:rc:yukon:eigenlabs/demo:submission:12345678-0000-0000-0000-000000000000"},
+                rows,
+            )
+            self.assertIn("submission references without a case study: 3 (listed in the frontier or lineage data: 2, not listed: 1)", err)
+
+            # A second listed submission with the same first eight characters makes the short case study ambiguous.
+            ambiguous = root / "ambiguous"
+            populate_linked_staging(ambiguous)
+            write_text(
+                ambiguous / "data" / "submissions.json",
+                json.dumps({"schema": "yukon-commons-submissions/1", "nodes": [{"id": "12345678-9999-4000-8000-000000000002"}]}) + "\n",
+            )
+            rc, err = run_builder(ambiguous, root / "drafts-ambiguous")
+            self.assertEqual(rc, 1)
+            self.assertIn("matches submissions/12345678.md only by the prefix '12345678', which 2 submissions share", err)
+            self.assertFalse((root / "drafts-ambiguous" / "edition.json").exists())
+            # Declaring the whole UUID in the case study settles it.
+            text = (ambiguous / "submissions" / "12345678.md").read_text(encoding="utf-8")
+            write_text(ambiguous / "submissions" / "12345678.md", text.replace('id: "12345678"', "id: 12345678-0000-0000-0000-000000000000"))
+            rc, err = run_builder(ambiguous, root / "drafts-ambiguous")
+            self.assertEqual(rc, 0, err)
+            self.assertIn("share the prefix '12345678'", err)
+
+            # Two paper notes with one id, an unregistered relation name and an unusable URL are all
+            # refused. So is a URL with a space that only some JSON-LD processors take for one
+            # (jsonld.js and PyLD drop the triple for U+00A0, jsonld.js for U+FEFF), and a list
+            # entry that the frontmatter reader took for a mapping, which would otherwise be skipped.
+            for name, path, text, message in (
+                ("twin", "papers/Demo2026-copy.md", "---\nid: Demo2026\nrole: paper-note\n---\n# Copy\n", "both declare id 'Demo2026'"),
+                ("rel", "leads/other.md", "---\nrelations:\n  - { rel: depends_on, target: concepts/example.md }\n---\n# Other\n", "relation 'depends_on' is not one of the typed relations"),
+                ("url", "leads/other.md", "---\nrelations:\n  - { rel: related, target: https://example.org/a b }\n---\n# Other\n", "is not a usable URL"),
+                ("nbsp", "leads/other.md", "---\nrelations:\n  - { rel: related, target: https://example.org/a\u00a0b }\n---\n# Other\n", "is not a usable URL"),
+                ("bom", "leads/other.md", "---\nrelations:\n  - { rel: related, target: https://example.org/a\ufeffb }\n---\n# Other\n", "is not a usable URL"),
+                ("colon", "leads/other.md", "---\ncites:\n  - cryptoeprint:2025/055\n---\n# Other\n", "leads/other.md: cites entry {'cryptoeprint': '2025/055'} is not text"),
+                ("mapping", "leads/other.md", "---\nsubmissions:\n  - id: 12345678\n---\n# Other\n", "leads/other.md: submissions entry {'id': '12345678'} is not text"),
+            ):
+                bad = root / name
+                populate_linked_staging(bad)
+                write_text(bad / path, text)
+                rc, err = run_builder(bad, root / ("drafts-" + name))
+                self.assertEqual(rc, 1, name)
+                self.assertIn(message, err)
+                self.assertFalse((bad / "inventory.json").exists(), name)
+
+            # The same key in brackets is text, and resolves like any other.
+            good = root / "bracketed"
+            populate_linked_staging(good)
+            write_text(good / "papers" / "eprint-2025-055.md", "---\nid: cryptoeprint:2025/055\n---\n# A paper\n")
+            write_text(good / "leads" / "other.md", "---\ncites: [cryptoeprint:2025/055]\n---\n# Other\n")
+            rc, err = run_builder(good, root / "drafts-bracketed")
+            self.assertEqual(rc, 0, err)
+            cited = read_drafts(root / "drafts-bracketed")["leads/other.md"]["links"]
+            self.assertEqual(len([l for l in cited if l["rel"] == bes.YUKON_REL_NS + "cites"]), 1)
+
+    def test_relation_names(self) -> None:
+        yukon, iana = bes.YUKON_REL_NS, bes.IANA_REL_NS
+        self.assertEqual(bes.relation_names("motivates"), (yukon + "motivates", yukon + "motivates"))
+        self.assertEqual(bes.relation_names(yukon + "bounds"), (yukon + "bounds", yukon + "bounds"))
+        self.assertEqual(bes.relation_names("related"), ("related", "http://purl.org/dc/terms/relation"))
+        self.assertEqual(bes.relation_names("Related"), ("related", "http://purl.org/dc/terms/relation"))
+        self.assertEqual(bes.relation_names("prev"), ("prev", iana + "prev"))
+        self.assertEqual(bes.relation_names("cite-as"), ("cite-as", iana + "cite-as"))
+        self.assertEqual(bes.relation_names("https://example.org/vocab#tests"), ("https://example.org/vocab#tests",) * 2)
+        self.assertEqual(bes.relation_names("urn:example:rel"), ("urn:example:rel", "urn:example:rel"))
+        for refused in (
+            "depends_on", "depends-on", "Motivates", "rc:rel", "see also", "", "https://example.org/a<b", "urn:x:a`b",
+            "https://example.org/a\u00a0b", "https://example.org/a\u2003b", "urn:x:a\u3000b", "https://example.org/a\ufeffb",
+        ):
+            self.assertIsNone(bes.relation_names(refused), refused)
+        # No typed relation is also a registered link relation, so a name means one thing.
+        self.assertEqual(bes.TYPED_RELATIONS & bes.IANA_LINK_RELATIONS, set())
+        self.assertEqual(len(bes.IANA_LINK_RELATIONS), 134)
+
+
+class SemanticGraphTests(unittest.TestCase):
+    """data/semantic-graph.jsonld read as JSON-LD, not as plain JSON (guide issue #1)."""
+
+    RC = bes.RC_VOCAB_NS
+
+    def test_converter_shows_the_two_losses_the_issue_reported(self) -> None:
+        rel = bes.YUKON_REL_NS + "motivates"
+        doc: dict[str, Any] = {
+            "@context": {"rc": self.RC},
+            "@graph": [{"@id": "urn:example:page", "rc:relations": [{"rel": rel, "target": "urn:example:lead"}]}],
+        }
+        # `rel` and `target` are not in the context: the edge is an empty blank node.
+        self.assertEqual(jsonld_quads(doc), {("urn:example:page", self.RC + "relations", "_:b0", None)})
+        # A root key that is also a prefix becomes a predicate, and the members move to a named graph.
+        doc = {"@context": {"schema": "https://schema.org/", "rc": self.RC}, "schema": "x/1", "@graph": [{"@id": "urn:example:page", "rc:path": "a.md"}]}
+        self.assertEqual(
+            jsonld_quads(doc),
+            {("_:b0", "https://schema.org/", ("literal", "x/1"), None), ("urn:example:page", self.RC + "path", ("literal", "a.md"), "_:b0")},
+        )
+
+    def test_every_link_survives_jsonld_expansion(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            staging = root / "staging"
+            populate_linked_staging(staging)
+            rc, err = run_builder(staging, root / "drafts")
+            self.assertEqual(rc, 0, err)
+            graph = json.loads((staging / "data" / "semantic-graph.jsonld").read_text(encoding="utf-8"))
+            inventory = json.loads((staging / "inventory.json").read_text(encoding="utf-8"))
+            digest = {f["path"]: f["content"] for f in inventory["files"]}
+            quads = jsonld_quads(graph)
+
+            # Everything is in the default graph, and the root object adds no triple of its own.
+            self.assertEqual({q[3] for q in quads}, {None})
+            self.assertEqual(set(graph["@context"]) & set(graph), set())
+            subjects = {q[0] for q in quads if not q[0].startswith("_:")}
+            self.assertEqual(subjects, {"urn:rc:" + d for path, d in digest.items() if path != "data/semantic-graph.jsonld"})
+            self.assertEqual(
+                {q[2] for q in quads if q[1] == RDF_TYPE},
+                {"https://schema.org/DigitalDocument", "http://www.w3.org/2004/02/skos/core#Concept"},
+            )
+            triples = {q[:3] for q in quads}
+
+            # Every link a page's annotation carries is a triple with the same subject, predicate and object.
+            structural = {"collection", "describedby", "alternate"}
+            checked = []
+            for path, body in read_drafts(root / "drafts").items():
+                for link in body["links"]:
+                    if link["rel"] in structural:
+                        continue
+                    predicate = {"related": bes.DCT_RELATION, "prev": bes.IANA_REL_NS + "prev"}.get(link["rel"], link["rel"])
+                    target = "urn:rc:" + link["content"] if "content" in link else link["url"]
+                    self.assertIn(("urn:rc:" + body["about"]["content"], predicate, target), triples, (path, link))
+                    checked.append((path, link["rel"].rsplit("/", 1)[-1]))
+            lead, concept, study = "leads/example-lead.md", "concepts/example.md", "submissions/12345678.md"
+            self.assertEqual(
+                sorted(checked),
+                sorted(
+                    [(concept, "cites"), (concept, "derives-from"), (concept, "bounds"), (concept, "related"), (study, "implements")]
+                    + [(lead, rel) for rel in ("cites", "derives-from", "motivates", "refutes", "related", "prev", "vocab#tests")]
+                ),
+            )
+            lead_id = "urn:rc:" + digest[lead]
+            # An external target stays an absolute identifier.
+            self.assertIn((lead_id, bes.YUKON_REL_NS + "refutes", "https://doi.org/10.1000/182"), triples)
+            self.assertIn(("urn:rc:" + digest[concept], bes.DCT_RELATION, "https://example.org/spec"), triples)
+            # A submission is both a typed relation and PROV derivation.
+            self.assertIn((lead_id, "http://www.w3.org/ns/prov#wasDerivedFrom", "urn:rc:" + digest[study]), triples)
+            # What no staged file answers to keeps a logical ID, escaped so that it is still an IRI.
+            for predicate, logical in (
+                ("cites", "paper:Knuth%201997"), ("cites", "paper:NotInBib2020"),
+                ("derives-from", "submission:99999999-0000-0000-0000-000000000000"), ("extends", "ref:no-such-page"),
+            ):
+                self.assertIn((lead_id, bes.YUKON_REL_NS + predicate, "urn:rc:yukon:eigenlabs/demo:" + logical), triples)
+            # A page that names itself has no edge to itself.
+            self.assertFalse([t for t in triples if t[0] == t[2]])
+
+            # The plain-JSON edge list expands to the same relations.
+            listed = set()
+            for node in graph["@graph"]:
+                for edge in node.get("rc:relations", []):
+                    self.assertEqual(set(edge), {"rel", "target"})
+                    listed.add((node["@id"], bes.DCT_RELATION if edge["rel"] == "related" else edge["rel"], edge["target"]))
+            expanded = set()
+            for subject, predicate, blank in triples:
+                if predicate == self.RC + "relations":
+                    rels = [t[2] for t in triples if t[0] == blank and t[1] == self.RC + "rel"]
+                    targets = [t[2] for t in triples if t[0] == blank and t[1] == self.RC + "target"]
+                    self.assertEqual((len(rels), len(targets)), (1, 1))
+                    expanded.add((subject, rels[0], targets[0]))
+            self.assertEqual(expanded, listed)
+            self.assertEqual(len(listed), 9)
+            self.assertTrue(listed <= triples)
+            self.assertIn((lead_id, bes.DCT_RELATION, "urn:rc:" + digest[concept]), listed)
+
+
+class IncrementalBuildTests(unittest.TestCase):
+    """An unchanged page is annotated again when a page it links to changed (guide issue #3)."""
+
+    CITES = bes.YUKON_REL_NS + "cites"
+
+    def build(self, root: Path, staging: Path, name: str, *extra: str) -> tuple[dict, dict[str, dict]]:
+        rc, err = run_builder(staging, root / name, *extra, tag=name)
+        self.assertEqual(rc, 0, err)
+        plan = json.loads((root / name / "publish-plan.json").read_text(encoding="utf-8"))
+        return plan, read_drafts(root / name)
+
+    def next_edition(self, root: Path, staging: Path, name: str, *extra: str) -> tuple[dict, dict[str, dict]]:
+        prev = root / (name + "-prev-inventory.json")
+        prev.write_bytes((staging / "inventory.json").read_bytes())
+        return self.build(root, staging, name, "--prev-edition", "d" * 64, "--prev-inventory", str(prev), *extra)
+
+    def test_revised_citation_gets_a_new_annotation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            staging = root / "staging"
+            populate_minimal_staging(staging)
+            concept, paper = "concepts/example.md", "papers/Demo2026.md"
+            plan, drafts = self.build(root, staging, "edition-001")
+            self.assertEqual(plan["reannotated"], [])
+            first = {f["path"]: f["content"] for f in plan["publish_blobs"]}
+
+            # Only the cited paper note changes.
+            with (staging / paper).open("a", encoding="utf-8") as fh:
+                fh.write("See also Theorem 2.\n")
+            plan, drafts = self.next_edition(root, staging, "edition-002")
+            changed = {f["path"]: f["content"] for f in plan["publish_blobs"]}
+            self.assertNotIn(concept, changed)
+            self.assertIn(concept, plan["skipped_unchanged"])
+            self.assertNotEqual(changed[paper], first[paper])
+            self.assertEqual(plan["reannotated"], [{"path": concept, "because": [paper]}])
+            # The concept's bytes are reused, and its new annotation cites the revised paper.
+            self.assertEqual(drafts[concept]["about"]["content"], first[concept])
+            self.assertEqual([l["content"] for l in drafts[concept]["links"] if l["rel"] == self.CITES], [changed[paper]])
+            # Nothing else that did not change is annotated again. (The inventory is never annotated.)
+            self.assertEqual(set(drafts), (set(changed) - {"inventory.json"}) | {concept})
+            self.assertNotIn("overview/00-contract-and-thresholds.md", drafts)
+
+            # An edition in which the citation did not move reuses the concept's annotation too.
+            write_text(staging / "COMMONS.md", "# COMMONS.md: Demo Challenge\n\nRevised contract.\n")
+            plan, drafts = self.next_edition(root, staging, "edition-003")
+            self.assertEqual(plan["reannotated"], [])
+            self.assertEqual(set(drafts), {"COMMONS.md", "data/semantic-graph.jsonld"})
+
+            # --refresh-annotations drafts one for every file. No page is signed again: only the two
+            # files the builder writes, which name the edition, are new.
+            plan, drafts = self.next_edition(root, staging, "edition-004", "--refresh-annotations")
+            inventory = json.loads((staging / "inventory.json").read_text(encoding="utf-8"))
+            self.assertEqual(set(drafts), {f["path"] for f in inventory["files"]})
+            self.assertEqual([f["path"] for f in plan["publish_blobs"]], ["data/semantic-graph.jsonld", "inventory.json"])
+
+            # A case study that appears later is a new target for the page that names its submission...
+            write_text(staging / "submissions" / "12345678.md", "---\nid: 12345678-0000-0000-0000-000000000000\n---\n# Case study\n")
+            plan, drafts = self.next_edition(root, staging, "edition-005")
+            self.assertEqual(plan["reannotated"], [{"path": concept, "because": ["submissions/12345678.md"]}])
+            self.assertEqual(len([l for l in drafts[concept]["links"] if l["rel"].endswith("/derives-from")]), 1)
+            # ...and one that is withdrawn takes the link away again.
+            (staging / "submissions" / "12345678.md").unlink()
+            plan, drafts = self.next_edition(root, staging, "edition-006")
+            self.assertEqual(plan["reannotated"], [{"path": concept, "because": ["submissions/12345678.md"]}])
+            self.assertEqual([l for l in drafts[concept]["links"] if l["rel"].endswith("/derives-from")], [])
+            self.assertEqual(len([l for l in drafts[concept]["links"] if l["rel"] == self.CITES]), 1)
+
+            # The bibliography's formats link to each other as `alternate`, and follow the same rule.
+            bib_json, bib_tex = "data/bibliography.json", "data/bibliography.bib"
+            write_text(staging / bib_json, json.dumps({"schema": "yukon-commons-bibliography/1", "entries": [{"id": "Demo2026"}]}))
+            write_text(staging / bib_tex, "@misc{Demo2026}\n")
+            plan, drafts = self.next_edition(root, staging, "edition-007")
+            self.assertEqual(plan["reannotated"], [])
+            write_text(staging / bib_tex, "@misc{Demo2026, year = 2026}\n")
+            plan, drafts = self.next_edition(root, staging, "edition-008")
+            self.assertEqual(plan["reannotated"], [{"path": bib_json, "because": [bib_tex]}])
+            self.assertEqual(len([l for l in drafts[bib_json]["links"] if l["rel"] == "alternate"]), 1)
+            (staging / bib_tex).unlink()
+            plan, drafts = self.next_edition(root, staging, "edition-009")
+            self.assertEqual(plan["reannotated"], [{"path": bib_json, "because": [bib_tex]}])
+            self.assertEqual([l for l in drafts[bib_json]["links"] if l["rel"] == "alternate"], [])
+
+            # A paper note may answer to an `id` that its file name does not show.
+            note, citing, never = "papers/knuth-taocp.md", "leads/sorting.md", "leads/other.md"
+            write_text(staging / note, "---\nid: Knuth1997\n---\n# The Art of Computer Programming\n")
+            write_text(staging / citing, "---\nid: sorting\ncites: [Knuth1997]\n---\n# Sorting\n")
+            write_text(staging / never, "---\nid: other\ncites: [NoNote2020]\n---\n# Other\n")
+            plan, drafts = self.next_edition(root, staging, "edition-010")
+            note_digest = {f["path"]: f["content"] for f in plan["publish_blobs"]}[note]
+            self.assertEqual([l["content"] for l in drafts[citing]["links"] if l["rel"] == self.CITES], [note_digest])
+            # The previous inventory records a path and a role, not an id. So when a paper note goes
+            # away, every unchanged page with a citation that names no staged file is annotated
+            # again: the one that cited it, and one that never did. The concept's unresolved
+            # submission is not a citation, so the concept is left alone.
+            (staging / note).unlink()
+            plan, drafts = self.next_edition(root, staging, "edition-011")
+            self.assertEqual(plan["reannotated"], [{"path": never, "because": [note]}, {"path": citing, "because": [note]}])
+            self.assertEqual([l for l in drafts[citing]["links"] if l["rel"] == self.CITES], [])
+            self.assertNotIn(concept, drafts)
+            # No paper note went away or was edited in the next edition, so the unresolved citations cost nothing.
+            write_text(staging / "README.md", "# Demo Challenge Hub\n\nSee [COMMONS](COMMONS.md).\n")
+            plan, drafts = self.next_edition(root, staging, "edition-012")
+            self.assertEqual(plan["reannotated"], [])
+            # A page that goes away while it is still a relation target, named by its id.
+            write_text(staging / never, "---\nid: other\nrelations:\n  - { rel: extends, target: sorting }\n---\n# Other\n")
+            plan, drafts = self.next_edition(root, staging, "edition-013")
+            self.assertEqual(len([l for l in drafts[never]["links"] if l["rel"].endswith("/extends")]), 1)
+            write_text(staging / "leads" / "third.md", "---\nid: third\nrelations:\n  - { rel: extends, target: other }\n---\n# Third\n")
+            plan, drafts = self.next_edition(root, staging, "edition-014")
+            (staging / never).unlink()
+            plan, drafts = self.next_edition(root, staging, "edition-015")
+            self.assertEqual(plan["reannotated"], [{"path": "leads/third.md", "because": [never]}])
+            self.assertEqual([l for l in drafts["leads/third.md"]["links"] if l["rel"].endswith("/extends")], [])
+
+            # A file can stop answering to a reference without going away: its `id` is edited.
+            # The previous inventory does not record ids, so an edited file of the matching kind
+            # counts for every reference that names no staged file now.
+            write_text(staging / note, "---\nid: Knuth1997\n---\n# The Art of Computer Programming\n")
+            plan, drafts = self.next_edition(root, staging, "edition-016")
+            self.assertEqual([p["path"] for p in plan["reannotated"]], [citing])
+            self.assertEqual(len([l for l in drafts[citing]["links"] if l["rel"] == self.CITES]), 1)
+            write_text(staging / note, "---\nid: Knuth1997a\n---\n# The Art of Computer Programming\n")
+            plan, drafts = self.next_edition(root, staging, "edition-017")
+            # The third lead is listed with it: its relation target names no staged file, and a
+            # relation target may be any file. The concept's unresolved submission is not a
+            # citation, and no case study changed.
+            self.assertEqual(plan["reannotated"], [{"path": path, "because": [note]} for path in (citing, "leads/third.md")])
+            self.assertEqual([l for l in drafts[citing]["links"] if l["rel"] == self.CITES], [])
+            self.assertNotIn(concept, drafts)
+
+            # A case study that is named by the beginning of a UUID answers to it until it
+            # declares a whole UUID of its own. Doing that is what the standard asks for, and it
+            # can show that a page linked to the wrong study all along.
+            uid = "abcdef01-9999-4000-8000-000000000002"
+            named, user = "submissions/abcdef01.md", "leads/uses-x.md"
+            write_text(staging / named, "---\nid: abcdef01\n---\n# A study\n")
+            write_text(staging / user, f"---\nid: uses-x\nsubmissions: [{uid}]\n---\n# Uses X\n")
+            plan, drafts = self.next_edition(root, staging, "edition-018")
+            digest = {f["path"]: f["content"] for f in plan["publish_blobs"]}
+            derived = lambda body: [l["content"] for l in body["links"] if l["rel"].endswith("/derives-from")]
+            self.assertEqual(derived(drafts[user]), [digest[named]])
+            write_text(staging / named, "---\nid: abcdef01-0000-4000-8000-000000000001\n---\n# A study\n")
+            plan, drafts = self.next_edition(root, staging, "edition-019")
+            # The concept and the third lead are listed too, by the same rule: the concept's
+            # submission and the lead's relation target name no staged file either.
+            self.assertEqual(
+                plan["reannotated"],
+                [{"path": path, "because": [named]} for path in (concept, "leads/third.md", user)],
+            )
+            self.assertEqual(derived(drafts[user]), [])
+            self.assertEqual(
+                [(row["reference"], row["problem"]) for row in plan["references"]["unresolved"] if row["page"] == user],
+                [(uid, "no-case-study")],
+            )
+
+            # A file that takes on the bytes of a page that links to it is that page: the link goes.
+            twin, linker = "stubs/twin.md", "stubs/linker.md"
+            body = f"---\nrelations:\n  - {{ rel: related, target: {twin} }}\n---\n# Stub\n"
+            write_text(staging / linker, body)
+            write_text(staging / twin, "# Twin\n")
+            plan, drafts = self.next_edition(root, staging, "edition-020")
+            self.assertEqual(len([l for l in drafts[linker]["links"] if l["rel"] == "related"]), 1)
+            write_text(staging / twin, body)
+            plan, drafts = self.next_edition(root, staging, "edition-021")
+            # (The third lead again: its relation target still names no staged file, and a file was edited.)
+            self.assertEqual(plan["reannotated"], [{"path": path, "because": [twin]} for path in ("leads/third.md", linker)])
+            self.assertEqual([l for l in drafts[linker]["links"] if l["rel"] == "related"], [])
+            self.assertEqual(
+                [row for row in plan["references"]["self"] if row["page"] in (twin, linker)],
+                [{"field": "relations", "page": linker, "reference": twin}, {"field": "relations", "page": twin, "reference": twin}],
+            )
+
+            # A relation target written as a path prefers the file at that path. When it goes
+            # away, a page that declares the same string as its id takes its place.
+            at_path, alias, pointer = "leads/first.md", "leads/alias.md", "leads/pointer.md"
+            write_text(staging / at_path, "---\nid: first\n---\n# First\n")
+            write_text(staging / alias, f"---\nid: {at_path}\n---\n# Alias\n")
+            write_text(staging / pointer, f"---\nid: pointer\nrelations:\n  - {{ rel: extends, target: {at_path} }}\n---\n# Pointer\n")
+            plan, drafts = self.next_edition(root, staging, "edition-022")
+            digest = {f["path"]: f["content"] for f in plan["publish_blobs"]}
+            extends = lambda body: [l["content"] for l in body["links"] if l["rel"].endswith("/extends")]
+            self.assertEqual(extends(drafts[pointer]), [digest[at_path]])
+            (staging / at_path).unlink()
+            plan, drafts = self.next_edition(root, staging, "edition-023")
+            self.assertEqual(
+                plan["reannotated"],
+                [{"path": path, "because": [at_path]} for path in (pointer, "leads/third.md")],
+            )
+            self.assertEqual(extends(drafts[pointer]), [digest[alias]])
+
+
+class SchemaTests(unittest.TestCase):
+    """The frontier and lineage schemas keep Yukon's `superseded` promotion status (guide issue #10)."""
+
+    def load(self, name: str) -> dict[str, Any]:
+        return json.loads((ROOT / "schemas" / f"{name}.schema.json").read_text(encoding="utf-8"))
+
+    def test_accepted_and_superseded_is_a_valid_row(self) -> None:
+        frontier_schema, lineage_schema = self.load("frontier"), self.load("submissions")
+        with tempfile.TemporaryDirectory() as tmp:
+            populate_minimal_staging(Path(tmp))
+            frontier = json.loads((Path(tmp) / "data" / "frontier.json").read_text(encoding="utf-8"))
+        self.assertEqual(schema_errors(frontier_schema, frontier), [])
+
+        # An accepted submission whose promotion was superseded, as ConsensusFast recorded two of them.
+        row = dict(
+            frontier["accepted_submissions"][0],
+            submission_id="0b0fcca1-7837-4c03-b72b-a2793e50ca1e", status="accepted", promotion_status="superseded",
+        )
+        frontier["accepted_submissions"].append(row)
+        self.assertEqual(schema_errors(frontier_schema, frontier), [])
+        lineage = {
+            "schema": "yukon-commons-submissions/1",
+            "challenge": "eigenlabs/demo",
+            "captured_at": "2026-12-15T00:00:00Z",
+            "licence": "CC0-1.0",
+            "rights_notice": "Facts extracted from public Yukon records.",
+            "nodes": [
+                {
+                    "id": row["submission_id"], "short_id": "0b0fcca1", "track": "dim-64", "status": "accepted",
+                    "promotion_status": "superseded", "evaluated_commit": "c" * 40, "created_at": "2026-12-09T00:00:00Z",
+                    "metrics_exact": {"official_ns": "141777360"}, "verified_parents": [], "editorial_related": [],
+                    "concepts": ["example-concept"], "mechanism": "m", "evidence": "e", "caveats": "c",
+                }
+            ],
+        }
+        self.assertEqual(schema_errors(lineage_schema, lineage), [])
+
+        # Both files use one vocabulary, and it still refuses a value that is not in it.
+        def enum(schema: dict[str, Any], rows: str) -> list[str]:
+            return schema["properties"][rows]["items"]["properties"]["promotion_status"]["enum"]
+
+        self.assertEqual(enum(frontier_schema, "accepted_submissions"), enum(lineage_schema, "nodes"))
+        self.assertIn("superseded", enum(lineage_schema, "nodes"))
+        frontier["accepted_submissions"][-1]["promotion_status"] = "withdrawn"
+        lineage["nodes"][0]["promotion_status"] = "withdrawn"
+        for schema, doc in ((frontier_schema, frontier), (lineage_schema, lineage)):
+            errors = schema_errors(schema, doc)
+            self.assertEqual(len(errors), 1, errors)
+            self.assertIn("'withdrawn' is not one of", errors[0])
+
+        # The checker itself refuses what the schemas refuse: a missing field, an extra one, a
+        # short commit, an integer past 2^53 - 1, and a null where a string is required.
+        lineage["nodes"][0]["promotion_status"] = "superseded"
+        node = lineage["nodes"][0]
+        for change, message in (
+            ({"evaluated_commit": "c" * 39}, "does not match"),
+            ({"note": "x"}, "unexpected 'note'"),
+            ({"metrics_exact": {"W": 2**53}}, "does not match exactly one"),
+            ({"promotion_status": None}, "not of type string"),
+        ):
+            lineage["nodes"][0] = node | change
+            errors = schema_errors(lineage_schema, lineage)
+            self.assertEqual(len(errors), 1, errors)
+            self.assertIn(message, errors[0])
+        lineage["nodes"][0] = {k: v for k, v in node.items() if k != "caveats"}
+        self.assertEqual(schema_errors(lineage_schema, lineage), ["$.nodes[0]: missing 'caveats'"])
+        with self.assertRaises(AssertionError):
+            schema_errors({"type": "string", "contentEncoding": "base64"}, "x")
+
+
+class AuditReportTests(unittest.TestCase):
+    """The auditor's --json report: every finding by rule, scope and object ID (guide issue #2)."""
+
+    def test_json_report_separates_edition_history_store_and_wiki(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            staging, _drafts, store, inv_digest = build_store(root)
+            inventory = json.loads((staging / "inventory.json").read_text(encoding="utf-8"))
+            statements = {sp.name: json.loads(sp.read_text(encoding="utf-8")) for sp in (store / "statements" / SIGNER_DIR).iterdir()}
+            approval = next(sid for sid, st in statements.items() if st["kind"] == "edition")
+            report = collection_report(store)
+            report["resource_view"]["editions"] = [
+                {"edition": EDITION_ID, "state": "edition", "approvals": [{"statement": approval, "signer": SIGNER, "counted": "counted"}]}
+            ]
+            report_path = root / "report.json"
+            report_path.write_text(json.dumps(report), encoding="utf-8")
+            wiki = root / "wiki_out"
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(rwt.main(["--store", str(store), "--pin-report", str(report_path), "--out", str(wiki)]), 0)
+            schema = json.loads((ROOT / "schemas" / "audit-report.schema.json").read_text(encoding="utf-8"))
+            base = ["--store", str(store), "--pin-report", str(report_path), "--wiki-dir", str(wiki)]
+
+            def audit(*extra: str) -> tuple[dict[str, Any], str]:
+                rc, out, err = run_audit(*base, "--json", *extra)
+                doc = json.loads(out)  # stdout is one JSON document and nothing else
+                self.assertEqual(schema_errors(schema, doc), [])
+                self.assertEqual(rc, 1 if doc["result"] == "fail" else 0)
+                self.assertEqual(doc["counts"]["failures"], sum(1 for f in doc["findings"] if f["fails"]))
+                self.assertEqual(doc["counts"]["findings"], len(doc["findings"]))
+                self.assertEqual(sum(doc["counts"]["by_scope"].values()), len(doc["findings"]))
+                self.assertEqual(sum(n for scopes in doc["counts"]["by_rule"].values() for n in scopes.values()), len(doc["findings"]))
+                return doc, err
+
+            # A clean store: nothing to report, and the report says which edition was read.
+            doc, err = audit()
+            self.assertEqual((doc["result"], doc["findings"], err), ("pass", [], ""))
+            self.assertEqual(
+                doc["counts"],
+                {"findings": 0, "failures": 0, "by_scope": {"store": 0, "edition": 0, "history": 0, "wiki": 0}, "by_rule": {}},
+            )
+            self.assertEqual(
+                doc["edition"],
+                {
+                    "collection": COLLECTION_ID, "edition": EDITION_ID, "inventory": inv_digest, "chosen_by": "commons-report",
+                    "files": len(inventory["files"]),
+                    "approvals": [{"statement": approval, "signer": SIGNER, "seq": statements[approval]["seq"], "counted": "counted"}],
+                },
+            )
+            self.assertTrue(any(line.startswith("wiki: ") for line in doc["checked"]))
+
+            # An old statement about a file no edition selects, and an incomplete statement about a
+            # selected file that its signer later replaced: both are history, for different reasons.
+            stray = b"an older page that no edition selects\n"
+            (store / "blobs" / "sha256" / sha256_hex(stray)).write_bytes(stray)
+            first = next(st["body"] for st in statements.values() if st["kind"] == "authored")
+            stray_id, stray_seq = append_authored(
+                store,
+                {"type": "synthesis", "availability": first["availability"],
+                 "content": {"digest": "sha256:" + sha256_hex(stray), "size": len(stray), "media_type": "text/markdown"}},
+            )
+            incomplete = {k: v for k, v in first.items() if k != "licence"}
+            old_id, old_seq = append_authored(store, incomplete)
+            new_id, new_seq = append_authored(store, first)
+            doc, err = audit()
+            self.assertEqual((doc["result"], err), ("pass", ""))
+            self.assertEqual(doc["counts"]["by_scope"], {"store": 0, "edition": 0, "history": 2, "wiki": 0})
+            self.assertEqual(doc["counts"]["by_rule"], {"authored-licence-undeclared": {"history": 2}})
+            by_id = {f["object"]["id"]: f for f in doc["findings"]}
+            self.assertEqual(
+                by_id[stray_id],
+                {
+                    "rule": "authored-licence-undeclared", "scope": "history", "fails": False,
+                    "object": {"kind": "statement", "id": stray_id},
+                    "message": f"authored statement {stray_id} has undeclared licence (R6 blocker)",
+                    "signer": SIGNER, "seq": stray_seq, "content": "sha256:" + sha256_hex(stray), "reason": "not-selected",
+                },
+            )
+            self.assertEqual(
+                {k: by_id[old_id][k] for k in ("scope", "fails", "seq", "content", "reason", "replaced_by")},
+                {"scope": "history", "fails": False, "seq": old_seq, "content": first["content"]["digest"],
+                 "reason": "replaced", "replaced_by": {"statement": new_id, "seq": new_seq}},
+            )
+            # The sequence numbers say when: both were signed after the edition was approved.
+            self.assertGreater(by_id[old_id]["seq"], doc["edition"]["approvals"][0]["seq"])
+
+            # --strict-history makes the same findings fail, and they are still history.
+            doc, err = audit("--strict-history")
+            self.assertEqual((doc["result"], doc["strict_history"], doc["counts"]["failures"]), ("fail", True, 2))
+            self.assertEqual({(f["scope"], f["fails"]) for f in doc["findings"]}, {("history", True)})
+            self.assertIn("Audit failed with 2 finding(s).", err)
+
+            # The latest statement about a selected file is the edition's, an orphan blob is the
+            # store's, and a drifted or unsigned file is the reading copy's.
+            latest_id, _latest_seq = append_authored(store, incomplete)
+            orphan = b"unreferenced bytes"
+            (store / "blobs" / "sha256" / sha256_hex(orphan)).write_bytes(orphan)
+            write_text(wiki / "README.md", "drifted content\n")
+            write_text(wiki / "extra-unsigned.md", "surprise\n")
+            doc, err = audit()
+            self.assertEqual((doc["result"], doc["counts"]["failures"]), ("fail", 4))
+            self.assertEqual(doc["counts"]["by_scope"], {"store": 1, "edition": 1, "history": 2, "wiki": 2})
+            self.assertEqual(
+                doc["counts"]["by_rule"],
+                {
+                    "authored-licence-undeclared": {"edition": 1, "history": 2},
+                    "blob-unreferenced": {"store": 1},
+                    "wiki-digest-mismatch": {"wiki": 1},
+                    "wiki-file-unsigned": {"wiki": 1},
+                },
+            )
+            failing = {f["rule"]: f for f in doc["findings"] if f["fails"]}
+            self.assertEqual(failing["authored-licence-undeclared"]["object"], {"kind": "statement", "id": latest_id})
+            self.assertEqual(failing["authored-licence-undeclared"]["scope"], "edition")
+            self.assertEqual(failing["blob-unreferenced"]["object"], {"kind": "blob", "id": "sha256:" + sha256_hex(orphan)})
+            readme = next(f["content"] for f in inventory["files"] if f["path"] == "README.md")
+            self.assertEqual(
+                {k: failing["wiki-digest-mismatch"][k] for k in ("object", "expected", "actual")},
+                {"object": {"kind": "path", "id": "README.md"}, "expected": readme,
+                 "actual": "sha256:" + sha256_hex(b"drifted content\n")},
+            )
+            self.assertEqual(failing["wiki-file-unsigned"]["object"], {"kind": "path", "id": "extra-unsigned.md"})
+            # The statement that was history is now replaced by the newest one.
+            self.assertEqual({f["object"]["id"]: f for f in doc["findings"]}[old_id]["replaced_by"]["statement"], latest_id)
+
+            # The text output reports the same failures, and the same exit status.
+            rc, out, text_err = run_audit(*base)
+            self.assertEqual(rc, 1)
+            self.assertEqual(
+                sorted(line[len("FAIL: "):] for line in text_err.splitlines() if line.startswith("FAIL: ")),
+                sorted(f["message"] for f in doc["findings"] if f["fails"]),
+            )
+            self.assertEqual(sorted(line[len("FAIL: "):] for line in err.splitlines() if line.startswith("FAIL: ")),
+                             sorted(f["message"] for f in doc["findings"] if f["fails"]))
+            self.assertIn("history: 2 finding(s) about statements or files outside the chosen edition", out)
+
+            # Without a chosen edition there is no history: every disclosure finding is the store's.
+            rc, out, _err = run_audit("--store", str(store), "--json")
+            doc = json.loads(out)
+            self.assertEqual(schema_errors(schema, doc), [])
+            self.assertEqual((rc, doc["edition"]), (1, None))
+            self.assertEqual(doc["counts"]["by_scope"], {"store": 4, "edition": 0, "history": 0, "wiki": 0})
+            self.assertNotIn("reason", doc["findings"][-1])
+
+            # A bare digest is the caller's claim, and the report says so.
+            rc, out, _err = run_audit("--store", str(store), "--inventory-digest", inv_digest, "--json")
+            doc = json.loads(out)
+            self.assertEqual(schema_errors(schema, doc), [])
+            self.assertEqual(
+                doc["edition"],
+                {"collection": None, "edition": None, "inventory": inv_digest, "chosen_by": "caller",
+                 "files": len(inventory["files"]), "approvals": []},
+            )
+            self.assertEqual(doc["counts"]["by_scope"], {"store": 1, "edition": 1, "history": 2, "wiki": 0})
+
+            # A report that commons marked as failed is not read, and that is reported in the same format.
+            bad = root / "bad-report.json"
+            bad.write_text(json.dumps({"exit": 1, "resource_view": {}}), encoding="utf-8")
+            rc, out, err = run_audit("--store", str(store), "--pin-report", str(bad), "--json")
+            doc = json.loads(out)
+            self.assertEqual(schema_errors(schema, doc), [])
+            self.assertEqual(
+                (rc, doc["result"], doc["edition"], doc["findings"][0]["rule"], doc["findings"][0]["object"]),
+                (1, "fail", None, "pin-unreadable", {"kind": "report", "id": "bad-report.json"}),
+            )
+
+    def test_inventory_and_log_findings_name_their_rule_and_object(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _staging, _drafts, store, inv_digest = build_store(root)
+
+            def rules(selection: Any = None, **kwargs: Any) -> dict[str, dict[str, Any]]:
+                findings: list[dict[str, Any]] = []
+                errors = vhw.audit_hub(store, selection=selection, findings=findings, **kwargs)
+                self.assertEqual(errors, [f["message"] for f in findings if f["fails"]])
+                return {f["rule"]: f for f in findings}
+
+            self.assertEqual(rules(hi.selection_from_report(collection_report(store))), {})
+
+            # The edition selects a file the inventory does not list, and the other way round.
+            extra = collection_report(store)
+            extra["resource_view"]["membership"]["members"].append(
+                {"by": "content", "member": "sha256:" + "7" * 64, "member_role": "paper-note", "state": "ok"}
+            )
+            found = rules(hi.selection_from_report(extra))["edition-selects-unlisted-file"]
+            self.assertEqual(
+                {k: found[k] for k in ("scope", "fails", "object", "content", "role", "times")},
+                {"scope": "edition", "fails": True, "object": {"kind": "blob", "id": inv_digest},
+                 "content": "sha256:" + "7" * 64, "role": "paper-note", "times": 1},
+            )
+            fewer = collection_report(store)
+            dropped = fewer["resource_view"]["membership"]["members"].pop()
+            found = rules(hi.selection_from_report(fewer))["inventory-lists-unselected-file"]
+            self.assertEqual((found["content"], found["role"]), (dropped["member"], dropped["member_role"]))
+            other = hi.selection_from_report(collection_report(store, collection="c" * 64))
+            self.assertEqual(rules(other)["inventory-collection-mismatch"]["scope"], "edition")
+            self.assertIn("inventory-digest-mismatch", rules(hi.selection_from_report(collection_report(store)), inventory_digest="sha256:" + "9" * 64))
+            self.assertEqual(rules(inventory_digest="sha256:" + "9" * 64)["inventory-not-held"]["object"], {"kind": "blob", "id": "sha256:" + "9" * 64})
+
+            # Path rules, by name.
+            self.assertEqual(
+                [rule for rule, _message, _detail in hi.path_set_findings(["a.md", "a.md", "b", "b/c.md", "Notes/x.md", "notes/y.md"])],
+                ["inventory-path-duplicate", "inventory-path-file-and-directory", "inventory-path-case-collision"],
+            )
+
+            # A fork is the store's, and names the statements on each side.
+            stmts_dir = store / "statements" / SIGNER_DIR
+            root_stmt = next(st for st in (json.loads(sp.read_text(encoding="utf-8")) for sp in stmts_dir.iterdir()) if st["seq"] == 0)
+            fork = dict(root_stmt, ts="2026-12-15T00:01:00Z")
+            raw = json.dumps(fork, sort_keys=True).encode("utf-8")
+            (stmts_dir / sha256_hex(raw)).write_bytes(raw)
+            found = rules(hi.selection_from_report(collection_report(store)))["log-fork"]
+            self.assertEqual((found["scope"], found["object"]), ("store", {"kind": "signer", "id": SIGNER}))
+            self.assertIn(sha256_hex(raw), found["statements"])
+            self.assertEqual(len(found["statements"]), 2)
+
+    def test_json_report_keeps_its_shape_when_the_input_does_not(self) -> None:
+        """The audit reads files it did not write. A value of the wrong shape must not break the report's schema."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _staging, _drafts, store, _inv_digest = build_store(root)
+            schema = json.loads((ROOT / "schemas" / "audit-report.schema.json").read_text(encoding="utf-8"))
+            log = store / "statements" / SIGNER_DIR
+            statements = {sp.name: json.loads(sp.read_text(encoding="utf-8")) for sp in log.iterdir()}
+            approval = next(sid for sid, st in statements.items() if st["kind"] == "edition")
+            first = next(st["body"] for st in statements.values() if st["kind"] == "authored")
+
+            # An `authored` statement whose sequence number is `true`, about a file with no licence.
+            odd_id, _seq = append_authored(store, {k: v for k, v in first.items() if k != "licence"})
+            odd = json.loads((log / odd_id).read_text(encoding="utf-8"))
+            odd["seq"] = True
+            (log / odd_id).write_text(json.dumps(odd), encoding="utf-8")
+            # A report that lists a member by a digest in upper case, and approvals that are not
+            # statement IDs or whose signer is not text.
+            report = collection_report(store)
+            shouting = "sha256:" + "A" * 64
+            report["resource_view"]["membership"]["members"].append({"by": "content", "member": shouting, "member_role": "extra", "state": "ok"})
+            report["resource_view"]["editions"] = [
+                {"edition": EDITION_ID, "state": "edition", "approvals": [
+                    {"statement": "not-a-statement-id", "signer": SIGNER, "counted": "counted"},
+                    {"statement": approval, "signer": 7, "counted": ["counted"]},
+                ]}
+            ]
+            report_path = root / "report.json"
+            report_path.write_text(json.dumps(report), encoding="utf-8")
+
+            rc, out, _err = run_audit("--store", str(store), "--pin-report", str(report_path), "--json")
+            doc = json.loads(out)
+            self.assertEqual(schema_errors(schema, doc), [])
+            self.assertEqual((rc, doc["result"]), (1, "fail"))
+            about_odd = [f for f in doc["findings"] if f["object"] == {"kind": "statement", "id": odd_id} and f["rule"] == "authored-licence-undeclared"]
+            self.assertEqual([f["seq"] for f in about_odd], [None])
+            unlisted = [f for f in doc["findings"] if f["rule"] == "edition-selects-unlisted-file"]
+            self.assertEqual(len(unlisted), 1)
+            self.assertNotIn("content", unlisted[0])
+            self.assertIn(shouting, unlisted[0]["message"])
+            self.assertEqual(
+                doc["edition"]["approvals"],
+                [{"statement": approval, "signer": SIGNER, "seq": statements[approval]["seq"], "counted": None}],
+            )
 
 
 if __name__ == "__main__":

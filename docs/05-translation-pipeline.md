@@ -61,7 +61,7 @@ yukon discussion list <setter>/<challenge> --json > raw/discussions.json
 
 Inspect the benchmark repository (`benchmark.json`, protected Lean/verifier target, and evaluator commit SHA) and normalize the extracted data into:
 - `staging/data/frontier.json` (conforming to [`schemas/frontier.schema.json`](../schemas/frontier.schema.json)):
-  - Separate `status` (`accepted`, `rejected`, `validating`) from `promotion_status` (`promoted` vs. non-promoted).
+  - Separate `status` (`accepted`, `rejected`, `validating`) from `promotion_status`, and keep the promotion value that was captured: `superseded` is its own value and is not recorded as `unpromoted` ([`03-hub-standard.md` §6.3](03-hub-standard.md#63-exact-big-integer--yukon-status-rules)).
   - Serialize every integer/rational bound exceeding `2^53 - 1` (`9007199254740991`) as an **exact decimal string** inside `metrics_exact`.
   - Deduplicate repeated cross-track binaries into `program_families` by `program_sha256` for multi-track Pareto benchmarks.
 - `staging/data/submissions.json` (conforming to [`schemas/submissions.schema.json`](../schemas/submissions.schema.json)):
@@ -81,6 +81,7 @@ Populate `staging/` using the canonical layout from [`03-hub-standard.md`](03-hu
    - Record exact theorem/section/Lean-declaration `locators` and `transfer_status` (`deployed`, `foundational`, `positive-lead`, `refuted-negative`, `surpassed`, `context-only`).
 2. **Atomic Markdown Pages** (`overview/`, `concepts/`, `papers/`, `submissions/`, `leads/`, `negatives/`):
    - Copy [`templates/wiki-starter/page-frontmatter.md.tmpl`](../templates/wiki-starter/page-frontmatter.md.tmpl) so every page carries canonical YAML frontmatter (`id`, `title`, `role`, `status`, `licence`, `cites`, `submissions`, `relations`).
+   - Write `cites`, `submissions` and `relations` so that each entry names exactly one page ([`03-hub-standard.md` §4.1](03-hub-standard.md#41-how-cites-submissions-and-relations-are-resolved)): a citation key is the `id` or file name of a paper note, a submission is cited by its whole UUID, and a relation is a typed relation, `related`, a registered link relation or a full URI.
    - Write concrete negative results (`negatives/<slug>.md`) for measured dead ends and impossibility counterexamples.
    - Write structured `staging/data/leads.json` alongside `leads/<slug>.md`.
 3. **Integration Contract (`staging/COMMONS.md`) & Wiki Front Door (`staging/README.md`):**
@@ -152,9 +153,22 @@ What this validates and generates:
 - Rejects any broken relative Markdown link inside `staging/` (links to `inventory.json` and `data/semantic-graph.jsonld`, which the script writes itself, are allowed in a clean directory).
 - Rejects any JSON integer with `|n| > 2^53 - 1` (enforcing decimal strings for big integers).
 - Rejects hardcoded mutable `github.com/.../blob/wiki` `@id`s in JSON-LD.
+- Rejects a `cites`, `submissions` or `relations` entry that fits two staged files, a `cites` or `submissions` entry that is not text, a relation name that is not a typed relation, a registered link relation or a full URI, a relation URL that needs percent-encoding, and two paper notes or two case studies with the same `id` ([`03-hub-standard.md` §4.1](03-hub-standard.md#41-how-cites-submissions-and-relations-are-resolved)).
 - Refuses an edition whose statement cannot fit in 65,536 bytes, and prints the estimated size otherwise.
 - Writes `staging/data/semantic-graph.jsonld` (with portable `urn:rc:sha256:<hex>` IDs) and `staging/inventory.json`.
 - Emits `drafts-001/{edition.json, describes/*.json, publish-plan.json, publish-commands.sh}`.
+
+The rejections are reported together, one `validation error:` line each, with exit status `1`, before the graph, the inventory or any draft is written. The size refusal comes later: the graph and the inventory are already written into `staging/` when it stops, and no draft is.
+
+**Read what the builder prints about references before you sign.** An entry that fits no staged file does not stop the build. It is kept under a logical ID in the graph and gets no `describes` link. The builder prints, on stderr, one `note:` line for each kind (citations without a paper note, submission references without a case study, relation targets that are not a staged file, pages that name themselves), and a `warning:` line for each entry that looks like a mistake: a citation key that is not in the bibliography, a submission ID that is not in the frontier or lineage data, a relation target that matches nothing, and submissions that share their first eight characters. It prints at most twenty warnings about entries and twenty about shared beginnings; `publish-plan.json` has every one:
+
+```bash
+jq '.references | {to_staged_files, external, unresolved: (.unresolved | length), self: (.self | length), notes}' \
+  ../work/drafts-001/publish-plan.json
+jq -r '.references.unresolved[] | [.problem, .page, .reference] | @tsv' ../work/drafts-001/publish-plan.json
+```
+
+A row's `problem` is `no-paper-note`, `no-case-study`, `no-such-page` or `generated-file`. A `no-paper-note` row has `in_bibliography` (true, false, or null when no bibliography was staged), and a `no-case-study` row has `in_ledger`: the staged data files that list the submission, an empty list when none does, or null when no frontier or lineage file was staged. Fix a typo in `staging/` and run the builder again. A signed annotation cannot be edited afterwards.
 
 Run the generated script inside the hub store directory:
 
@@ -220,6 +234,22 @@ python3 /path/to/yukon-hub-guide/scripts/verify_hub_and_wiki.py \
 It prints one `checked:` line for each of these, and says so when something was not checked. It does not check signatures: that is `commons fsck` and `commons verify`.
 
 A hub that predates this guide has old statements it cannot rewrite (for example `authored` statements without a licence). The auditor counts those as `history`, separately from findings about the chosen edition, and they do not fail the run. `--list-history` prints them and `--strict-history` makes them failures.
+
+`--json` prints the same audit as one JSON document on stdout ([`schemas/audit-report.schema.json`](../schemas/audit-report.schema.json)) instead of the text. The `FAIL:` lines still go to stderr and the exit status is the same.
+
+```bash
+python3 /path/to/yukon-hub-guide/scripts/verify_hub_and_wiki.py \
+  --store . --pin "${COLLECTION_ID}" --wiki-dir ../work/wiki-out --json > ../work/drafts-001/audit.json
+
+jq '{result, edition: .edition.edition, counts}' ../work/drafts-001/audit.json
+jq -r '.findings[] | [.scope, .rule, .object.kind, .object.id, (.reason // "")] | @tsv' ../work/drafts-001/audit.json
+```
+
+- Every finding has a `rule` (for example `authored-licence-undeclared`, `log-fork`, `wiki-file-unsigned`), a `scope`, the `object` it is about (`kind` and `id`: a statement ID, a blob digest, a signer, a path) and `fails`.
+- `scope` is `store` (control files, blob hashes, signer logs), `edition` (the chosen edition's inventory and the files it selects), `history`, or `wiki` (the reading copy). `counts.by_scope` holds all four, so `counts.by_scope.edition == 0` reads as "nothing found in the chosen edition". `counts.by_rule` gives each rule's count per scope.
+- A `history` finding says why in `reason`: `not-selected` (the edition does not select the file) or `replaced` (the same signer later signed another `authored` statement for the same file, named in `replaced_by`). Only disclosure and JSON-LD identifier findings can be `history`. A broken log, a wrong blob hash and an unsigned file in the reading copy always fail.
+- `edition.chosen_by` says where the inventory came from: `commons-report` (`--pin` or `--pin-report`), `caller` (a bare `--inventory-digest`, which nothing checked) or `highest-seq-on-disk` (a reading copy was given and no edition was named, so the highest-numbered edition statement in the store was used; the text output warns). Without a chosen edition there is no `history`: every disclosure finding is `store` and fails.
+- A disclosure finding carries the `signer` and `seq` of its statement, and `edition.approvals` lists the edition's approval statements with theirs. A correction was already signed when the edition was approved if `replaced_by.seq` is lower than the `seq` of a `counted` approval by the same signer.
 
 Commit the rendered tree to the `wiki` branch through a worktree kept beside the hub clone:
 
@@ -323,9 +353,24 @@ When the Yukon frontier advances or new papers/leads are added:
    - Unchanged files keep their exact `sha256` digest and are **skipped** in `publish-commands.sh` (no duplicate `authored` statements).
    - Modified paths automatically emit `--supersedes sha256:<old-digest>`.
    - `drafts/edition.json` sets `"predecessors": ["<PREV_EDITION_ID>"]` and lists the complete new member set.
+   - An unchanged page gets a new `describes` draft when a file it links to changed or was added, or when a file it may have linked to went away or was edited. See below.
 3. Run `publish-commands.sh`, read the IDs back, render and audit with `--pin`, then commit, push in two pushes and tag as in Steps 4 to 6.
 
-Known gap: an annotation is drafted only for a page whose own bytes changed. If page A cites page B and only B changed, A's existing annotation still points at B's old digest ([guide issue #3](https://github.com/brandon-eigenlabs/yukon-hub-guide/issues/3)). Upstream has not settled which annotation a reader should prefer for an unchanged page ([`research-commons#332`](https://github.com/research-common/research-commons/issues/332)).
+### Annotations of unchanged pages
+
+A `describes` statement links to other files by digest. If page A cites page B and only B changes, A's bytes are the same, but the link in A's last annotation names B's old digest. The builder therefore drafts a new annotation for A as well. It does so for every unchanged file whose `cites`, `submissions` or `relations` target, or whose `alternate` bibliography format, has a different digest than in `--prev-inventory` or is new, and for every unchanged file with an entry whose target may have gone away or stopped answering to it (below). It prints how many, and lists them with the reason:
+
+```bash
+jq -r '.reannotated[] | "\(.path)  <-  \(.because | join(", "))"' ../work/drafts-002/publish-plan.json
+```
+
+- The links every annotation carries (to the collection, the inventory and `COMMONS.md`) do not count. The inventory changes in every edition, so counting them would re-annotate every file every time.
+- **When a file went away, was renamed or was edited**, the builder cannot tell which entries meant it before: the previous inventory records each file's path and role, not its `id`, and an edit can change a page's `id:` or `role:`. An entry that resolves to an unchanged file resolved to that file before, so only an entry that names no staged file now is in doubt. The builder re-annotates every unchanged page that has such an entry of the matching kind: a citation when a paper note went away or was edited, a submission when a case study went away or was edited, and any relation target when any file went away or was edited. `because` then lists every such file. Most of those pages never linked to any of them. Each costs one annotation, and no page keeps a link to a file that is gone or that no longer answers to the name.
+- **What that costs.** A page whose entries all name a staged file is never re-annotated by that rule. A page with an entry that names none is re-annotated in every edition that edits or removes a file of that kind, which on a busy hub is most of them: of the 15 editions of consensus-fast from 014 to 028, 13 edited a paper note and all 15 edited a case study. The builder's `note:` lines (Step 4) count those entries. Writing the missing paper note or case study, or taking the entry out, ends it.
+- A relation target that is written as a path, and whose file went away, is re-annotated even if another page answers to the same string as its `id` now. So is a page that links to a file which has taken on the page's own bytes: that link is gone (`03-hub-standard.md` §4.1).
+- A re-annotated page is not republished: it gets no new `authored` statement and stays in `skipped_unchanged`.
+- **Earlier annotations stay in the log.** After this, page A has two `describes` statements by the hub's key, and `commons show <A's digest> --json` lists both under `statements_about`. Which annotation a reader should take for a given edition is not settled upstream ([`research-commons#332`](https://github.com/research-common/research-commons/issues/332)), and this guide's builder does not list annotations as members of the edition. A reader who needs the links of one edition reads that edition's `data/semantic-graph.jsonld`: it is a member of the edition, and it holds every page's links at that edition's digests.
+- **A hub with editions compiled before this rule** has pages whose newest annotation names old digests. Each is corrected the next time one of its links moves. `--refresh-annotations` corrects all of them in one edition: it drafts an annotation for every file except the inventory, changed or not. It costs one `describes` statement per file: about 600 on the largest hub, which at the two seconds per statement measured in Step 4 for a store that size is about twenty minutes of signing. It is also the repair for a link that an earlier version of the builder resolved to the wrong page ([guide issues #8](https://github.com/brandon-eigenlabs/yukon-hub-guide/issues/8) and [#11](https://github.com/brandon-eigenlabs/yukon-hub-guide/issues/11)): a wrong link in an old annotation cannot be removed, only followed by a correct one. Whether to spend the statements is the hub owner's decision. Ask before you use it.
 
 ---
 

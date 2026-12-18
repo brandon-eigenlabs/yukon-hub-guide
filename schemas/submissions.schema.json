@@ -53,7 +53,8 @@
           },
           "promotion_status": {
             "type": "string",
-            "enum": ["promoted", "unpromoted", "pareto-frontier", "pareto-dominated", "baseline", "none"]
+            "description": "The promotion outcome, kept apart from `status`. Record the value that was captured from Yukon and do not fold one into another: a row captured as `superseded` stays `superseded`, not `unpromoted`.",
+            "enum": ["promoted", "superseded", "unpromoted", "pareto-frontier", "pareto-dominated", "baseline", "none"]
           },
           "evaluated_commit": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
           "created_at": { "type": "string", "format": "date-time" },

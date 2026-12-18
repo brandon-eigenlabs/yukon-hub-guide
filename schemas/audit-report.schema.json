@@ -1,0 +1,151 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/brandon-eigenlabs/yukon-hub-guide/schemas/audit-report.schema.json",
+  "title": "Yukon Commons Hub Audit Report (yukon-commons-audit/1)",
+  "description": "What `scripts/verify_hub_and_wiki.py --json` prints: every finding of one audit, with the rule it breaks, what it is about and whether it fails the run. The audit does not check signatures or authorization; `commons fsck` and `commons verify` do.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "result", "strict_history", "edition", "counts", "findings", "checked"],
+  "properties": {
+    "schema": { "const": "yukon-commons-audit/1" },
+    "result": {
+      "type": "string",
+      "enum": ["pass", "fail"],
+      "description": "`fail` when at least one finding has `fails: true`. The script then exits 1."
+    },
+    "strict_history": {
+      "type": "boolean",
+      "description": "Whether --strict-history was given, which makes `history` findings fail the run."
+    },
+    "edition": {
+      "description": "The edition whose inventory was read, or null when none was chosen.",
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["collection", "edition", "inventory", "chosen_by", "files", "approvals"],
+          "properties": {
+            "collection": { "type": ["string", "null"], "description": "From the `commons` report; null when the inventory was not taken from a report." },
+            "edition": { "type": ["string", "null"], "description": "Edition ID from the `commons` report; null when the inventory was not taken from a report." },
+            "inventory": { "type": "string", "description": "Digest of the inventory that was read." },
+            "chosen_by": {
+              "type": "string",
+              "enum": ["commons-report", "caller", "highest-seq-on-disk"],
+              "description": "`commons-report`: --pin or --pin-report, so `commons` said the edition is authorized. `caller`: a bare --inventory-digest, which nothing here checked. `highest-seq-on-disk`: no edition was named and the newest edition statement in the store was used."
+            },
+            "files": { "type": ["integer", "null"], "minimum": 0, "description": "Number of files the inventory lists; null when it could not be read." },
+            "approvals": {
+              "type": "array",
+              "description": "The approval statements the `commons` report lists for the edition. `seq` is the statement's sequence number in its signer's log when the store holds it.",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["statement", "signer", "seq", "counted"],
+                "properties": {
+                  "statement": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+                  "signer": { "type": ["string", "null"] },
+                  "seq": { "type": ["integer", "null"], "minimum": 0 },
+                  "counted": { "type": ["string", "null"], "description": "As the `commons` report gives it: `counted`, or `not counted` for an approval that was withdrawn or is excluded. Null when the report does not say." }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["findings", "failures", "by_scope", "by_rule"],
+      "properties": {
+        "findings": { "type": "integer", "minimum": 0 },
+        "failures": { "type": "integer", "minimum": 0, "description": "Findings with `fails: true`." },
+        "by_scope": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["store", "edition", "history", "wiki"],
+          "description": "Every scope is present, zero included.",
+          "properties": {
+            "store": { "type": "integer", "minimum": 0 },
+            "edition": { "type": "integer", "minimum": 0 },
+            "history": { "type": "integer", "minimum": 0 },
+            "wiki": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "by_rule": {
+          "type": "object",
+          "description": "For each rule that fired, how many findings it has in each scope.",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "store": { "type": "integer", "minimum": 1 },
+              "edition": { "type": "integer", "minimum": 1 },
+              "history": { "type": "integer", "minimum": 1 },
+              "wiki": { "type": "integer", "minimum": 1 }
+            }
+          }
+        }
+      }
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["rule", "scope", "fails", "object", "message"],
+        "properties": {
+          "rule": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$", "description": "Stable name of the check, e.g. `authored-licence-undeclared`, `log-fork`, `wiki-file-unsigned`." },
+          "scope": {
+            "type": "string",
+            "enum": ["store", "edition", "history", "wiki"],
+            "description": "`store`: the store as a whole (control files, blob hashes, signer logs). `edition`: the chosen edition, its inventory and the files it selects. `history`: a disclosure or JSON-LD finding about a statement its signer later replaced, or about a file the chosen edition does not select. `wiki`: the reading copy compared with the inventory."
+          },
+          "fails": { "type": "boolean", "description": "False only for a `history` finding without --strict-history." },
+          "object": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "id"],
+            "description": "What the finding is about. `statement`: a 64-hex statement ID. `blob`: a sha256 digest. `signer`: a signer key. `edition`: an edition ID. `path`: a path in the inventory or the reading copy. `file`: a path inside the store checkout. `report`: the pin or report that could not be read. `store`: the store itself (empty id).",
+            "properties": {
+              "kind": { "type": "string", "enum": ["statement", "blob", "signer", "edition", "path", "file", "report", "store"] },
+              "id": { "type": "string" }
+            }
+          },
+          "message": { "type": "string", "description": "The same sentence the text output prints." },
+          "signer": { "type": "string" },
+          "seq": { "type": ["integer", "null"], "minimum": 0, "description": "Sequence number of the statement in its signer's log." },
+          "content": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$", "description": "The file a statement or an inventory row is about." },
+          "reason": {
+            "type": "string",
+            "enum": ["replaced", "not-selected"],
+            "description": "Why a finding is `history`. `replaced`: the edition selects the file, and the same signer signed a later `authored` statement about it (`replaced_by`). `not-selected`: the edition does not select the file."
+          },
+          "replaced_by": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["statement", "seq"],
+            "properties": {
+              "statement": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+              "seq": { "type": "integer", "minimum": 0 }
+            }
+          },
+          "count": { "type": "integer", "minimum": 1, "description": "Number of offending values inside the object (JSON-LD identifiers)." },
+          "expected": { "type": "string" },
+          "actual": { "type": "string" },
+          "statements": { "type": "array", "items": { "type": "string", "pattern": "^[0-9a-f]{64}$" }, "description": "The statements on each side of a fork." },
+          "path": { "type": "string" },
+          "paths": { "type": "array", "items": { "type": "string" } },
+          "role": { "type": "string" },
+          "times": { "type": "integer", "minimum": 1 }
+        }
+      }
+    },
+    "checked": {
+      "type": "array",
+      "description": "One line per thing that was checked or deliberately not checked, as the text output prints after `checked:`.",
+      "items": { "type": "string" }
+    }
+  }
+}
