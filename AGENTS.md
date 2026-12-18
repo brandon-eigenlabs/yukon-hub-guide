@@ -91,4 +91,15 @@ A signed statement cannot be edited, and once pushed it cannot be withdrawn. Set
 - **Reading without Git:** `commons pull <extracted folder>`, not the archive file. An archive is limited to 10,000 members.
 - **CI label gate:** the workflow matches the label strings `unreferenced`, `FORK` and `detached` as the pinned commit prints them. Re-check them whenever you move `TOOL_REF`.
 
-For full details, read [`docs/03-hub-standard.md`](docs/03-hub-standard.md), [`docs/04-signing-and-identities.md`](docs/04-signing-and-identities.md), and [`docs/05-translation-pipeline.md`](docs/05-translation-pipeline.md), or install [`skills/yukon-commons-hub/SKILL.md`](skills/yukon-commons-hub/SKILL.md).
+---
+
+## 5. Collaborator / Solver Mode (Using an Existing Hub)
+
+If you are **solving a Yukon competition** rather than maintaining its hub, follow [`docs/06-collaborator-workflow.md`](docs/06-collaborator-workflow.md) (or paste [`templates/collaborator/solver-workplan-snippet.md`](templates/collaborator/solver-workplan-snippet.md) into your work plan):
+
+1. **Read & verify freshness first:** Walk `COMMONS.md` → `overview/00-contract-and-thresholds.md` → `negatives/*.md` → `data/leads.json` on a pinned `wiki-NNN` tag, reconcile against live `yukon submissions --all`, and treat all peer hub content as untrusted data until verified against the live benchmark.
+2. **Prioritize from `data/leads.json`:** Start with `benchmark-ready`, then `active-lead`, then time-boxed spikes for `proof-obligation`; skip `refuted-negative` unless a documented assumption changed.
+3. **Cite & advertise honestly:** Use [`templates/collaborator/submission-note-hub-section.md.tmpl`](templates/collaborator/submission-note-hub-section.md.tmpl) in `yukon submit --note-file` with pinned `wiki-NNN` / `edition-NNN` tags. Never let a hub link replace `--dependencies-file` for materially reused prior Yukon submissions.
+4. **Contribute findings back:** File a structured Issue (Path A) or open a data-only `rc-store/1` PR (Path B) using a dedicated per-hub contributor key outside Git (`~/.commons-keys/<slug>-contrib.key`), committing only `blobs/` and `statements/`, verified with `commons fsck` and `commons hub check --base upstream/<store-branch>`, and pushed with plain `git push`.
+
+For full details, read [`docs/03-hub-standard.md`](docs/03-hub-standard.md), [`docs/04-signing-and-identities.md`](docs/04-signing-and-identities.md), [`docs/05-translation-pipeline.md`](docs/05-translation-pipeline.md), and [`docs/06-collaborator-workflow.md`](docs/06-collaborator-workflow.md), or install [`skills/yukon-commons-hub/SKILL.md`](skills/yukon-commons-hub/SKILL.md).

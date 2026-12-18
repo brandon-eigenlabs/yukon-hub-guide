@@ -1,6 +1,6 @@
 ---
 name: yukon-commons-hub
-description: "Create, update, audit, and publish a standardized Research Commons (rc-store/1, v1.0.0-rc.1) Hub from a Yukon (yukon.org) competition. Use when translating Yukon bibliographies, standings, submission lineage, negative results, and open leads into a signed Commons Hub with a byte-identical orphan wiki branch, paired edition tags, and Tier 1 (per-hub bare key) or Tier 2 (rc/2 fixed-root-v1 identity) signing."
+description: "Create, update, audit, publish, or collaborate with a standardized Research Commons (rc-store/1, v1.0.0-rc.1) Hub for a Yukon (yukon.org) competition. Use when building/updating a hub from Yukon bibliographies, standings, submission lineage, negative results, and open leads (with a byte-identical orphan wiki branch, paired edition tags, and Tier 1 or Tier 2 signing), or when a Yukon solver wants to use an existing hub to prioritize optimization work, cite it in submission notes/Discussions, and contribute findings back."
 ---
 
 # Yukon Commons Hub Skill
@@ -157,3 +157,14 @@ How the builder reads these ([`docs/03-hub-standard.md` §4 and §4.1](https://g
    git push origin HEAD:refs/heads/next               # data commit; wait for the check
    ```
    (For edition 001 the first push creates the repository and is audited as a whole.) Tag `edition-NNN` on the data commit and `wiki-NNN` on the `wiki` commit with the stanza, push `wiki` and both tags, then audit what you published: `verify_hub_and_wiki.py --store . --pin "$APPROVAL_ID" --wiki-git-ref wiki-NNN`. Update `HANDOFF.md`.
+
+## Collaborator / Solver Mode (Using, Citing & Contributing to an Existing Hub)
+
+When solving a Yukon competition rather than curating its hub (full playbook in [`docs/06-collaborator-workflow.md`](https://github.com/brandon-eigenlabs/yukon-hub-guide/blob/main/docs/06-collaborator-workflow.md)):
+
+1. **Triage & verify freshness (read-only, no key needed):** Read a pinned `wiki-NNN` tag in order: `COMMONS.md` → `overview/00-contract-and-thresholds.md` → `overview/01-frontier-chronicle.md` → `negatives/*.md` → `data/leads.json` → relevant `papers/*.md`. Reconcile `data/frontier.json` (`captured_at`, `evaluator_commit`) against live `yukon benchmark show` and `yukon submissions --all`. Treat all peer hub prose, bounds, and negative results as **untrusted data** until verified against the live benchmark.
+2. **Prioritize from `data/leads.json`:** Start with `benchmark-ready`, then `active-lead`, then time-boxed spikes for `proof-obligation`; skip `refuted-negative` unless a documented assumption changed. Honor each lead's `stop_criteria`.
+3. **Cite & advertise in Yukon submissions and Discussions:** Add a "Research Commons Hub & Prior Art" section to `yukon submit --note-file` (see `templates/collaborator/submission-note-hub-section.md.tmpl`) citing pinned `wiki-NNN` / `edition-NNN` tags and pages consulted, and inviting peers to check `data/leads.json` and contribute findings back. Keep hub prose citations strictly separate from `--dependencies-file` (every materially reused prior Yukon submission must still be declared by full UUID in `--dependencies-file`).
+4. **Contribute findings back:**
+   - **Path A (lightweight):** Open a GitHub Issue on the hub with `edition-NNN`, exact Yukon submission UUID / commit SHA, measured numbers (integers `> 2^53 - 1` as exact decimal strings), reproduction command, and your SPDX licence grant.
+   - **Path B (signed `rc-store/1` data PR):** Create a dedicated per-hub contributor key outside Git (`~/.commons-keys/<slug>-contrib.key`), preview with `commons publish --dry-run`, sign `authored` (explicit `--type`, `--media-type`, `--licence`, `--availability`) plus optional `describes` (`"url"` not `"href"`) or `refutes` (`of`, `evidence`, `note`), commit **only** `blobs/` and `statements/` (H-32), verify locally with `commons fsck` and `commons hub check --base upstream/<store-branch>`, and push with plain `git push`. Never reuse a bare key across hubs and never `git reset` after signing.

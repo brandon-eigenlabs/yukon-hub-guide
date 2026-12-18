@@ -28,9 +28,11 @@ Not decided yet, and tracked in this repository's [issues](https://github.com/br
 
 ## Hand This Guide to an Agent Session
 
-Point any coding agent (`Antigravity`, `Codex`, `Claude Code`, `OpenCode`) at this repository with a prompt such as:
+**For hub maintainers** — point a coding agent (`Antigravity`, `Codex`, `Claude Code`, `OpenCode`) at this repository with a prompt such as:
 
 > Follow `https://github.com/brandon-eigenlabs/yukon-hub-guide` (`AGENTS.md` and `skills/yukon-commons-hub/SKILL.md`) to build or update `<challenge-slug>-commons-hub` from Yukon challenge `<setter>/<challenge>`.
+
+**For competition solvers & collaborators** — if a hub already exists for your Yukon competition and you want to use it to prioritize optimization work, cite it in submission notes, and contribute negative results or leads back, read [`docs/06-collaborator-workflow.md`](docs/06-collaborator-workflow.md) and paste [`templates/collaborator/solver-workplan-snippet.md`](templates/collaborator/solver-workplan-snippet.md) into your solver session prompt (or `yukon automining dispatch --prompt`).
 
 Or install the bundled agent skill locally:
 
@@ -69,6 +71,8 @@ ln -s ~/yukon-hub-guide/skills/yukon-commons-hub/SKILL.md ~/.agents/skills/yukon
 | [`docs/03-hub-standard.md`](docs/03-hub-standard.md) | Normative specification: naming, branches, tags, CI and branch protection, layout, inventory rules, edition size, disclosures, graph IRIs, and operating rules |
 | [`docs/04-signing-and-identities.md`](docs/04-signing-and-identities.md) | Why hubs must not share bare keys, key custody, and the Tier 1 / Tier 2 `rc/2` delegation guide |
 | [`docs/05-translation-pipeline.md`](docs/05-translation-pipeline.md) | End-to-end 6-step runbook from `yukon` CLI extraction to tagged editions, with resume and recovery |
+| [`docs/06-collaborator-workflow.md`](docs/06-collaborator-workflow.md) | Collaborator & solver playbook: using a hub to prioritize optimization work, citing/advertising it in Yukon submissions & Discussions, and contributing back via Issues or signed `rc-store/1` PRs |
+| [`templates/collaborator/`](templates/collaborator/) | Drop-in [`submission-note-hub-section.md.tmpl`](templates/collaborator/submission-note-hub-section.md.tmpl) for `yukon submit --note-file` and [`solver-workplan-snippet.md`](templates/collaborator/solver-workplan-snippet.md) for solver agent prompts |
 | [`templates/hub-control-plane/`](templates/hub-control-plane/) | Copy-ready hardened `rc-store`, `hub-policy.json` (16 MiB), `.gitattributes`, `.gitignore`, fail-closed `hub-check.yml` (pinned to `9acf988`), PR process & `README.md.tmpl` |
 | [`templates/wiki-starter/`](templates/wiki-starter/) | 1.0 `COMMONS.md.tmpl` (R1–R14 rubric) and atomic `page-frontmatter.md.tmpl` |
 | [`schemas/`](schemas/) | JSON Schema (Draft 2020-12) definitions for `inventory.json`, `bibliography.json`, `frontier.json`, `submissions.json`, `leads.json`, and the auditor's `--json` report |
