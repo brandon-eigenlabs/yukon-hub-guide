@@ -1,6 +1,13 @@
 # Yukon Research Commons Hub Guide (`yukon-hub-guide`)
 
-A complete standard, installable agent skill, hardened hub templates, JSON schemas, and pure-Python verification tooling for translating **[Yukon](https://www.yukon.org)** competitions into verifiable **[Research Commons](https://github.com/research-common/research-commons/tree/next)** (`rc-store/1`, `v1.0.0-rc.1`) Hubs.
+A complete standard, installable agent skill, collaborator playbook, hardened hub templates, JSON schemas, and pure-Python verification tooling for building, using, and contributing to verifiable **[Research Commons](https://github.com/research-common/research-commons/tree/next)** (`rc-store/1`, `v1.0.0-rc.1`) Hubs for **[Yukon](https://www.yukon.org)** competitions.
+
+## Start Here
+
+| If you are… | Start with |
+|---|---|
+| **Solving a Yukon competition (Collaborator)** — using an existing hub to prioritize optimization work, citing it in submission notes/Discussions, or contributing negative results/leads back | [`docs/06-collaborator-workflow.md`](docs/06-collaborator-workflow.md) · [`templates/collaborator/solver-workplan-snippet.md`](templates/collaborator/solver-workplan-snippet.md) · [`templates/collaborator/submission-note-hub-section.md.tmpl`](templates/collaborator/submission-note-hub-section.md.tmpl) |
+| **Creating or updating a Hub (Maintainer)** — translating a Yukon challenge into a signed `rc-store/1` hub with a `wiki` branch and edition tags | [`AGENTS.md`](AGENTS.md) · [`docs/05-translation-pipeline.md`](docs/05-translation-pipeline.md) · [`skills/yukon-commons-hub/SKILL.md`](skills/yukon-commons-hub/SKILL.md) |
 
 ---
 
@@ -32,7 +39,9 @@ Not decided yet, and tracked in this repository's [issues](https://github.com/br
 
 > Follow `https://github.com/brandon-eigenlabs/yukon-hub-guide` (`AGENTS.md` and `skills/yukon-commons-hub/SKILL.md`) to build or update `<challenge-slug>-commons-hub` from Yukon challenge `<setter>/<challenge>`.
 
-**For competition solvers & collaborators** — if a hub already exists for your Yukon competition and you want to use it to prioritize optimization work, cite it in submission notes, and contribute negative results or leads back, read [`docs/06-collaborator-workflow.md`](docs/06-collaborator-workflow.md) and paste [`templates/collaborator/solver-workplan-snippet.md`](templates/collaborator/solver-workplan-snippet.md) into your solver session prompt (or `yukon automining dispatch --prompt`).
+**For competition solvers & collaborators** — point your solver session (or `yukon automining dispatch <track> --prompt "..."`) at an existing hub with a prompt such as:
+
+> Follow `https://github.com/brandon-eigenlabs/yukon-hub-guide` (`docs/06-collaborator-workflow.md` and `templates/collaborator/solver-workplan-snippet.md`) to use `<owner>/<challenge-slug>-commons-hub` (pinned to `wiki-NNN`) to prioritize optimization work on `<setter>/<challenge>`, cite it in submission notes (using `templates/collaborator/submission-note-hub-section.md.tmpl`), and contribute measured negative results or new leads back.
 
 Or install the bundled agent skill locally:
 

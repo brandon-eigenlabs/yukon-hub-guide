@@ -1,6 +1,9 @@
 # AGENTS.md — Operating Guide for Yukon Commons Hubs
 
-If you are a coding agent tasked with creating or updating a Research Commons (`rc-store/1`, `v1.0.0-rc.1`) Hub for a [Yukon](https://www.yukon.org) competition, follow this repository's standard.
+Choose the workflow that matches your task:
+
+- **Solving a Yukon competition (Collaborator / Solver):** If you are competing on a Yukon challenge and want to use an existing hub to prioritize optimization work, cite it in submission notes/Discussions, or contribute negative results/leads back, **jump straight to [§5 Collaborator / Solver Mode](#5-collaborator--solver-mode-using-an-existing-hub)** and [`docs/06-collaborator-workflow.md`](docs/06-collaborator-workflow.md). Skip §§0–3 (maintainer-only).
+- **Creating or updating a Commons Hub (Maintainer):** Follow §§0–4 below for `rc-store/1` (`v1.0.0-rc.1`) hub curation.
 
 Written for `commons` at `9acf9885ec22147fa160745b83bc6400daf23ac4` (`next`). What was run, and on which hubs, is in the README's [Status](README.md#status) section.
 

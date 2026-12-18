@@ -5,7 +5,10 @@ description: "Create, update, audit, publish, or collaborate with a standardized
 
 # Yukon Commons Hub Skill
 
-Build and maintain verifiable, content-addressed [Research Commons](https://github.com/research-common/research-commons/tree/next) (`rc-store/1`, `v1.0.0-rc.1`) hubs for [Yukon](https://www.yukon.org) competitions.
+Build, maintain, or collaborate with verifiable, content-addressed [Research Commons](https://github.com/research-common/research-commons/tree/next) (`rc-store/1`, `v1.0.0-rc.1`) hubs for [Yukon](https://www.yukon.org) competitions.
+
+- **Competing on Yukon (Collaborator / Solver)?** Jump straight to **[Collaborator / Solver Mode](#collaborator--solver-mode-using-citing--contributing-to-an-existing-hub)** below and [`docs/06-collaborator-workflow.md`](https://github.com/brandon-eigenlabs/yukon-hub-guide/blob/main/docs/06-collaborator-workflow.md) — skip the hub-maintainer sections above it.
+- **Creating or updating a Hub (Maintainer)?** Follow the sections below in order.
 
 Checked against `commons` at `9acf9885ec22147fa160745b83bc6400daf23ac4` (`next`, 2026-12-17). The scripts named below are in [`yukon-hub-guide`](https://github.com/brandon-eigenlabs/yukon-hub-guide) under `scripts/`.
 
