@@ -26,7 +26,9 @@ A bare --inventory-digest is the caller's claim: the audit then says so.
 --json prints the audit as one JSON document (schemas/audit-report.schema.json):
 every finding with its rule, its scope (store, edition, history or wiki), the ID
 of the object it is about and whether it fails the run, plus counts by scope and
-by rule. The exit status is the same with and without --json.
+by rule. The exit status is the same with and without --json. An input the
+audit cannot read (a statement that is not a JSON object, a git ref that does
+not exist) is a failing finding like any other, in both formats.
 """
 
 from __future__ import annotations
@@ -37,6 +39,7 @@ import json
 import re
 import subprocess
 import sys
+import traceback
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
@@ -72,6 +75,58 @@ def sha256_hex(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _as_json(value: Any, limit: int = 80) -> str:
+    """A value read from a file the audit did not write, as short JSON text for a message."""
+    try:
+        text = json.dumps(value, sort_keys=True)
+    except RecursionError:
+        # json.loads can read what json.dumps does not follow: Python 3.15 reads a list nested 125,000 deep.
+        return "a value nested too deeply to show"
+    return text if len(text) <= limit else text[: limit - 3] + "..."
+
+
+def _entries(value: Any) -> Any:
+    """What the audit reads as the entries of a `links`, `inputs` or `members` list.
+
+    A number or `true` in that place holds no entries; _unreadable_fields reports it.
+    """
+    return value if isinstance(value, (list, str, dict)) else []
+
+
+def _unreadable_fields(kind: Any, body: dict[str, Any]) -> list[tuple[str, Any, str]]:
+    """(field, value, what it should be) for each part of a statement body the audit cannot read.
+
+    These are the shapes that used to stop the audit: a number or `true` where a list of links,
+    inputs or members belongs, and an edition whose `contents` is not an object.
+    """
+    prov, contents = body.get("provenance"), body.get("contents")
+    lists = [("links", body.get("links"))]
+    if isinstance(prov, dict):
+        lists.append(("provenance.inputs", prov.get("inputs")))
+    if isinstance(contents, dict):
+        lists.append(("contents.members", contents.get("members")))
+    found = [(name, value, "a list") for name, value in lists if value and not isinstance(value, (list, str, dict))]
+    if kind == "edition" and contents and not isinstance(contents, dict):
+        found.append(("contents", contents, "an object"))
+    return found
+
+
+def _why_no_digest(body: Any) -> str:
+    """Why an `authored` statement names no file the audit can look up."""
+    if body is None:
+        return "it has no body"
+    if not isinstance(body, dict):
+        return f"its body is {_as_json(body)}, not a JSON object"
+    content = body.get("content")
+    if content is None:
+        return "its body has no content"
+    if not isinstance(content, dict):
+        return f"body.content is {_as_json(content)}, not a JSON object"
+    if content.get("digest") is None:
+        return "body.content has no digest"
+    return f"body.content.digest is {_as_json(content['digest'])}, not sha256:<64 lower-case hex>"
+
+
 def collect_referenced_blobs(body: dict[str, Any], refs: set[str]) -> None:
     def add_digest(val: Any) -> None:
         if isinstance(val, str):
@@ -91,21 +146,21 @@ def collect_referenced_blobs(body: dict[str, Any], refs: set[str]) -> None:
     prov = body.get("provenance")
     if isinstance(prov, dict):
         add_digest(prov.get("workflow"))
-        for inp in prov.get("inputs") or []:
+        for inp in _entries(prov.get("inputs")):
             add_digest(inp)
 
     about = body.get("about")
     if isinstance(about, dict):
         add_digest(about.get("content"))
 
-    for lnk in body.get("links") or []:
+    for lnk in _entries(body.get("links")):
         if isinstance(lnk, dict):
             add_digest(lnk.get("content"))
 
     contents = body.get("contents")
     if isinstance(contents, dict):
         add_digest(contents.get("schema"))
-        for mem in contents.get("members") or []:
+        for mem in _entries(contents.get("members")):
             if isinstance(mem, dict):
                 add_digest(mem.get("content"))
 
@@ -156,12 +211,27 @@ def read_wiki_from_git_ref(store_dir: Path, ref: str) -> dict[str, bytes]:
     for name in git("ls-tree", "-r", "--name-only", "-z", ref).split(b"\x00"):
         if not name:
             continue
-        try:
-            rel = name.decode("utf-8")
-        except UnicodeDecodeError as exc:
-            raise WikiUnreadable(f"the wiki ref '{ref}' holds a file whose name is not UTF-8: {name!r}") from exc
+        # A name that is not UTF-8 cannot be in the inventory; it is kept as it is and reported as an unsigned file.
+        rel = name.decode("utf-8", "surrogateescape")
         files[rel] = git("show", f"{ref}:{rel}")
     return files
+
+
+def _finding(rule: str, scope: str, message: str, kind: str, ident: str, **more: Any) -> dict[str, Any]:
+    """One failing finding: the rule it breaks, its scope, and the object it is about."""
+    return {"rule": rule, "scope": scope, "fails": True, "object": {"kind": kind, "id": ident}, "message": message, **more}
+
+
+def _stopped(exc: BaseException) -> dict[str, Any]:
+    """The last resort: an input the audit does not handle becomes one failing finding, not a traceback."""
+    frames = traceback.extract_tb(exc.__traceback__)
+    where = f", raised at {Path(frames[-1].filename).name}:{frames[-1].lineno}" if frames else ""
+    return _finding(
+        "audit-stopped", "store",
+        f"the audit stopped on an input it does not handle ({type(exc).__name__}: {exc}{where}); what it found "
+        "before that is reported and nothing after it was checked. Please report this with the file that caused it",
+        "store", "",
+    )
 
 
 class _Audit:
@@ -175,33 +245,41 @@ class _Audit:
     def __init__(self) -> None:
         self.findings: list[dict[str, Any]] = []
         self.pending: list[tuple[str, str, int, dict[str, Any]]] = []  # (signer, blob hex, seq, finding)
-        self.latest_authored: dict[tuple[str, str], tuple[int, str]] = {}  # (signer, blob hex) -> (seq, statement)
+        # (signer, blob hex) -> (seq, statement) of every `authored` statement by that signer about that file
+        self.authored: dict[tuple[str, str], list[tuple[int, str]]] = {}
         self.selected: set[str] | None = None  # blob hexes of the chosen edition, once its inventory is read
         self.statements: dict[str, dict[str, Any]] = {}
         self.edition: dict[str, Any] | None = None
 
     def add(self, rule: str, scope: str, message: str, kind: str, ident: str, **more: Any) -> None:
-        self.findings.append(
-            {"rule": rule, "scope": scope, "fails": True, "object": {"kind": kind, "id": ident}, "message": message, **more}
-        )
+        self.findings.append(_finding(rule, scope, message, kind, ident, **more))
 
     def defer(self, about: tuple[str, str, int], rule: str, message: str, kind: str, ident: str, **more: Any) -> None:
         """Hold a finding about one file's disclosures; `about` is (signer, blob hex, seq of the statement)."""
-        finding = {"rule": rule, "scope": "store", "fails": True, "object": {"kind": kind, "id": ident}, "message": message, **more}
-        self.pending.append((*about, finding))
+        self.pending.append((*about, _finding(rule, "store", message, kind, ident, **more)))
+
+    def next_authored(self, signer: str, bhex: str, seq: int) -> tuple[int, str] | None:
+        """The next later `authored` statement by the same signer about the same file: the smallest seq above `seq`.
+
+        The next one, not the newest: a reader can then tell whether a correction was in place when an
+        edition was approved (its seq is below the approval's) however many times the file was signed since.
+        """
+        later = [pair for pair in self.authored.get((signer, bhex), []) if pair[0] > seq]
+        return min(later) if seq >= 0 and later else None
 
     def settle(self, strict_history: bool) -> None:
         """Place each waiting finding: the store, the chosen edition, or its history."""
         for signer, bhex, seq, finding in self.pending:
-            if self.selected is None:
-                pass  # no edition was read: the finding is about the store, as before pins existed
+            later = self.next_authored(signer, bhex, seq)
+            if self.selected is None or not bhex:
+                # No edition was read, or the statement names no file: the finding is about the store.
+                pass
             elif bhex not in self.selected:
                 finding.update(scope="history", fails=strict_history, reason="not-selected")
-            elif seq >= 0 and self.latest_authored.get((signer, bhex), (seq, ""))[0] != seq:
-                later_seq, later_id = self.latest_authored[(signer, bhex)]
+            elif later is not None:
                 finding.update(
                     scope="history", fails=strict_history, reason="replaced",
-                    replaced_by={"statement": later_id, "seq": later_seq},
+                    replaced_by={"statement": later[1], "seq": later[0]},
                 )
             else:
                 finding["scope"] = "edition"
@@ -237,14 +315,18 @@ def audit_hub(
     `rule`, `scope` (one of SCOPES), `fails`, `object` (`kind` and `id`),
     `message`, and what else is known about it (see audit_report). `edition`,
     when given, receives what was learned about the chosen edition.
+
+    An input the audit does not handle is returned as one more failing finding
+    (`audit-stopped`), after what was found before it; it is never raised.
     """
     if notes is None:
         notes = []
     audit = _Audit()
     try:
         _audit(store_dir, inventory_digest, wiki_dir, wiki_git_ref, selection, notes, audit)
-    finally:
-        audit.settle(strict_history=history is None)
+    except Exception as exc:  # noqa: BLE001 - the last resort, see _stopped
+        audit.findings.append(_stopped(exc))
+    audit.settle(strict_history=history is None)
     if history is not None:
         history.extend(f["message"] for f in audit.findings if not f["fails"])
     if findings is not None:
@@ -356,9 +438,14 @@ def _audit(
     else:
         try:
             marker = json.loads(rc_store.read_text(encoding="utf-8"))
-            if marker.get("layout") != "rc-store/1":
+            if not isinstance(marker, dict):
+                audit.add(
+                    "store-marker-invalid", "store",
+                    f'rc-store holds {_as_json(marker)}, not the JSON object {{"layout": "rc-store/1"}}', "file", "rc-store",
+                )
+            elif marker.get("layout") != "rc-store/1":
                 audit.add("store-marker-invalid", "store", f"unexpected rc-store layout: {marker}", "file", "rc-store")
-        except json.JSONDecodeError as exc:
+        except (json.JSONDecodeError, UnicodeDecodeError, RecursionError) as exc:
             audit.add("store-marker-invalid", "store", f"invalid rc-store JSON: {exc}", "file", "rc-store")
 
     if not (store_dir / ".gitattributes").is_file():
@@ -380,8 +467,14 @@ def _audit(
     else:
         try:
             pol = json.loads(policy_path.read_text(encoding="utf-8"))
-            lim = pol.get("limits")
-            if not isinstance(lim, dict) or "blob_bytes" not in lim:
+            lim = pol.get("limits") if isinstance(pol, dict) else None
+            if not isinstance(pol, dict):
+                audit.add(
+                    "hub-policy-invalid", "store",
+                    f"hub-policy.json holds {_as_json(pol)}, not a JSON object with an explicit limits.blob_bytes",
+                    "file", "hub-policy.json",
+                )
+            elif not isinstance(lim, dict) or "blob_bytes" not in lim:
                 audit.add(
                     "hub-policy-invalid", "store",
                     "hub-policy.json must set an explicit limits.blob_bytes (empty limits: {} inherits 1 GiB)",
@@ -393,7 +486,7 @@ def _audit(
                     f"hub-policy.json limits.blob_bytes={lim['blob_bytes']} must be in 1..{MAX_GITHUB_BLOB_BYTES}",
                     "file", "hub-policy.json",
                 )
-        except json.JSONDecodeError as exc:
+        except (json.JSONDecodeError, UnicodeDecodeError, RecursionError) as exc:
             audit.add("hub-policy-invalid", "store", f"invalid hub-policy.json: {exc}", "file", "hub-policy.json")
 
     # 2. Blob integrity
@@ -438,27 +531,56 @@ def _audit(
                     continue
                 try:
                     st = json.loads(sp.read_text(encoding="utf-8"))
-                except json.JSONDecodeError as exc:
+                except (json.JSONDecodeError, UnicodeDecodeError, RecursionError) as exc:
                     audit.add("statement-json-invalid", "store", f"invalid statement JSON {rel_name}: {exc}", "file", rel_name)
+                    continue
+                if not isinstance(st, dict):
+                    audit.add(
+                        "statement-json-invalid", "store",
+                        f"invalid statement JSON {rel_name}: a statement is a JSON object, and this file holds {_as_json(st)}",
+                        "file", rel_name,
+                    )
                     continue
 
                 signer = st.get("signer", signer_dir.name)
+                if isinstance(signer, (list, dict)):
+                    audit.add(
+                        "statement-signer-invalid", "store",
+                        f"statement {sp.name} has a signer that is not text ({_as_json(signer)}): "
+                        "it belongs to no signer's log and was not read further",
+                        "statement", sp.name,
+                    )
+                    continue
                 by_signer[signer][sp.name] = st
                 audit.statements[sp.name] = st
                 kind = st.get("kind")
                 body = st.get("body") or {}
                 if isinstance(body, dict):
                     collect_referenced_blobs(body, referenced_blobs)
+                    for field_name, value, wanted in _unreadable_fields(kind, body):
+                        audit.add(
+                            "statement-body-invalid", "store",
+                            f"statement {sp.name}: body.{field_name} is {_as_json(value)}, not {wanted}; it was read as empty",
+                            "statement", sp.name, signer=str(signer),
+                        )
 
                 if kind == "authored":
-                    content = body.get("content") or {}
-                    dm = DIGEST_RE.match(str(content.get("digest", "")))
+                    fields = body if isinstance(body, dict) else {}
+                    content = fields.get("content") if isinstance(fields.get("content"), dict) else {}
+                    dm = DIGEST_RE.match(content["digest"]) if isinstance(content.get("digest"), str) else None
                     bhex = dm.group(1) if dm else ""
                     seq_n = _whole_number(st.get("seq"))
                     seq_n = -1 if seq_n is None else seq_n
-                    key = (str(signer), bhex)
-                    if seq_n >= audit.latest_authored.get(key, (-1, ""))[0]:
-                        audit.latest_authored[key] = (seq_n, sp.name)
+                    if bhex:
+                        audit.authored.setdefault((str(signer), bhex), []).append((seq_n, sp.name))
+                    else:
+                        # Without a digest the statement is about no file an edition could select, so
+                        # this and its disclosure findings are the store's and never history.
+                        audit.add(
+                            "authored-content-unreadable", "store",
+                            f"authored statement {sp.name} names no file the audit can look up: {_why_no_digest(st.get('body'))}",
+                            "statement", sp.name, signer=str(signer), seq=seq_n if seq_n >= 0 else None,
+                        )
 
                     def disclosure(rule: str, message: str) -> None:
                         more: dict[str, Any] = {"signer": str(signer), "seq": seq_n if seq_n >= 0 else None}
@@ -466,11 +588,11 @@ def _audit(
                             more["content"] = f"sha256:{bhex}"
                         audit.defer((str(signer), bhex, seq_n), rule, message, "statement", sp.name, **more)
 
-                    if not isinstance(body.get("type"), str) or not body["type"].strip():
+                    if not isinstance(fields.get("type"), str) or not fields["type"].strip():
                         disclosure("authored-type-missing", f"authored statement {sp.name} missing type")
-                    if not isinstance(body.get("licence"), str) or not body["licence"].strip():
+                    if not isinstance(fields.get("licence"), str) or not fields["licence"].strip():
                         disclosure("authored-licence-undeclared", f"authored statement {sp.name} has undeclared licence (R6 blocker)")
-                    avail = body.get("availability")
+                    avail = fields.get("availability")
                     if not isinstance(avail, dict) or "obtainable" not in avail or "redistribution" not in avail:
                         disclosure("authored-availability-undeclared", f"authored statement {sp.name} has undeclared availability (R7)")
                     if content.get("media_type") == "application/ld+json" and bhex in held_blobs and bhex not in jsonld_seen:
@@ -485,12 +607,15 @@ def _audit(
                                     f"JSON-LD blob {bhex}: {len(found)} @id value(s) are mutable GitHub wiki URLs; first: {found[0]}",
                                     "blob", f"sha256:{bhex}", count=len(found),
                                 )
-                        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+                        except (json.JSONDecodeError, UnicodeDecodeError, RecursionError) as exc:
                             audit.add("jsonld-invalid", "store", f"invalid JSON-LD blob {bhex}: {exc}", "blob", f"sha256:{bhex}")
 
                 if kind == "edition" and isinstance(body, dict):
-                    seq = int(st.get("seq", -1))
-                    members = (body.get("contents") or {}).get("members") or []
+                    # An edition whose seq is not a whole number is reported below and ranks under every other.
+                    seq = _whole_number(st.get("seq"))
+                    seq = -1 if seq is None else seq
+                    contents = body.get("contents")
+                    members = _entries(contents.get("members")) if isinstance(contents, dict) else []
                     for mem in members:
                         if isinstance(mem, dict) and mem.get("role") == "inventory":
                             c = mem.get("content")
@@ -500,7 +625,8 @@ def _audit(
 
     # Check per-signer chain continuity (FORK and detached detection)
     for signer, stmts in by_signer.items():
-        roots = [sid for sid, st in stmts.items() if st.get("seq") == 0 and st.get("prev") is None]
+        # `type(...) is int`: JSON `true` and `false` are not sequence numbers, though True == 1 in Python.
+        roots = [sid for sid, st in stmts.items() if type(st.get("seq")) is int and st["seq"] == 0 and st.get("prev") is None]
         if len(roots) == 0:
             audit.add("log-root-missing", "store", f"signer {signer}: detached log (no seq=0 root statement held)", "signer", str(signer))
         elif len(roots) > 1:
@@ -513,7 +639,14 @@ def _audit(
         for sid, st in stmts.items():
             seq = st.get("seq")
             prev = st.get("prev")
-            if seq == 0:
+            if _whole_number(seq) is None:
+                has = f"has seq={_as_json(seq)}" if "seq" in st else "has no seq"
+                audit.add(
+                    "statement-seq-invalid", "store",
+                    f"signer {signer}: statement {sid} {has}; a sequence number is a whole number of zero or more, written 0, 1, 2 and so on",
+                    "statement", sid, signer=str(signer),
+                )
+            if type(seq) is int and seq == 0:
                 if prev is not None:
                     audit.add(
                         "log-root-has-prev", "store", f"signer {signer}: seq=0 statement {sid} has non-null prev",
@@ -527,7 +660,7 @@ def _audit(
                 )
                 continue
             parent_seq = stmts[prev].get("seq")
-            if isinstance(parent_seq, int) and isinstance(seq, int) and seq != parent_seq + 1:
+            if type(parent_seq) is int and type(seq) is int and seq != parent_seq + 1:
                 audit.add(
                     "log-seq-gap", "store", f"signer {signer}: non-contiguous seq on {sid} (seq={seq}, prev seq={parent_seq})",
                     "statement", sid, signer=str(signer),
@@ -638,6 +771,9 @@ def _audit(
     except InventoryError as exc:
         audit.add("inventory-invalid", "edition", str(exc), "blob", inv_dig)
         return
+    except RecursionError:
+        audit.add("inventory-invalid", "edition", "inventory.json blob is nested too deeply to be read as JSON", "blob", inv_dig)
+        return
 
     for rule, message, detail in inventory_findings(inv_obj, inv_dig, selection):
         audit.add(rule, "edition", f"inventory: {message}", "blob", inv_dig, **detail)
@@ -674,7 +810,12 @@ def _audit(
         try:
             actual_files = read_wiki_from_git_ref(store_dir, wiki_git_ref)
         except WikiUnreadable as exc:
-            audit.add("wiki-unreadable", "wiki", str(exc), "ref", wiki_git_ref)
+            audit.add(
+                "wiki-unreadable", "wiki",
+                f"{exc}. The reading copy was not compared: pass a tag or branch that the store's repository "
+                "holds, or --wiki-dir",
+                "ref", wiki_git_ref,
+            )
             notes.append(f"wiki: the ref '{wiki_git_ref}' could not be read, so the reading copy was not compared")
             return
 
@@ -694,6 +835,63 @@ def _audit(
             audit.add("wiki-file-unsigned", "wiki", f"wiki contains extra unsigned file not in inventory.json: {rel}", "path", rel)
 
     notes.append(f"wiki: {len(actual_files)} files compared with the inventory, both ways")
+
+
+def _printable(value: Any) -> Any:
+    """`value` with half of a surrogate pair, in any string it holds, written as an escape (`\\ud800`).
+
+    A message quotes what statements, blobs, reports and file names hold. JSON can hold half a pair
+    (`"\\ud800"`), and so can a file name that is not UTF-8. Left as it is, it would stop the text output
+    on a UTF-8 terminal and make the report a document that some JSON parsers refuse.
+    """
+    if isinstance(value, str):
+        try:
+            value.encode("utf-8")
+        except UnicodeEncodeError:
+            return value.encode("utf-8", "backslashreplace").decode("utf-8")
+    elif isinstance(value, list):
+        return [_printable(item) for item in value]
+    elif isinstance(value, dict):
+        return {key: _printable(item) for key, item in value.items()}
+    return value
+
+
+def _say(line: str) -> None:
+    """Print one line of the text output; a character the output's encoding lacks is written as an escape."""
+    try:
+        print(line)
+    except UnicodeEncodeError:
+        print(line.encode("ascii", "backslashreplace").decode("ascii"))
+
+
+def _collect(args: argparse.Namespace) -> tuple[list[dict[str, Any]], list[str], dict[str, Any] | None]:
+    """Run the audit the arguments ask for: (findings, what was checked, the chosen edition). Prints nothing."""
+    store_dir = args.store.resolve()
+    selection: Selection | None = None
+    try:
+        if args.pin is not None:
+            selection = selection_from_report(run_commons_report(store_dir, args.pin, args.commons_bin))
+        elif args.pin_report:
+            selection = selection_from_report(load_json_unique(args.pin_report.read_bytes(), str(args.pin_report)))
+    except (InventoryError, OSError, RecursionError) as exc:
+        message = "the commons report is nested too deeply to be read as JSON" if isinstance(exc, RecursionError) else str(exc)
+        return [_finding("pin-unreadable", "edition", message, "report", args.pin or args.pin_report.name)], [], None
+
+    notes: list[str] = []
+    findings: list[dict[str, Any]] = []
+    edition: dict[str, Any] = {}
+    audit_hub(
+        store_dir=store_dir,
+        inventory_digest=args.inventory_digest,
+        wiki_dir=args.wiki_dir.resolve() if args.wiki_dir else None,
+        wiki_git_ref=args.wiki_git_ref,
+        selection=selection,
+        notes=notes,
+        history=None if args.strict_history else [],
+        findings=findings,
+        edition=edition,
+    )
+    return findings, notes, edition
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -724,45 +922,29 @@ def main(argv: list[str] | None = None) -> int:
     wiki_grp.add_argument("--wiki-dir", type=Path, default=None, help="Directory containing rendered wiki files")
     wiki_grp.add_argument("--wiki-git-ref", default=None, help="Git ref/tag of orphan wiki branch (e.g., wiki or wiki-001)")
     args = parser.parse_args(argv)
+    if args.pin is not None and not args.pin.strip():
+        parser.error(
+            "--pin was given an empty value, so no edition would be chosen. Pass a collection, edition or approval ID "
+            "(if the command takes it from a shell variable, check that the variable is set), or leave --pin out"
+        )
 
-    store_dir = args.store.resolve()
-    selection: Selection | None = None
+    def document(edition: dict[str, Any] | None) -> str:
+        return json.dumps(audit_report(findings, notes, edition, args.strict_history), indent=2) if args.json else ""
+
     try:
-        if args.pin:
-            selection = selection_from_report(run_commons_report(store_dir, args.pin, args.commons_bin))
-        elif args.pin_report:
-            selection = selection_from_report(load_json_unique(args.pin_report.read_bytes(), str(args.pin_report)))
-    except (InventoryError, OSError) as exc:
-        if args.json:
-            unread = {
-                "rule": "pin-unreadable", "scope": "edition", "fails": True,
-                "object": {"kind": "report", "id": args.pin or args.pin_report.name}, "message": str(exc),
-            }
-            print(json.dumps(audit_report([unread], [], None, args.strict_history), indent=2))
-        print(f"FAIL: {exc}", file=sys.stderr)
-        print("Audit failed with 1 finding(s).", file=sys.stderr)
-        return 1
+        findings, notes, chosen = (_printable(part) for part in _collect(args))
+        report = document(chosen)
+    except Exception as exc:  # noqa: BLE001 - the last resort, see _stopped
+        findings, notes = [_printable(_stopped(exc))], []
+        report = document(None)
+    history = [f["message"] for f in findings if not f["fails"]]
+    errors = [f["message"] for f in findings if f["fails"]]
 
-    notes: list[str] = []
-    history: list[str] | None = None if args.strict_history else []
-    findings: list[dict[str, Any]] = []
-    edition: dict[str, Any] = {}
-    errors = audit_hub(
-        store_dir=store_dir,
-        inventory_digest=args.inventory_digest,
-        wiki_dir=args.wiki_dir.resolve() if args.wiki_dir else None,
-        wiki_git_ref=args.wiki_git_ref,
-        selection=selection,
-        notes=notes,
-        history=history,
-        findings=findings,
-        edition=edition,
-    )
     if args.json:
-        print(json.dumps(audit_report(findings, notes, edition, args.strict_history), indent=2))
+        print(report)
     else:
         for note in notes:
-            print(f"checked: {note}" if not note.startswith("WARNING") else note)
+            _say(f"checked: {note}" if not note.startswith("WARNING") else note)
         if history:
             print(
                 f"history: {len(history)} finding(s) about statements or files outside the chosen edition "
@@ -770,7 +952,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             if args.list_history:
                 for item in history:
-                    print(f"history: {item}")
+                    _say(f"history: {item}")
     if errors:
         for err in errors:
             print(f"FAIL: {err}", file=sys.stderr)

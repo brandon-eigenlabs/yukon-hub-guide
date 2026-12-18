@@ -423,15 +423,16 @@ def jsonld_quads(doc: dict[str, Any]) -> set[tuple[str, str, Any, str | None]]:
 
 
 def schema_errors(schema: dict[str, Any], value: Any, where: str = "$") -> list[str]:
-    """Check `value` against the part of JSON Schema 2020-12 that the frontier and lineage schemas use.
+    """Check `value` against the part of JSON Schema 2020-12 that the frontier, lineage and audit report schemas use.
 
     `format` is an annotation here, as it is for a validator that was not asked to assert formats.
-    A keyword this function does not know fails the test instead of passing silently.
+    A keyword this function does not know fails the test instead of passing silently (`else` is one:
+    the schemas use `if` and `then` only).
     """
     known = {
         "$schema", "$id", "title", "description", "type", "const", "enum", "required", "properties",
         "additionalProperties", "items", "minItems", "minLength", "maxLength", "pattern", "format",
-        "minimum", "maximum", "oneOf",
+        "minimum", "maximum", "oneOf", "allOf", "if", "then",
     }
     if set(schema) - known:
         raise AssertionError(f"{where}: schema keyword(s) {sorted(set(schema) - known)} are not handled by this test")
@@ -476,6 +477,10 @@ def schema_errors(schema: dict[str, Any], value: Any, where: str = "$") -> list[
                 errors += schema_errors(extra, item, f"{where}.{name}")
     if "oneOf" in schema and sum(1 for option in schema["oneOf"] if not schema_errors(option, value, where)) != 1:
         errors.append(f"{where}: does not match exactly one of the allowed forms")
+    for part in schema.get("allOf", []):
+        errors += schema_errors(part, value, where)
+    if "if" in schema and "then" in schema and not schema_errors(schema["if"], value, where):
+        errors += schema_errors(schema["then"], value, where)
     return errors
 
 
@@ -1846,8 +1851,10 @@ class AuditReportTests(unittest.TestCase):
                  "actual": "sha256:" + sha256_hex(b"drifted content\n")},
             )
             self.assertEqual(failing["wiki-file-unsigned"]["object"], {"kind": "path", "id": "extra-unsigned.md"})
-            # The statement that was history is now replaced by the newest one.
-            self.assertEqual({f["object"]["id"]: f for f in doc["findings"]}[old_id]["replaced_by"]["statement"], latest_id)
+            # The statement that was history still names the one that followed it, not the newest.
+            self.assertEqual(
+                {f["object"]["id"]: f for f in doc["findings"]}[old_id]["replaced_by"], {"statement": new_id, "seq": new_seq}
+            )
 
             # The text output reports the same failures, and the same exit status.
             rc, out, text_err = run_audit(*base)

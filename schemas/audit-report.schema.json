@@ -95,8 +95,39 @@
         "type": "object",
         "additionalProperties": false,
         "required": ["rule", "scope", "fails", "object", "message"],
+        "allOf": [
+          {
+            "description": "A `history` finding says why it is history.",
+            "if": { "required": ["scope"], "properties": { "scope": { "const": "history" } } },
+            "then": { "required": ["reason"] }
+          },
+          {
+            "description": "A replaced statement names the statement that replaced it.",
+            "if": { "required": ["reason"], "properties": { "reason": { "const": "replaced" } } },
+            "then": { "required": ["replaced_by"] }
+          },
+          {
+            "description": "Only a `history` finding can leave the run passing.",
+            "if": { "required": ["scope"], "properties": { "scope": { "enum": ["store", "edition", "wiki"] } } },
+            "then": { "properties": { "fails": { "const": true } } }
+          }
+        ],
         "properties": {
-          "rule": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$", "description": "Stable name of the check, e.g. `authored-licence-undeclared`, `log-fork`, `wiki-file-unsigned`." },
+          "rule": {
+            "type": "string",
+            "description": "Stable name of the check, e.g. `authored-licence-undeclared`, `log-fork`, `wiki-file-unsigned`. Every name the auditor can print is listed. `audit-stopped` is the last resort: the audit met an input it does not handle, what it found before that is in the report, and nothing after it was checked.",
+            "enum": [
+              "audit-stopped", "authored-availability-undeclared", "authored-content-unreadable", "authored-licence-undeclared",
+              "authored-type-missing", "blob-hash-mismatch", "blob-name-invalid", "blob-unreferenced", "edition-inventory-member",
+              "edition-member-rules-unmet", "edition-not-chosen", "edition-selects-unlisted-file", "gitattributes-missing", "hub-check-missing",
+              "hub-policy-invalid", "hub-policy-missing", "inventory-collection-mismatch", "inventory-digest-invalid", "inventory-digest-mismatch",
+              "inventory-file-not-held", "inventory-invalid", "inventory-lists-unselected-file", "inventory-not-held",
+              "inventory-path-case-collision", "inventory-path-duplicate", "inventory-path-file-and-directory", "jsonld-invalid", "jsonld-mutable-id",
+              "log-fork", "log-root-has-prev", "log-root-missing", "log-seq-gap", "pin-unreadable", "statement-body-invalid", "statement-detached",
+              "statement-json-invalid", "statement-name-invalid", "statement-seq-invalid", "statement-signer-invalid", "store-marker-invalid",
+              "store-marker-missing", "wiki-digest-mismatch", "wiki-file-missing", "wiki-file-unsigned", "wiki-unreadable"
+            ]
+          },
           "scope": {
             "type": "string",
             "enum": ["store", "edition", "history", "wiki"],

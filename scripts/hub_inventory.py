@@ -31,8 +31,8 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
-DIGEST_RE = re.compile(r"^sha256:([0-9a-f]{64})$")
+HEX64_RE = re.compile(r"^[0-9a-f]{64}\Z")
+DIGEST_RE = re.compile(r"^sha256:([0-9a-f]{64})\Z")
 DRIVE_PREFIX_RE = re.compile(r"^[A-Za-z]:")
 INVENTORY_ROLE = "inventory"
 INVENTORY_PATH = "inventory.json"
