@@ -107,9 +107,9 @@
             "type": "object",
             "additionalProperties": false,
             "required": ["kind", "id"],
-            "description": "What the finding is about. `statement`: a 64-hex statement ID. `blob`: a sha256 digest. `signer`: a signer key. `edition`: an edition ID. `path`: a path in the inventory or the reading copy. `file`: a path inside the store checkout. `report`: the pin or report that could not be read. `store`: the store itself (empty id).",
+            "description": "What the finding is about. `statement`: a 64-hex statement ID. `blob`: a sha256 digest. `signer`: a signer key. `edition`: an edition ID. `path`: a path in the inventory or the reading copy. `file`: a path inside the store checkout. `report`: the pin or report that could not be read. `ref`: the git ref given for the reading copy. `store`: the store itself (empty id).",
             "properties": {
-              "kind": { "type": "string", "enum": ["statement", "blob", "signer", "edition", "path", "file", "report", "store"] },
+              "kind": { "type": "string", "enum": ["statement", "blob", "signer", "edition", "path", "file", "report", "ref", "store"] },
               "id": { "type": "string" }
             }
           },

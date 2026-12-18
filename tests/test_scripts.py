@@ -9,6 +9,8 @@ import io
 import itertools
 import json
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -1211,6 +1213,8 @@ class ReferenceTests(unittest.TestCase):
             # refused. So is a URL with a space that only some JSON-LD processors take for one
             # (jsonld.js and PyLD drop the triple for U+00A0, jsonld.js for U+FEFF), and a list
             # entry that the frontmatter reader took for a mapping, which would otherwise be skipped.
+            # So is anything else under `cites`, `submissions` or `relations` that would be read as
+            # no entry at all.
             for name, path, text, message in (
                 ("twin", "papers/Demo2026-copy.md", "---\nid: Demo2026\nrole: paper-note\n---\n# Copy\n", "both declare id 'Demo2026'"),
                 ("rel", "leads/other.md", "---\nrelations:\n  - { rel: depends_on, target: concepts/example.md }\n---\n# Other\n", "relation 'depends_on' is not one of the typed relations"),
@@ -1219,10 +1223,32 @@ class ReferenceTests(unittest.TestCase):
                 ("bom", "leads/other.md", "---\nrelations:\n  - { rel: related, target: https://example.org/a\ufeffb }\n---\n# Other\n", "is not a usable URL"),
                 ("colon", "leads/other.md", "---\ncites:\n  - cryptoeprint:2025/055\n---\n# Other\n", "leads/other.md: cites entry {'cryptoeprint': '2025/055'} is not text"),
                 ("mapping", "leads/other.md", "---\nsubmissions:\n  - id: 12345678\n---\n# Other\n", "leads/other.md: submissions entry {'id': '12345678'} is not text"),
+                ("scalar-cites", "leads/other.md", "---\ncites: Demo2026\n---\n# Other\n", "leads/other.md: cites is 'Demo2026', which is not a list, so it is not read"),
+                ("scalar-submissions", "leads/other.md", "---\nsubmissions: 12345678\n---\n# Other\n", "leads/other.md: submissions is '12345678', which is not a list"),
+                ("comment", "leads/other.md", "---\ncites: Demo2026  # main source\n---\n# Other\n", "A comment goes on a line of its own"),
+                ("scalar-relations", "leads/other.md", "---\nrelations: bounds\n---\n# Other\n", "leads/other.md: relations is 'bounds', which is not a list"),
+                ("bare-relation", "leads/other.md", "---\nrelations:\n  - concepts/example.md\n---\n# Other\n", "relations entry 'concepts/example.md' is not written as a relation"),
+                ("no-target", "leads/other.md", "---\nrelations:\n  - { rel: bounds }\n---\n# Other\n", "relations entry {'rel': 'bounds'} has no target"),
+                ("no-dash", "leads/other.md", "---\ncites:\n  Demo2026\n---\n# Other\n", "leads/other.md: the line 'Demo2026' under `cites:` is not a list item"),
+                ("twice", "leads/other.md", "---\ncites: [Demo2026]\ncites: [Knuth 1997]\n---\n# Other\n", "leads/other.md: `cites:` appears twice"),
             ):
                 bad = root / name
                 populate_linked_staging(bad)
                 write_text(bad / path, text)
+                rc, err = run_builder(bad, root / ("drafts-" + name))
+                self.assertEqual(rc, 1, name)
+                self.assertIn(message, err)
+                self.assertFalse((bad / "inventory.json").exists(), name)
+
+            # A staged page or data file that is not UTF-8 is named, not a traceback.
+            for name, path, data, message in (
+                ("latin1-md", "leads/other.md", b"---\ntitle: Caf\xe9\n---\n# Caf\xe9\n", "leads/other.md: not UTF-8 (byte 0xe9 at offset 14)"),
+                ("latin1-json", "data/extra.json", b'{"name": "Caf\xe9"}\n', "data/extra.json: not UTF-8 (byte 0xe9 at offset 13)"),
+            ):
+                bad = root / name
+                populate_linked_staging(bad)
+                (bad / path).parent.mkdir(parents=True, exist_ok=True)
+                (bad / path).write_bytes(data)
                 rc, err = run_builder(bad, root / ("drafts-" + name))
                 self.assertEqual(rc, 1, name)
                 self.assertIn(message, err)
@@ -1237,6 +1263,53 @@ class ReferenceTests(unittest.TestCase):
             self.assertEqual(rc, 0, err)
             cited = read_drafts(root / "drafts-bracketed")["leads/other.md"]["links"]
             self.assertEqual(len([l for l in cited if l["rel"] == bes.YUKON_REL_NS + "cites"]), 1)
+
+    def test_frontmatter_reader_reports_what_it_drops(self) -> None:
+        """Under `cites`, `submissions` and `relations` the reader drops nothing without saying so."""
+
+        def read(fm: str) -> tuple[dict[str, Any], list[str]]:
+            problems: list[str] = []
+            meta, _body = bes.parse_frontmatter("---\n" + fm + "---\nBody\n", problems)
+            return meta, problems
+
+        # What the reader knows gives no problems. A bare `-` is an empty entry.
+        meta, problems = read(
+            "cites:\n  - A\n  -\n  # a comment\n  - B\n"
+            "relations:\n  - rel: bounds\n    target: x.md\n  - { rel: extends, target: y.md }\n"
+        )
+        self.assertEqual(problems, [])
+        self.assertEqual(meta["cites"], ["A", "B"])
+        self.assertEqual(meta["relations"], [{"rel": "bounds", "target": "x.md"}, {"rel": "extends", "target": "y.md"}])
+        # Each thing it would drop is named.
+        for fm, said in (
+            ("cites:\n  Demo2026\n", "the line 'Demo2026' under `cites:` is not a list item"),
+            ("submissions:\n12345678\n", "the line '12345678' under `submissions:` is not a list item"),
+            ("relations:\n  rel: bounds\n  target: x.md\n", "the line 'rel: bounds' under `relations:` is not a list item"),
+            ("cites: A\n  - B\n", "`cites:` has the value 'A' on its own line and more lines below it"),
+            ("cites: [A]\ntitle: T\ncites: [B]\n", "`cites:` appears twice, so only the second is read"),
+        ):
+            _meta, problems = read(fm)
+            self.assertTrue(problems and said in problems[0], (fm, problems))
+        # Other keys are read as before, without a word.
+        meta, problems = read("tags:\n  oops\ntags: [x]\ntitle: T\n")
+        self.assertEqual((meta["tags"], problems), (["x"], []))
+
+    def test_frontmatter_examples_parse_as_written(self) -> None:
+        """The frontmatter the skill and the page template show is read the way they show it."""
+        skill = (ROOT / "skills" / "yukon-commons-hub" / "SKILL.md").read_text(encoding="utf-8")
+        example = skill.split("```yaml\n", 1)[1].split("```", 1)[0] + "Body\n"
+        template = (ROOT / "templates" / "wiki-starter" / "page-frontmatter.md.tmpl").read_text(encoding="utf-8")
+        for name, text in (("skill", example), ("template", template)):
+            problems: list[str] = []
+            meta, _body = bes.parse_frontmatter(text, problems)
+            self.assertEqual(problems, [], name)
+            # A comment on the `status:` line would be read as part of the status.
+            self.assertEqual((meta["role"], meta["status"]), ("concept", "verified"), name)
+            for field in ("cites", "submissions"):
+                self.assertTrue(meta[field] and all(isinstance(entry, str) for entry in meta[field]), (name, field))
+            for edge in meta["relations"]:
+                self.assertIsNotNone(bes.relation_names(edge["rel"]), (name, edge))
+                self.assertTrue(edge["target"], (name, edge))
 
     def test_relation_names(self) -> None:
         yukon, iana = bes.YUKON_REL_NS, bes.IANA_REL_NS
@@ -1829,6 +1902,53 @@ class AuditReportTests(unittest.TestCase):
             self.assertEqual((found["scope"], found["object"]), ("store", {"kind": "signer", "id": SIGNER}))
             self.assertIn(sha256_hex(raw), found["statements"])
             self.assertEqual(len(found["statements"]), 2)
+
+    def test_unreadable_wiki_ref_is_a_finding(self) -> None:
+        """A ref git cannot read is one finding about the ref, in the text and in the report, not a traceback."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _staging, _drafts, store, _inv_digest = build_store(root)
+            schema = json.loads((ROOT / "schemas" / "audit-report.schema.json").read_text(encoding="utf-8"))
+            rc, out, err = run_audit("--store", str(store), "--wiki-git-ref", "no-such-ref", "--json")
+            doc = json.loads(out)
+            self.assertEqual(schema_errors(schema, doc), [])
+            self.assertEqual((rc, doc["result"]), (1, "fail"))
+            self.assertEqual(
+                [(f["rule"], f["scope"], f["object"]) for f in doc["findings"]],
+                [("wiki-unreadable", "wiki", {"kind": "ref", "id": "no-such-ref"})],
+            )
+            rc, out, err = run_audit("--store", str(store), "--wiki-git-ref", "no-such-ref")
+            self.assertEqual(rc, 1)
+            self.assertIn("checked: wiki: the ref 'no-such-ref' could not be read, so the reading copy was not compared", out)
+            self.assertIn("the wiki ref 'no-such-ref'", err)
+            self.assertIn("Audit failed with 1 finding(s).", err)
+
+    @unittest.skipUnless(shutil.which("git"), "needs git")
+    def test_wiki_from_a_git_ref_is_compared_with_the_inventory(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _staging, _drafts, store, inv_digest = build_store(root)
+            wiki_out = root / "wiki-out"
+            self.assertEqual(rwt.main(["--store", str(store), "--inventory-digest", inv_digest, "--out", str(wiki_out)]), 0)
+
+            def git(*args: str) -> None:
+                settings = ["-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false",
+                            "-c", f"core.hooksPath={root / 'no-hooks'}"]
+                subprocess.run(["git", "-C", str(store), *settings, *args], check=True, capture_output=True)
+
+            git("init", "-q")
+            git("symbolic-ref", "HEAD", "refs/heads/wiki")
+            git(f"--work-tree={wiki_out}", "add", "-A")
+            git(f"--work-tree={wiki_out}", "commit", "-q", "-m", "wiki")
+            rc, out, err = run_audit("--store", str(store), "--inventory-digest", inv_digest, "--wiki-git-ref", "wiki")
+            self.assertEqual(rc, 0, err)
+            self.assertIn("files compared with the inventory, both ways", out)
+
+            write_text(wiki_out / "README.md", "drifted content\n")
+            git(f"--work-tree={wiki_out}", "commit", "-q", "-a", "-m", "drift")
+            rc, out, err = run_audit("--store", str(store), "--inventory-digest", inv_digest, "--wiki-git-ref", "wiki")
+            self.assertEqual(rc, 1)
+            self.assertIn("wiki digest mismatch for README.md", err)
 
     def test_json_report_keeps_its_shape_when_the_input_does_not(self) -> None:
         """The audit reads files it did not write. A value of the wrong shape must not break the report's schema."""

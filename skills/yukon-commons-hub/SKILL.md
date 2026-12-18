@@ -90,7 +90,8 @@ Page YAML frontmatter (`concepts/`, `papers/`, `submissions/`, `leads/`, `negati
 id: short-slug
 title: "Page Title"
 role: concept
-status: verified          # verified | active-lead | proof-obligation | refuted-negative | unaccepted-lead | meta
+# status is one of: verified | active-lead | proof-obligation | refuted-negative | unaccepted-lead | meta
+status: verified
 cites: [CiteKey2026]
 submissions: [whole-submission-uuid]
 relations:
@@ -102,7 +103,8 @@ Typed relation namespace: `https://w3id.org/research-commons/yukon/rel/{cites,de
 How the builder reads these ([`docs/03-hub-standard.md` §4.1](https://github.com/brandon-eigenlabs/yukon-hub-guide/blob/main/docs/03-hub-standard.md#41-how-cites-submissions-and-relations-are-resolved) in `yukon-hub-guide`):
 - `cites` resolves only to a paper note (a page under `papers/`, or one with `role: paper-note`), by its `id` or file name. A concept with the same `id` is never the target.
 - `submissions` resolves only to a case study (a page under `submissions/`, or one with `role: submission-note`). Cite the whole UUID. It resolves to the case study whose `id` or file name is that UUID, or to one named by the beginning of it (six characters or more) that has no whole UUID of its own. If both exist the build stops: give the second its own whole UUID as `id:`. If two submissions share their first eight characters, name their case studies by a longer beginning of the UUID, declare the whole UUID as `id:`, and cite the whole UUID.
-- Write `cites` and `submissions` in brackets on the key's own line, as in `cites: [cryptoeprint:2025/055]`. An entry with a colon written one item to a line is read as a mapping, and the build stops.
+- Write `cites` and `submissions` in brackets on the key's own line, as in `cites: [cryptoeprint:2025/055]`. An entry with a colon written one item to a line is read as a mapping, and the build stops. So does anything else under these three keys that the reader cannot use: a value that is not a list, a line below the key that does not begin with `- `, a key written twice, a relation without a target.
+- Put a comment on a line of its own. The reader takes the rest of a `key: value` line for the value, comment included.
 - `rel` is a typed relation, `related`, another name in the IANA Link Relations registry, or a full `http(s)` or `urn` URI. Any other word (`depends_on`, `see-also`) stops the build.
 - `target` is a staged path, the `id` or file name of exactly one staged file, or an `http(s)` URL. Percent-encode a URL that has a space of any kind.
 - An entry that fits two files stops the build. An entry that fits none is kept under a logical ID in the graph, gets no `describes` link, and is reported: read the builder's `note:` and `warning:` lines and the `references` list in `publish-plan.json` before signing.

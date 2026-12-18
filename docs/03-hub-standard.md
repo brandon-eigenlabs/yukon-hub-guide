@@ -170,7 +170,13 @@ A page may also carry `licence: <SPDX expression>`, which overrides the builder'
 What happens to an entry that does not fit exactly one file:
 
 - **It fits two files: the build stops** and nothing is written, so nothing is signed from a guess. Name the file by its path, or give each page its own `id`.
-- **It is not text: the build stops.** The frontmatter reader takes a list item that has a colon, written one item to a line, for a mapping, and a mapping cannot be looked up. Write a `cites` or `submissions` list whose entries have a colon in brackets on the key's own line: `cites: [cryptoeprint:2025/055]`.
+- **The reader cannot use it: the build stops.** The frontmatter reader knows `key: value`, `key: [a, b]`, and lines that begin with `- ` below a key. Under `cites`, `submissions` and `relations` it drops nothing without saying so. These stop the build, and the message names the page and quotes what it could not use:
+  - a list item that has a colon, written one item to a line: the reader takes it for a mapping, which cannot be looked up. Write a `cites` or `submissions` list whose entries have a colon in brackets on the key's own line: `cites: [cryptoeprint:2025/055]`;
+  - a value that is not a list, such as `cites: Demo2026`;
+  - a line below the key that does not begin with `- `, a value on the key's own line with items below it, and a key written twice;
+  - a relation that is not written as `{ rel: ..., target: ... }`, and a relation without a target.
+
+  Put a comment on a line of its own: the reader takes the rest of a `key: value` line for the value, comment included.
 - **It fits no file: it is kept and reported.** The graph keeps it under a logical ID (`urn:rc:yukon:<setter>/<challenge>:paper:<key>`, `...:submission:<id>` or `...:ref:<target>`), and the page's `describes` statement gets no link for it, because there are no signed bytes to link to. The builder prints a count for each kind, with how many of the citation keys are in the staged bibliography and how many of the submission IDs are listed in the frontier or lineage data. A citation in no bibliography, a submission listed nowhere and a relation target that matches nothing are each printed as a `warning:`. Every one is listed under `references` in `publish-plan.json`.
 - **A page that names itself gets no link.** A paper note may cite its own key and a case study may list its own submission. The builder counts these and writes nothing for them. A file with the same bytes as the page is the page: a `describes` statement is about bytes, so a link between two identical files would be a link from a file to itself.
 

@@ -186,8 +186,21 @@ def parse_inline_map(raw: str) -> dict[str, str]:
     return out
 
 
-def parse_frontmatter(text: str) -> tuple[dict[str, Any], str]:
-    """Parse restricted YAML frontmatter without external dependencies."""
+# The keys whose entries become signed links. Nothing under them is dropped without a word.
+REFERENCE_KEYS = ("cites", "submissions", "relations")
+RELATION_FORM = "`- { rel: <relation>, target: <path, id or URL> }`"
+
+
+def parse_frontmatter(text: str, problems: list[str] | None = None) -> tuple[dict[str, Any], str]:
+    """Parse restricted YAML frontmatter without external dependencies.
+
+    The reader knows `key: value`, `key: [a, b]`, and `- item` lines under a
+    key, where an item is text, `{ k: v }`, or `k: v` followed by indented
+    `k: v` lines. `problems`, when given, receives one sentence for each thing
+    under `cites`, `submissions` or `relations` that this reader drops: a line
+    that is none of these, a value on the key's line with more lines below it,
+    and a key written twice.
+    """
     lines = text.splitlines()
     if not lines or lines[0].strip() != "---":
         return {}, text
@@ -203,6 +216,12 @@ def parse_frontmatter(text: str) -> tuple[dict[str, Any], str]:
     body = "\n".join(lines[end_idx + 1 :])
     meta: dict[str, Any] = {}
     current_key: str | None = None
+    seen: set[str] = set()
+
+    def problem(sentence: str) -> None:
+        if problems is not None and current_key in REFERENCE_KEYS:
+            problems.append(sentence)
+
     i = 0
     while i < len(fm_lines):
         raw = fm_lines[i]
@@ -216,6 +235,11 @@ def parse_frontmatter(text: str) -> tuple[dict[str, Any], str]:
                 i += 1
                 continue
             if not isinstance(meta.get(current_key), list):
+                if meta.get(current_key):
+                    problem(
+                        f"`{current_key}:` has the value {meta[current_key]!r} on its own line and more lines below "
+                        "it, so that value is not read; write every entry as a `- ` item below the key"
+                    )
                 meta[current_key] = []
             if stripped.startswith("- "):
                 item_str = stripped[2:].strip()
@@ -243,6 +267,8 @@ def parse_frontmatter(text: str) -> tuple[dict[str, Any], str]:
                     continue
                 else:
                     meta[current_key].append(strip_quotes(item_str))
+            elif stripped != "-":  # a bare `-` is an empty entry
+                problem(_unread_line(current_key, stripped))
             i += 1
             continue
 
@@ -251,15 +277,32 @@ def parse_frontmatter(text: str) -> tuple[dict[str, Any], str]:
             key = key.strip()
             val = val.strip()
             current_key = key
+            if key in seen:
+                problem(f"`{key}:` appears twice, so only the second is read; write all its entries under one `{key}:`")
+            seen.add(key)
             if val == "":
                 meta[key] = []
             elif val.startswith("[") and val.endswith("]"):
                 meta[key] = parse_inline_list(val)
             else:
                 meta[key] = strip_quotes(val)
+        elif stripped != "-":
+            problem(_unread_line(current_key, stripped))
         i += 1
 
     return meta, body
+
+
+def _unread_line(key: str, line: str) -> str:
+    return f"the line {line!r} under `{key}:` is not a list item, so it is not read; begin each entry with `- `"
+
+
+def not_utf8(rel: str, exc: UnicodeDecodeError) -> str:
+    """What to say about a staged text file that cannot be decoded."""
+    return (
+        f"{rel}: not UTF-8 (byte 0x{exc.object[exc.start]:02x} at offset {exc.start}), so it cannot be read; "
+        "save the file as UTF-8"
+    )
 
 
 def extract_title(rel_path: str, meta: dict[str, Any], body: str) -> str:
@@ -680,8 +723,21 @@ def resolve_references(
                 f"colon must be written in brackets on the key's own line, as in `{name}: [first, second]`"
             )
 
-        cites = fm.get("cites")
-        for key in cites if isinstance(cites, list) else []:
+        def entries(name: str, how: str) -> list[Any]:
+            """The list under `name`. A value of another shape is an error: it would be read as no entries."""
+            value = fm.get(name)
+            if isinstance(value, list):
+                return value
+            if value is None or (isinstance(value, str) and not value.strip()):
+                return []
+            comment = isinstance(value, str) and "#" in value
+            refs.errors.append(
+                f"{path}: {name} is {value!r}, which is not a list, so it is not read. {how}"
+                + (". A comment goes on a line of its own: this reader takes the rest of the line for the value" if comment else "")
+            )
+            return []
+
+        for key in entries("cites", "Write it in brackets, as in `cites: [first, second]`"):
             if not isinstance(key, str):
                 not_text("cites", key)
                 continue
@@ -704,8 +760,7 @@ def resolve_references(
                     in_bibliography=None if bibliography_keys is None else key in bibliography_keys,
                 )
 
-        subs = fm.get("submissions")
-        for sid in subs if isinstance(subs, list) else []:
+        for sid in entries("submissions", "Write it in brackets, as in `submissions: [first, second]`"):
             if not isinstance(sid, str):
                 not_text("submissions", sid)
                 continue
@@ -750,13 +805,21 @@ def resolve_references(
                     in_ledger=None if ledger is None else listed,
                 )
 
-        rels = fm.get("relations")
-        for edge in rels if isinstance(rels, list) else []:
+        for edge in entries("relations", f"Write one {RELATION_FORM} line per relation below `relations:`"):
             if not isinstance(edge, dict):
+                refs.errors.append(
+                    f"{path}: relations entry {edge!r} is not written as a relation, so it is not read. "
+                    f"Write it as {RELATION_FORM}"
+                )
                 continue
             rel_name = str(edge.get("rel", "related")).strip() or "related"
-            target = str(edge.get("target", "")).strip()
+            target = edge.get("target")
+            target = target.strip() if isinstance(target, str) else ""
             if not target:
+                refs.errors.append(
+                    f"{path}: relations entry {edge!r} has no target, so it is not read. Give it one, as in "
+                    f"{RELATION_FORM}, or remove it"
+                )
                 continue
             named = relation_names(rel_name)
             if named is None:
@@ -1394,8 +1457,10 @@ def main(argv: list[str] | None = None) -> int:
     existing_graph = staging_dir / "data" / "semantic-graph.jsonld"
     if existing_graph.is_file():
         try:
-            g_obj = json.loads(existing_graph.read_text(encoding="utf-8"))
+            g_obj = json.loads(existing_graph.read_bytes().decode("utf-8"))
             check_ijson_bounds(g_obj, "data/semantic-graph.jsonld", errors)
+        except UnicodeDecodeError as exc:
+            errors.append(not_utf8("data/semantic-graph.jsonld", exc))
         except json.JSONDecodeError as exc:
             errors.append(f"data/semantic-graph.jsonld: invalid JSON ({exc})")
 
@@ -1415,8 +1480,14 @@ def main(argv: list[str] | None = None) -> int:
         fm: dict[str, Any] = {}
         body = ""
         if rel.endswith(".md"):
-            text = raw.decode("utf-8")
-            fm, body = parse_frontmatter(text)
+            unread: list[str] = []
+            try:
+                text = raw.decode("utf-8")
+            except UnicodeDecodeError as exc:
+                errors.append(not_utf8(rel, exc))
+                text = ""
+            fm, body = parse_frontmatter(text, unread)
+            errors.extend(f"{rel}: {problem}" for problem in unread)
             frontmatters[rel] = fm
             validate_markdown_links(staging_dir, rel, body, errors)
         elif rel.endswith((".json", ".jsonld")):
@@ -1431,6 +1502,8 @@ def main(argv: list[str] | None = None) -> int:
                     ledger = ledger if ledger is not None else {}
                     for uid in listed:
                         ledger.setdefault(uid, []).append(rel)
+            except UnicodeDecodeError as exc:
+                errors.append(not_utf8(rel, exc))
             except json.JSONDecodeError as exc:
                 errors.append(f"{rel}: invalid JSON ({exc})")
 

@@ -153,7 +153,8 @@ What this validates and generates:
 - Rejects any broken relative Markdown link inside `staging/` (links to `inventory.json` and `data/semantic-graph.jsonld`, which the script writes itself, are allowed in a clean directory).
 - Rejects any JSON integer with `|n| > 2^53 - 1` (enforcing decimal strings for big integers).
 - Rejects hardcoded mutable `github.com/.../blob/wiki` `@id`s in JSON-LD.
-- Rejects a `cites`, `submissions` or `relations` entry that fits two staged files, a `cites` or `submissions` entry that is not text, a relation name that is not a typed relation, a registered link relation or a full URI, a relation URL that needs percent-encoding, and two paper notes or two case studies with the same `id` ([`03-hub-standard.md` §4.1](03-hub-standard.md#41-how-cites-submissions-and-relations-are-resolved)).
+- Rejects a `cites`, `submissions` or `relations` entry that fits two staged files, anything under those keys that the frontmatter reader cannot use (for example an entry that is not text, a value that is not a list, a line that is not a `- ` item, or a relation without a target), a relation name that is not a typed relation, a registered link relation or a full URI, a relation URL that needs percent-encoding, and two paper notes or two case studies with the same `id` ([`03-hub-standard.md` §4.1](03-hub-standard.md#41-how-cites-submissions-and-relations-are-resolved)).
+- Rejects a staged Markdown or JSON file that is not UTF-8, naming the file and the first byte it cannot read.
 - Refuses an edition whose statement cannot fit in 65,536 bytes, and prints the estimated size otherwise.
 - Writes `staging/data/semantic-graph.jsonld` (with portable `urn:rc:sha256:<hex>` IDs) and `staging/inventory.json`.
 - Emits `drafts-001/{edition.json, describes/*.json, publish-plan.json, publish-commands.sh}`.
@@ -339,6 +340,8 @@ Write the six lines exactly as shown: the key, one space, the value, no colon. L
 python3 /path/to/yukon-hub-guide/scripts/verify_hub_and_wiki.py \
   --store . --pin "${APPROVAL_ID}" --wiki-git-ref wiki-001
 ```
+
+If git cannot read the ref (for example a tag this clone does not have, or a store directory that is not a git clone), the audit fails with one `wiki-unreadable` finding that quotes git, and the reading copy is not compared.
 
 Update `work/HANDOFF.md`: the edition's IDs, both commits, what was pushed, and what the next edition should pick up.
 

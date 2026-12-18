@@ -69,7 +69,7 @@ A signed statement cannot be edited, and once pushed it cannot be withdrawn. Set
      --out-drafts "$W/drafts-001"
    ```
    On edition 002 and later, pass both `--prev-edition` and `--prev-inventory`. An unchanged page gets a new annotation when a page it links to changed or was added, or when a page it may have linked to went away or was edited.
-   Read the `note:` and `warning:` lines the builder prints. An entry that fits two pages stops the build, and so does a `cites` or `submissions` entry that is not text. An entry that fits none gets no link and is listed under `references` in `publish-plan.json`: fix a typo now, because a signed annotation cannot be edited.
+   Read the `note:` and `warning:` lines the builder prints. An entry that fits two pages stops the build, and so does anything under `cites`, `submissions` or `relations` that the frontmatter reader cannot use ([`docs/03-hub-standard.md` §4.1](docs/03-hub-standard.md#41-how-cites-submissions-and-relations-are-resolved)). An entry that fits none gets no link and is listed under `references` in `publish-plan.json`: fix a typo now, because a signed annotation cannot be edited.
 4. **Sign:** Run `bash "$W/drafts-001/publish-commands.sh"` inside the hub checkout with `COMMONS_KEY` set. It dry-runs the edition first, keeps a receipt per step, and can be run again after an interruption. Then `commons fsck` and `commons verify "$COLLECTION_ID"`. Do not commit yet.
 5. **Render & audit the `wiki` tree:**
    ```bash

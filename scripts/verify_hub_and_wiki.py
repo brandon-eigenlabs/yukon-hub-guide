@@ -133,14 +133,34 @@ def read_wiki_from_dir(wiki_dir: Path) -> dict[str, bytes]:
     return files
 
 
+class WikiUnreadable(Exception):
+    """git could not read the reading copy at the ref the caller gave."""
+
+
 def read_wiki_from_git_ref(store_dir: Path, ref: str) -> dict[str, bytes]:
-    out = subprocess.check_output(
-        ["git", "-C", str(store_dir), "ls-tree", "-r", "--name-only", "-z", ref]
-    )
-    paths = [p.decode("utf-8") for p in out.split(b"\x00") if p]
+    """The files of the reading copy at `ref`. Raises WikiUnreadable when git cannot read them."""
+
+    def git(*args: str) -> bytes:
+        try:
+            done = subprocess.run(["git", "-C", str(store_dir), *args], capture_output=True)
+        except OSError as exc:  # git is not installed, or cannot be started
+            raise WikiUnreadable(f"cannot run git to read the wiki ref '{ref}': {exc}") from exc
+        if done.returncode != 0:
+            said = done.stderr.decode("utf-8", "replace").strip().splitlines()
+            raise WikiUnreadable(
+                f"git cannot read the wiki ref '{ref}': {said[-1] if said else f'git exited {done.returncode}'}"
+            )
+        return done.stdout
+
     files: dict[str, bytes] = {}
-    for rel in paths:
-        files[rel] = subprocess.check_output(["git", "-C", str(store_dir), "show", f"{ref}:{rel}"])
+    for name in git("ls-tree", "-r", "--name-only", "-z", ref).split(b"\x00"):
+        if not name:
+            continue
+        try:
+            rel = name.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise WikiUnreadable(f"the wiki ref '{ref}' holds a file whose name is not UTF-8: {name!r}") from exc
+        files[rel] = git("show", f"{ref}:{rel}")
     return files
 
 
@@ -651,7 +671,12 @@ def _audit(
         actual_files = read_wiki_from_dir(wiki_dir)
     else:
         assert wiki_git_ref is not None
-        actual_files = read_wiki_from_git_ref(store_dir, wiki_git_ref)
+        try:
+            actual_files = read_wiki_from_git_ref(store_dir, wiki_git_ref)
+        except WikiUnreadable as exc:
+            audit.add("wiki-unreadable", "wiki", str(exc), "ref", wiki_git_ref)
+            notes.append(f"wiki: the ref '{wiki_git_ref}' could not be read, so the reading copy was not compared")
+            return
 
     for rel, exp_digest in sorted(expected.items()):
         if rel not in actual_files:
