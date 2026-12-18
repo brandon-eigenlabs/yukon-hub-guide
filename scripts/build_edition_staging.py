@@ -34,7 +34,9 @@ import json
 import os
 import re
 import shlex
+import stat
 import sys
+import unicodedata
 import urllib.parse
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -47,6 +49,7 @@ DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 GITHUB_WIKI_ID_RE = re.compile(r"https?://github\.com/[^/]+/[^/]+/blob/wiki")
 MD_LINK_RE = re.compile(r"(?<!!)\[[^\]]*\]\(([^)]+)\)")
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+SHORTENED_UUID_RE = re.compile(r"^[0-9a-f]{8}[0-9a-f-]{0,28}$")  # a UUID, or its first eight characters or more
 ABSOLUTE_REL_RE = re.compile(r"^(https?://|urn:)\S+$")
 # Characters RDF does not allow inside an IRI as written: the IRIREF production of RDF 1.1
 # N-Triples excludes #x00-#x20 and <>"{}|^`\ (DEL is refused here as well). What a processor does
@@ -58,6 +61,7 @@ ABSOLUTE_REL_RE = re.compile(r"^(https?://|urn:)\S+$")
 LOGICAL_ID_SAFE = "-._~!$&'()*+,;=:@/"
 IRI_UNSAFE_RE = re.compile(r"[\x00-\x20<>\"{}|\\^`\x7f\s﻿]")
 YUKON_REL_NS = "https://w3id.org/research-commons/yukon/rel/"
+YUKON_REL_NS_HTTP = "http://" + YUKON_REL_NS[len("https://") :]  # the same namespace, as some will write it
 RC_VOCAB_NS = "https://w3id.org/research-commons/vocab#"
 DCT_RELATION = "http://purl.org/dc/terms/relation"
 # RFC 4287, section 4.2.7.2: a registered link relation name is equivalent to this prefix plus the name.
@@ -70,6 +74,13 @@ MIN_SHORT_ID = 6
 
 # How many unresolved references are printed one by one. All of them go into publish-plan.json.
 MAX_PRINTED_NOTES = 20
+
+# Added to both messages about listed submissions that share a prefix: the remedy they give
+# (longer names, whole UUIDs) would keep a row that should not be there.
+CAPTURED_TWICE = (
+    "If their rows in the frontier or lineage data have the same author, time and commit, they are one "
+    "submission captured twice, and the data file is what needs correcting"
+)
 
 CONTROLLED_ROLES = {
     "contract",
@@ -88,6 +99,20 @@ CONTROLLED_ROLES = {
     "negative-result",
     "report",
 }
+# The roles a page's `role:` may give: those of a Markdown file in §5 of the hub standard. A data
+# role on a page stops the build: a second `inventory` member, for one, makes the edition unreadable.
+PAGE_ROLES = {
+    "contract",
+    "guide",
+    "overview",
+    "concept",
+    "paper-note",
+    "submission-note",
+    "lead",
+    "negative-result",
+    "report",
+}
+DATA_ROLES = CONTROLLED_ROLES - PAGE_ROLES
 
 TYPED_RELATIONS = {
     "cites",
@@ -159,142 +184,1625 @@ def sha256_bytes(data: bytes) -> str:
     return "sha256:" + hashlib.sha256(data).hexdigest()
 
 
+# ---------------------------------------------------------------- frontmatter
+
+# The frontmatter keys this script reads: one text value each, or a list each. A page may
+# carry other keys; nothing here looks at them, and nothing here complains about them.
+TEXT_KEYS = ("id", "title", "role", "status", "licence")
+LIST_KEYS = ("cites", "submissions", "relations")
+READ_KEYS = TEXT_KEYS + LIST_KEYS
+
+LINE_END_RE = re.compile(r"\r\n|\r|\n")
+# YAML's white space: the only characters it takes off around a key or a value, and the only ones
+# that indent a line. str.strip() would also take off a no-break space or U+3000, which YAML keeps.
+WS = " \t"
+COMMENT_RE = re.compile(r"[ \t]#")
+# Characters that libyaml, Ruby's Psych and other YAML 1.1 readers take for the end of a line, and
+# YAML 1.2 readers do not.
+OTHER_BREAKS = ("\x85", "\u2028", "\u2029")
+# `key: |` or `key: >`, with an indentation digit and a `+` or `-` in either order and a comment
+# after them, opens a YAML block of plain text, in which a `#` is not a comment. (libyaml takes a
+# `#` right after the header for a comment too: `>#c`.)
+BLOCK_TEXT_RE = re.compile(r"[|>](?:[1-9][+-]?|[+-][1-9]?)?(?:[ \t]*#.*)?")
+# The characters of an anchor's or an alias's name (`&a`, `*a`), as libyaml reads them, and of a tag
+# (`!!str`, `!e!x`, `!<tag:yaml.org,2002:str>`).
+NAME_CHARS = frozenset("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_-")
+TAG_CHARS = NAME_CHARS | frozenset(";/?:@&=+$.%!~*'()")
+# The anchors (`&a`) and tags (`!!str`) that YAML reads in front of a value, and not as part of it.
+# Each is followed by white space or ends the line: in `&k:l` the name is `k`, and `:l` is the value.
+PROPERTIES_RE = re.compile(r"(?:(?:&[0-9A-Za-z_-]+|!(?:<[^\s>]*>|[0-9A-Za-z_\-;/?:@&=+$.%!~*'()]*))(?:[ \t]+|$))+")
+# A line `...`, which ends a YAML document, and ends frontmatter in some tools (Jekyll, Pandoc).
+DOC_END_RE = re.compile(r"\.\.\.(?:[ \t]+#.*)?")
+# The `- ` and `? ` that a line may begin with, any number of times (`- - a`, `? a`): each begins a node,
+# an entry of a list or an explicit key, whose content follows on the line.
+INDICATORS_RE = re.compile(r"(?:[-?](?:[ \t]+|$))*")
+# Control characters, but for a tab: YAML reads some of them from escapes in double quotes (`"\0"`), and
+# they have no place in a value the builder signs (bash, for one, drops a NUL from an argument).
+CONTROL_RE = re.compile(r"[\x00-\x08\x0a-\x1f\x7f-\x9f]")
+# What YAML makes of a value that begins with one of these characters, out of quotes: not the text
+# as written. (A text value in brackets that close at the end of its line is read as a list.)
+NOT_TEXT = {
+    "{": "is a mapping, not text",
+    "[": "is a list, not text",
+    "*": "is an alias of a value written elsewhere, not text",
+    "&": "names an anchor, which is not part of the text",
+    "!": "has a tag, which is not part of the text",
+    "|": "is a block of text on the lines below",
+    ">": "is a block of text on the lines below",
+}
+# YAML's escapes in double quotes: a backslash and one character, or \x, \u or \U and 2, 4 or 8 hex digits.
+DQ_ESCAPES = {
+    "0": "\0", "a": "\a", "b": "\b", "t": "\t", "\t": "\t", "n": "\n", "v": "\v", "f": "\f", "r": "\r",
+    "e": "\x1b", " ": " ", '"': '"', "/": "/", "\\": "\\", "N": "\x85", "_": "\xa0", "L": "\u2028", "P": "\u2029",
+}
+DQ_HEX_DIGITS = {"x": 2, "u": 4, "U": 8}
+COMMENT_AFTER_VALUE = (
+    "the builder does not take a comment after a value, which YAML drops: put the comment on a line of its own, "
+    "or quote the value if the # belongs to it"
+)
+
+
+class Frontmatter(dict[str, Any]):
+    """A page's frontmatter as the reader took it, with what it could not take as written.
+
+    It is the plain mapping the rest of this script reads. `problems` has one
+    sentence for each line that the reader would otherwise drop or misread
+    without a word. resolve_references puts each one among its errors under the
+    page's path, so the build stops wherever references are resolved and no
+    caller has to remember to ask.
+    """
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.problems: list[str] = []
+
+
 def strip_quotes(val: str) -> str:
-    v = val.strip()
-    if len(v) >= 2 and ((v[0] == '"' and v[-1] == '"') or (v[0] == "'" and v[-1] == "'")):
-        return v[1:-1]
+    """A value without the quotes around it, read as YAML reads a quoted value on one line.
+
+    In single quotes `''` is one quote. In double quotes a backslash begins one of YAML's
+    escapes (`\\"`, `\\\\`, `\\t`, `\\u00e9` and the rest); a backslash that begins none
+    is kept as written. Only spaces and tabs are taken off around the value, as YAML does.
+    """
+    v = val.strip(WS)
+    if len(v) >= 2 and v[0] == "'" and v[-1] == "'":
+        return v[1:-1].replace("''", "'")
+    if len(v) >= 2 and v[0] == '"' and v[-1] == '"':
+        return _unescape(v[1:-1])
     return v
 
 
+def _unescape(s: str) -> str:
+    """What is between a pair of double quotes, with YAML's escapes read."""
+    if "\\" not in s:
+        return s
+    out: list[str] = []
+    i = 0
+    while i < len(s):
+        nxt = s[i + 1 : i + 2]
+        if s[i] == "\\" and nxt in DQ_ESCAPES:
+            out.append(DQ_ESCAPES[nxt])
+            i += 2
+            continue
+        if s[i] == "\\" and nxt in DQ_HEX_DIGITS:
+            digits = s[i + 2 : i + 2 + DQ_HEX_DIGITS[nxt]]
+            if len(digits) == DQ_HEX_DIGITS[nxt] and re.fullmatch(r"[0-9A-Fa-f]+", digits):
+                point = int(digits, 16)
+                if point <= 0x10FFFF and not 0xD800 <= point <= 0xDFFF:
+                    out.append(chr(point))
+                    i += 2 + len(digits)
+                    continue
+        out.append(s[i])
+        i += 1
+    return "".join(out)
+
+
+def split_lines(text: str) -> list[str]:
+    """Lines as YAML 1.2 counts them: ended by a line feed, a carriage return, or the two together.
+
+    str.splitlines() also ends a line at U+2028, U+2029, U+0085, VT, FF, FS, GS and RS,
+    which cut a frontmatter value short without a word. For text that has none of
+    those characters this returns the same list. (A frontmatter line that holds U+2028,
+    U+2029 or U+0085 stops the build: YAML 1.1 readers end the line there.)
+    """
+    lines = LINE_END_RE.split(text)
+    if lines[-1] == "":
+        lines.pop()
+    return lines
+
+
+def split_commas(inner: str) -> list[str]:
+    """Split the inside of a one-line `[...]` or `{...}` at the commas between its entries.
+
+    The inside is read as libyaml reads it (see _FlowReader): a comma in quotes, or in
+    brackets or braces within the value, does not end an entry. A quote opens a value in
+    quotes only where a value begins (after a comma, the `:` before a value, an anchor or a
+    tag); in the middle of a value it is an ordinary character, so `[O'Neil 2020, d'Arcy 2021]`
+    is two entries. The inside is that of a value that closes on its line, so every quote
+    in it that opens a value closes there too.
+    """
+    reader = _FlowReader()
+    reader.step("[")
+    for ch in inner:
+        reader.step(ch)
+    parts: list[str] = []
+    start = 0
+    for at in reader.commas:
+        parts.append(inner[start : at - 1])
+        start = at
+    parts.append(inner[start:])
+    return parts
+
+
 def parse_inline_list(raw: str) -> list[str]:
-    inner = raw.strip()[1:-1].strip()
+    inner = raw.strip(WS)[1:-1].strip(WS)
     if not inner:
         return []
-    return [strip_quotes(item) for item in inner.split(",") if item.strip()]
+    return [strip_quotes(item) for item in split_commas(inner) if item.strip(WS)]
 
 
-def parse_inline_map(raw: str) -> dict[str, str]:
-    inner = raw.strip()[1:-1].strip()
+def parse_inline_map(raw: str, stray: list[str] | None = None) -> dict[str, str]:
+    """Read a one-line `{ key: value, ... }`. A part that is not `key: value` is added to `stray`.
+
+    As in YAML, `{ rel:cites }` has no `key: value` part: a key ends at a colon followed
+    by white space, or at one right after a key in quotes (`{"rel":"cites"}`).
+    """
+    inner = raw.strip(WS)[1:-1].strip(WS)
     out: dict[str, str] = {}
     if not inner:
         return out
-    for part in inner.split(","):
-        if ":" not in part:
+    for part in split_commas(inner):
+        p = part.strip(WS)
+        colon = _flow_key_colon(p)
+        if colon == -1:
+            if stray is not None and p:
+                stray.append(p)
             continue
-        k, v = part.split(":", 1)
-        out[strip_quotes(k)] = strip_quotes(v)
+        out[strip_quotes(p[:colon])] = strip_quotes(p[colon + 1 :])
     return out
 
 
 # The keys whose entries become signed links. Nothing under them is dropped without a word.
-REFERENCE_KEYS = ("cites", "submissions", "relations")
+REFERENCE_KEYS = LIST_KEYS
 RELATION_FORM = "`- { rel: <relation>, target: <path, id or URL> }`"
+
+
+def _right_form(key: str) -> str:
+    """How to write a frontmatter key that this script reads, for a message."""
+    if key == "relations":
+        return (
+            "`relations:` on a line of its own and, under it, one "
+            "`  - { rel: <relation>, target: <path, id or URL> }` to a line"
+        )
+    if key in LIST_KEYS:
+        return (
+            f"`{key}: [first, second]` on one line with nothing after the closing bracket, or `{key}:` "
+            "on a line of its own and one `  - entry` to a line under it"
+        )
+    return f"`{key}: <value>` on one line"
+
+
+def _as_written(line: str) -> str:
+    """A frontmatter line as a message quotes it, with each control character in it written `\\xNN`."""
+    s = CONTROL_RE.sub(lambda m: f"\\x{ord(m.group()):02x}", line.strip(WS))
+    return s if len(s) <= 96 else s[:93] + "..."
+
+
+def _indent(line: str) -> int:
+    """How far a line is indented: the spaces and tabs it begins with."""
+    return len(line) - len(line.lstrip(WS))
+
+
+def _quote_end(v: str) -> int | None:
+    """Where the quote that `v` opens with closes, or None when it does not close in `v`.
+
+    YAML's `\\"` inside double quotes and `''` inside single quotes do not close the value.
+    """
+    if not v or v[0] not in "\"'":
+        return None
+    quote, i = v[0], 1
+    while i < len(v):
+        if quote == '"' and v[i] == "\\":
+            i += 2
+        elif v[i] == quote and quote == "'" and v[i + 1 : i + 2] == "'":
+            i += 2
+        elif v[i] == quote:
+            return i
+        else:
+            i += 1
+    return None
+
+
+def _quoted(v: str) -> bool:
+    """True when `v` opens with a quote that closes at its very end.
+
+    `"a" # "b"` is not quoted: it is a quoted value with a comment after it.
+    """
+    return len(v) >= 2 and _quote_end(v) == len(v) - 1
+
+
+class _FlowReader:
+    """A value in brackets or braces, read a character at a time as libyaml's scanner reads it.
+
+    It counts the brackets and braces, to tell where the value is closed; one in quotes or
+    in a comment does not count. As libyaml reads it, a value in quotes begins only where a
+    value may begin: at the start, after white space, a bracket, a brace, a comma, `?`, the
+    `:` before a value, a closing quote, an anchor or a tag. In the middle of a plain value
+    a quote is an ordinary character. A comment begins at a `#` where a value may begin, or
+    at one after white space, and runs to the end of the line. A plain value ends at a
+    comma, a bracket or a brace, at a `:` followed by white space, and at a comment.
+
+    Where libyaml stops with an error, this reads on, and may take a quote or a `#` for the
+    start of a value in quotes or of a comment where libyaml would not: that only puts the
+    end of the value later, so that more of what follows is taken for part of it.
+    """
+
+    def __init__(self, comments: bool = True) -> None:
+        self.comments = comments  # with comments false, a `#` is an ordinary character
+        self.depth = 0
+        self.quote: str | None = None  # the quote a value is in
+        self.escape = False  # a backslash in double quotes: the next character is escaped
+        self.pending = False  # a quote in single quotes: it closes the value unless a second one follows (`''`)
+        self.plain = False  # in a plain value
+        self.blank = True  # the character before is white space or a line feed, or there is none
+        self.colon = False  # a `:` in a plain value: the next character tells whether it ends the value
+        self.name = ""  # in the name of an anchor or an alias (`&`, `*`), or of a tag (`!`)
+        self.comment = False
+        self.pos = 0  # how many characters have been read
+        self.commas: list[int] = []  # where the commas are that end the entries of the outermost brackets
+
+    def step(self, ch: str) -> bool:
+        """Read one character. True when it is the bracket or the brace that closes the value."""
+        pos = self.pos
+        self.pos += 1
+        if self.quote is not None:
+            if self.pending:
+                self.pending = False
+                if ch == "'":
+                    return False  # `''` is one quote
+                self.quote = None  # the quote before `ch` closed the value: read `ch` as what follows it
+                self.blank = False
+            elif self.escape:
+                self.escape = False
+                return False
+            elif self.quote == '"' and ch == "\\":
+                self.escape = True
+                return False
+            elif ch == self.quote == "'":
+                self.pending = True
+                return False
+            else:
+                if ch == self.quote:
+                    self.quote = None
+                    self.blank = False
+                return False
+        if self.comment:
+            if ch == "\n":
+                self.comment = False
+                self.blank = True
+            return False
+        if self.name:
+            if ch in (TAG_CHARS if self.name == "!" else NAME_CHARS):
+                return False
+            self.name = ""
+        if self.colon:
+            self.colon = False
+            if ch in " \t\n":
+                self.plain = False  # the `:` ends the plain value: it is the one before a value
+        if ch in " \t\n":
+            self.blank = True
+            return False
+        blank, self.blank = self.blank, False
+        if self.plain:
+            if ch == ":":
+                self.colon = True
+                return False
+            if ch == "#" and blank and self.comments:
+                self.plain = False
+                self.comment = True
+                return False
+            if ch not in ",[]{}":
+                return False
+            self.plain = False
+        if ch == "#" and self.comments:
+            self.comment = True
+        elif ch in "\"'":
+            self.quote = ch
+        elif ch in "[{":
+            self.depth += 1
+        elif ch in "]}":
+            self.depth -= 1
+            return self.depth == 0
+        elif ch == ",":
+            if self.depth == 1:
+                self.commas.append(pos)
+        elif ch in "&*!":
+            self.name = ch
+        elif ch not in "?:":
+            # `?` and a `:` where a value may begin are indicators, after which a value may begin.
+            self.plain = True
+        return False
+
+
+def _flow_end(v: str, comments: bool = True) -> int | None:
+    """Where the bracket or brace that `v` opens with is closed, or None when it is not closed in `v`.
+
+    `v` is read as libyaml reads it (see _FlowReader): a bracket in quotes, or in a comment,
+    does not count. With `comments` false, a `#` is taken for an ordinary character.
+    """
+    reader = _FlowReader(comments)
+    for i, ch in enumerate(v):
+        if reader.step(ch):
+            return i
+    return None
+
+
+def _goes_on_below_said(value: str, what: str, form: str) -> str:
+    """What to say about a value that goes on below its line, which `form` says how to write.
+
+    When it is a comment that leaves its bracket open (`[a, b # c]`), that is said instead:
+    the closing bracket is in the comment.
+    """
+    if value[:1] in ("[", "{") and _flow_end(value, comments=False) is not None:
+        return (
+            f"the `#` begins a comment, which runs to the end of the line, so the bracket or brace that closes the "
+            f"{what} is in the comment and YAML reads the lines below as part of the {what}: put the comment on a "
+            "line of its own, or quote the text that holds the # if the # belongs to it"
+        )
+    return (
+        f"the {what} opens a quote or a bracket that the line does not close, so YAML reads the lines below it as "
+        f"part of the {what}: write {form}"
+    )
+
+
+def _goes_on_below(value: str) -> bool:
+    """True when a value opens a quote or a bracket that its line does not close.
+
+    YAML then reads the lines below as the rest of the value, wherever they start, up to
+    the closing quote or bracket.
+    """
+    if value[:1] in ("\"", "'"):
+        return _quote_end(value) is None
+    if value[:1] in ("[", "{"):
+        return _flow_end(value) is None
+    return False
+
+
+class _OpenValue:
+    """A value that opens a quote or a bracket that its line does not close, read on line by line.
+
+    YAML reads the lines below as the rest of the value, up to the closing quote or bracket.
+    Each line is read once, as `_quote_end` and `_flow_end` read a whole value, so a value that
+    goes on for thousands of lines takes time in proportion to its length.
+    """
+
+    def __init__(self, value: str) -> None:
+        self.flow = _FlowReader() if value[0] in "[{" else None  # a value in brackets or braces
+        self.quote = None if self.flow else value[0]  # else the quote the value is in
+        self.escape = False  # a backslash in double quotes: the next character is escaped
+        self.pending = False  # a single quote: it closes unless a second one follows (`''`)
+        self.closed = False
+        self.feed(value if self.flow else value[1:])
+
+    def feed(self, text: str) -> bool:
+        """Read `text`, the next part of the value. True once the value is closed."""
+        if self.closed:
+            return True
+        if self.flow is not None:
+            step = self.flow.step
+            for ch in text:
+                if step(ch):
+                    self.closed = True
+                    break
+            return self.closed
+        for ch in text:
+            if self.pending:
+                self.pending = False
+                if ch == "'":
+                    continue  # `''` is one quote
+                self.closed = True
+                break
+            if self.escape:
+                self.escape = False
+            elif self.quote == '"' and ch == "\\":
+                self.escape = True
+            elif ch == self.quote == "'":
+                self.pending = True
+            elif ch == self.quote:
+                self.closed = True
+                break
+        # What follows this part is a line feed, or nothing.
+        if self.pending:
+            self.pending = False
+            self.closed = True
+        return self.closed
+
+
+def _key_colon(s: str) -> int:
+    """Where the colon that ends the key of `key: value` is in `s`, or -1 when `s` has no key.
+
+    As in YAML, that colon is followed by white space or ends the line, so `id:7` and
+    `https://example.org` have none. A key in quotes, brackets or braces may hold a colon of
+    its own. A line that opens a quote, a bracket or a brace that it does not close has no
+    key: all the rest of it is in the value so opened.
+    """
+    start = 0
+    if s[:1] in ("\"", "'", "[", "{"):
+        end = _quote_end(s) if s[0] in "\"'" else _flow_end(s)
+        if end is None:
+            return -1
+        start = end + 1
+    i = s.find(":", start)
+    while i != -1:
+        if i + 1 == len(s) or s[i + 1] in WS:
+            return i
+        i = s.find(":", i + 1)
+    return -1
+
+
+def _flow_key_colon(s: str) -> int:
+    """Where the colon that ends the key of one `key: value` part of a one-line `{...}` is, or -1.
+
+    As `_key_colon`, and also a colon right after a key in quotes, as in JSON: `"rel":"cites"`.
+    """
+    if s[:1] in ("\"", "'"):
+        end = _quote_end(s)
+        if end is not None:
+            after = end + 1 + _indent(s[end + 1 :])
+            if s[after : after + 1] == ":":
+                return after
+    return _key_colon(s)
+
+
+def _named(stripped: str) -> str:
+    """The key a line begins with, without its indentation, as the builder would read it; or ''.
+
+    That is the key without an anchor or a tag in front of it, quotes, or any white space
+    around it, in lower case: so that a key the builder reads, written another way, is named.
+    A tag that some YAML readers end at a comma (`!t, title`) is taken off too.
+    """
+    colon = _key_colon(stripped)
+    if colon == -1:
+        return ""
+    key = _without_properties(stripped[:colon])
+    if key[:1] in ("!", "&"):
+        # `!t, title`: libyaml before 0.2.2 (in Ruby's Psych, for one) ends that tag at the space.
+        key = re.sub(r"^[!&][^ \t]*[ \t]+", "", key)
+    return strip_quotes(key).strip().lower()
+
+
+def _without_properties(val: str) -> str:
+    """A value without the anchors and tags in front of it, which YAML does not read as part of it."""
+    found = PROPERTIES_RE.match(val)
+    return val[found.end() :] if found else val
+
+
+def _has_comment(value: str) -> bool:
+    """True when YAML takes the end of a value for a comment.
+
+    `value` is what follows the colon, the dash or a closing brace, with the white space in
+    front of it. After a value in quotes, brackets or braces a comment begins at a `#` right
+    after the closing quote, bracket or brace, or after white space; a quote or a bracket that
+    the line does not close holds the rest of the line. In any other value a comment begins
+    at a `#` after a space or a tab, and a value that begins with `#` is a comment.
+    """
+    v = value.strip(WS)
+    if v[:1] in ("\"", "'", "[", "{"):
+        end = _quote_end(v) if v[0] in "\"'" else _flow_end(v)
+        return end is not None and v[end + 1 :].lstrip(WS).startswith("#")
+    return v.startswith("#") or COMMENT_RE.search(value) is not None
+
+
+def _part_has_comment(part: str, mapping: bool) -> bool:
+    """The same for one comma-separated part of a one-line list or mapping."""
+    if mapping:
+        p = part.strip(WS)
+        colon = _flow_key_colon(p)
+        if colon != -1:
+            return _has_comment(p[colon + 1 :])
+    return _has_comment(part)
+
+
+def _node_value(stripped: str, indent: int) -> tuple[int, str] | None:
+    """Where the last thing a frontmatter line begins starts, and the value it holds; or None.
+
+    That thing is a key (`key: value`) or an entry (`- value`, or `? value`, an explicit key),
+    at any depth: in `  - key: |` it is `key`, at column 4, and its value is `|`; in `  - |`
+    it is the entry, at the column of its `-`. A line that begins neither, such as the rest
+    of a value broken over lines, has none.
+    """
+    col, rest, entry = _after_indicators(stripped, indent)
+    colon = _key_colon(rest)
+    if colon != -1:
+        return col, rest[colon + 1 :].strip(WS)
+    if entry is not None:
+        return entry, rest
+    return None
+
+
+def _after_indicators(stripped: str, indent: int) -> tuple[int, str, int | None]:
+    """What follows the `- ` and `? ` that a line begins with: its column, the text, and the column of the last one.
+
+    `stripped` is the line without its indentation, `indent` long. With no `- ` or `? `,
+    the column of the last is None.
+    """
+    end = INDICATORS_RE.match(stripped).end()
+    if not end:
+        return indent, stripped, None
+    return indent + end, stripped[end:], indent + len(stripped[:end].rstrip(WS)) - 1
+
+
+def _char_name(ch: str) -> str:
+    """A character as a message names it: `a no-break space (U+00A0)`."""
+    try:
+        name = unicodedata.name(ch).lower()
+    except ValueError:
+        name = "next line character" if ch == "\x85" else "control character"
+    return f"{'an' if name[:1] in 'aeiou' else 'a'} {name} (U+{ord(ch):04X})"
+
+
+def _code(ch: str) -> str:
+    """One character as a message quotes it: `@`, or `` ` `` for a backquote."""
+    return "`` ` ``" if ch == "`" else f"`{ch}`"
+
+
+def _odd_space(s: str) -> str | None:
+    """`begins with` or `ends with` and a character, when `s` has white space at an end that YAML keeps.
+
+    YAML takes off spaces and tabs only: a no-break space or U+3000 at either end is part of
+    the key or the value, where str.strip() would take it off.
+    """
+    for where, ch in (("begins", s[:1]), ("ends", s[-1:])):
+        if ch and ch.isspace() and ch not in WS:
+            return f"{where} with {_char_name(ch)}"
+    return None
+
+
+def _not_text(v: str, flow: bool = False) -> tuple[bool, str] | None:
+    """What YAML makes of `v`, a value out of quotes that begins with one of NOT_TEXT; or None.
+
+    (True, what) when YAML reads it, though not as the text written: `what` is the sentence
+    of NOT_TEXT, as in `is a list, not text`. (False, what) when YAML cannot read it: `what`
+    says how it begins, as in "begins with `[WIP]` and goes on after it". `v` is the value
+    without the white space around it, and does not go on below its line. `flow` is true for
+    an entry of a one-line `[...]` or `{...}`, where `|` and `>` begin no value.
+    """
+    first = v[:1]
+    if first not in NOT_TEXT:
+        return None
+    word = re.match(r"[^ \t]*", v).group()
+    if first in "[{":
+        end = _flow_end(v)
+        rest = v[end + 1 :].lstrip(WS) if end is not None else ""
+        if rest and not rest.startswith("#"):
+            return False, f"begins with `{_as_written(v[: end + 1])}` and goes on after it"
+    elif first in "&*":
+        # An anchor's or an alias's name is made of letters, digits, `_` and `-` (libyaml's rule).
+        size = next((n for n, ch in enumerate(v[1:]) if ch not in NAME_CHARS), len(v) - 1)
+        after = v[1 + size : 2 + size]
+        if not size or after not in ("", " ", "\t", ":", "?", *((",", "]", "}") if flow else ())):
+            return False, f"begins with `{word}`"
+    elif first == "!":
+        tag = re.match(r"!(?:<[^\s>]*>|[0-9A-Za-z_\-;/?:@&=+$.%!~*'()]*)", v).group()
+        if v[len(tag) : len(tag) + 1] not in ("", " ", "\t", *((",",) if flow else ())):
+            return False, f"begins with `{word}`"
+    elif flow or not BLOCK_TEXT_RE.fullmatch(v):
+        # `|` and `>` open a block of text only at the end of a line, and only out of brackets.
+        return False, f"begins with `{word}`"
+    return True, NOT_TEXT[first]
+
+
+def _requoted(v: str) -> str:
+    """`v`, a value that begins with a quote and goes on after its closing quote, in single quotes.
+
+    The text meant is taken to be what is between the first and the last character when both
+    are the same quote (`'Shor's algorithm'`), and the whole of `v` otherwise (`"Fix" it`).
+    In single quotes a `'` is written `''`, and nothing else is read in any other way.
+    """
+    text = v[1:-1] if len(v) >= 2 and v[-1] == v[0] else v
+    return "'" + text.replace("'", "''") + "'"
+
+
+def _text_problem(key: str, val: str) -> str | None:
+    """Why YAML would not read `val`, a text key's value on its line, as the text written; or None.
+
+    `val` is what follows the colon, without the spaces and tabs around it. It does not begin
+    with one of NOT_TEXT, nor go on below its line. A comment after it is reported as a comment.
+    """
+    if val[0] in ("\"", "'"):
+        end = _quote_end(val)
+        rest = val[end + 1 :].lstrip(WS) if end is not None else ""
+        if rest and not rest.startswith("#"):
+            return (
+                f"YAML cannot read a value that goes on after its closing quote: put the value of `{key}` in single "
+                f"quotes, with each `'` in it written `''`, as in `{_as_written(_requoted(val))}`"
+            )
+        if end is None:
+            return None
+        text = strip_quotes(val[: end + 1])
+        odd = _odd_space(text)
+        if odd:
+            return f"the value of `{key}` {odd}, which YAML keeps as part of the value: remove it"
+        return _control_said(f"the value of `{key}`", text, val)
+    odd = _odd_space(val)
+    if odd:
+        return f"the value of `{key}` {odd}, which YAML does not take for a space and keeps as part of the value: remove it"
+    found = COMMENT_RE.search(val)
+    text = val[: found.start()] if found else val
+    control = _control_said(f"the value of `{key}`", text, text)
+    if control:
+        return control
+    first, colon = text[:1], _key_colon(text)
+    if first in ("-", "?", ":") and text[1:2] in ("", " ", "\t"):
+        what = f"begins with `{first}` and a space" if text[1:2] else f"is `{first}` alone"
+    elif first in (",", "]", "}", "%", "@", "`"):
+        what = f"begins with {_code(first)}"
+    elif colon != -1:
+        what = "ends with a colon" if colon == len(text) - 1 else "has a colon followed by a space in it"
+    else:
+        return None
+    return f"YAML cannot read a value that {what}: put the value of `{key}` in quotes"
+
+
+def _entry_said(key: str, raw: str, flow: bool) -> str | None:
+    """Why YAML would not read `raw`, one `cites` or `submissions` entry, as the text written; or None.
+
+    `raw` is an entry of a one-line `[...]` when `flow`, with the white space around it, else
+    the text of a `- ` item. A comment after it is reported as a comment, and a quote or a
+    bracket that the line does not close as such.
+    """
+    e = raw.strip(WS)
+    if not e:
+        return None
+    first = e[0]
+    if first in ("\"", "'"):
+        end = _quote_end(e)
+        rest = e[end + 1 :].lstrip(WS) if end is not None else ""
+        if not rest or rest.startswith("#"):
+            if end is None:
+                return None
+            text = strip_quotes(e[: end + 1])
+            odd = _odd_space(text)
+            if odd:
+                return f"the `{key}` entry `{e}` {odd}, which YAML keeps as part of the entry: remove it"
+            return _control_said(f"the `{key}` entry `{_as_written(e)}`", text, e)
+        if rest.startswith(":") and (flow or rest[1:2] in ("", " ", "\t")):
+            # `["a":b]`, or `- "a": b`: in brackets a `:` right after a closing quote ends a key, as in JSON.
+            return f"to YAML the `{key}` entry `{e}` is a mapping, not text: put the whole entry in quotes"
+        return (
+            f"YAML cannot read the `{key}` entry `{e}`, which goes on after its closing quote: put the entry in single "
+            f"quotes, with each `'` in it written `''`, as in `{_as_written(_requoted(e))}`"
+        )
+    reading = _not_text(e, flow)
+    if reading is not None:
+        if not reading[0]:
+            return f"YAML cannot read a `{key}` entry that {reading[1]}: put the entry in quotes"
+        return (
+            f"to YAML a `{key}` entry that begins with `{first}` {reading[1]}: write the entry as text, in "
+            f"quotes if the `{first}` belongs to it"
+        )
+    odd = _odd_space(e)
+    if odd:
+        return f"the `{key}` entry `{e.strip()}` {odd}, which YAML does not take for a space and keeps as part of the entry: remove it"
+    found = COMMENT_RE.search(e)
+    text = e[: found.start()] if found else e
+    control = _control_said(f"the `{key}` entry", text, text)
+    if control:
+        return control
+    spaced = text[1:2] in ("", " ", "\t")
+    if first == "?" and (flow or spaced):
+        return (
+            f"to YAML a `{key}` entry that begins with `?` is a mapping, not text: write the entry as text, in quotes "
+            "if the `?` belongs to it"
+        )
+    if first == "-" and spaced and not flow:
+        return (
+            f"to YAML a `{key}` entry that begins with `-` and a space is a list, not text: write the entry as text, "
+            "in quotes if the `-` belongs to it"
+        )
+    if first in ("%", "@", "`") or (flow and (first == ":" or (first == "-" and spaced))) or (not flow and first in (",", "]", "}")):
+        return f"YAML cannot read a `{key}` entry that begins with {_code(first)}: put the entry in quotes"
+    colon = _key_colon(text)
+    if colon != -1 and colon == len(text) - 1 and not (flow and raw.rstrip(WS) != raw):
+        # `[x:]`: libyaml stops at a colon followed by a bracket or a comma. (`[x: ]` is a mapping.)
+        return f"YAML cannot read the `{key}` entry `{text}`, which ends with a colon: put the entry in quotes"
+    if colon != -1:
+        said = f"to YAML the `{key}` entry `{text}` is a mapping, not text, for its colon is followed by a space: "
+        glued = text[:colon] + ":" + text[colon + 1 :].lstrip(WS)
+        if flow:
+            # Out of quotes, YAML readers built on libyaml before 0.2.2 cannot read a colon in brackets at all.
+            quoted = "'" + glued.replace("'", "''") + "'"
+            return f"{said}put the entry in quotes, as in `{quoted}`, and keep the space only if it belongs to the entry"
+        return f"{said}write it without the space, as `{glued}`, or in quotes if the space belongs to it"
+    return None
+
+
+def _entry_problem(key: str, entries: list[str], idx: int, line: str, flow: bool) -> str | None:
+    """What to say when an unquoted `cites` or `submissions` entry is not text to YAML, or None.
+
+    `[a]` is a list to YAML, `{a: b}`, `? a` and, in a one-line list, `a: b` are mappings, and
+    `&a x`, `*a` or `!!str x` carry an anchor, an alias or a tag; the builder would take the
+    characters for a citation key or an ID. `entries` are those of line `idx`: the entries
+    of a one-line `[...]` when `flow`, else the text of one `- ` item.
+    """
+    if key not in ("cites", "submissions"):
+        return None
+    for entry in entries:
+        said = _entry_said(key, entry, flow)
+        if said:
+            return f"line {idx} (`{_as_written(line)}`): {said}"
+    return None
+
+
+def _key_not_read(idx: int, key: str, as_read: str) -> str:
+    """What to say about the key `key` on line `idx`, which the builder would read as `as_read` written plainly."""
+    said = f"line {idx}: the builder does not read the key `{key}` as `{as_read}`: "
+    odd = next((ch for ch in key if ch.isspace() and ch not in WS), None)
+    if odd is not None:
+        return f"{said}it holds {_char_name(odd)}, which YAML reads as part of the key: write the key as `{as_read}`"
+    if key[:1] in ("!", "&"):
+        return f"{said}write the key as `{as_read}`, without the anchor or tag in front of it"
+    return f"{said}write the key as `{as_read}`, in lower case"
+
+
+def _left_below(line: str, first: tuple[str, int, str | None, bool] | None = None) -> tuple[str, int, str | None, bool] | None:
+    """What a frontmatter line leaves for a line below it that is indented further, as YAML reads it.
+
+    ("plain", col, name, top) when the line ends with a plain value of a key or an entry: a
+    line indented further than col, the column of that key or `-`, goes on that value.
+    ("empty", col, name, top) when it ends with a key or a `-` with nothing after it but an
+    anchor, a tag or a comment: such a line begins its value. `name` is the key, or None for
+    a `-` (or a `?`); `top` is true for a key at the start of its line. None when the line
+    ends with a value in quotes or brackets, a block of text, an alias, a comment after a
+    value, or neither a key nor an entry. `first` is what was left for this line when it
+    begins such a value (see _read_frontmatter): a line that is neither a key nor an entry is
+    then that value, of the key or `-` above it.
+    """
+    stripped = line.strip(WS)
+    col, rest, entry = _after_indicators(stripped, _indent(line))
+    colon = _key_colon(rest)
+    top = False
+    if colon != -1:
+        value, name = rest[colon + 1 :].strip(WS), strip_quotes(_without_properties(rest[:colon].strip(WS)))
+        top = entry is None and col == 0
+    elif entry is not None:
+        col, value, name = entry, rest, None
+    elif first is not None:
+        col, value, name = first[1], stripped, first[2]
+    else:
+        return None
+    bare = _without_properties(value)
+    if not bare or bare[0] == "#":
+        return "empty", col, name, top
+    if bare[0] in "\"'[{|>*" or COMMENT_RE.search(value):
+        return None
+    return "plain", col, name, top
+
+
+def _goes_on_plain(line: str, col: int) -> bool:
+    """True when YAML reads `line` as more of a plain value whose key or `-` is at column `col`.
+
+    The line is indented further than `col`. YAML cannot read it when a tab indents it to
+    `col` or less, or when it holds a `:` followed by white space or at its end: there libyaml
+    ends the value and finds a key where none may be.
+    """
+    if "\t" in line[: col + 1]:
+        return False
+    text = line.strip(WS)
+    found = COMMENT_RE.search(text)
+    return re.search(r":(?:[ \t]|$)", text[: found.start()] if found else text) is None
+
+
+def _has_value_said(key: str, value: str) -> str:
+    """What to say when `cites`, `submissions` or `relations` has a value on its line and more lines below it."""
+    return (
+        f"`{key}:` has the value {value!r} on its own line and more lines below it, so that value is not read; write "
+        "every entry as a `- ` item below the key, or all of them in brackets on the key's line"
+    )
+
+
+def _goes_on_said(idx: int, line: str, at: int, key: str, name: str | None, top: bool) -> str:
+    """What to say about line idx, which YAML reads as more of a plain value on line `at`.
+
+    The value is that of `key`, the key at the start of line `at` (`top`), which takes one
+    text value; of an entry of `key` (`name` None); or of the key `name` in an entry under `key`.
+    """
+    said = f"line {idx} (`{_as_written(line)}`) is indented further than "
+    if name is None:
+        said += f"the `-` on line {at}, so YAML reads it as more of the `{key}` entry on that line: write the entry on one line"
+        if line.lstrip(WS)[:1] == "-":
+            said += f", or, if this line is an entry of its own, put its `-` as far in as the one on line {at}"
+        return said
+    if top:
+        return f"{said}line {at}, so YAML reads it as more of the value of `{key}` on that line: write {_right_form(key)}"
+    return (
+        f"{said}the key `{name}` on line {at}, so YAML reads it as more of the value of `{name}` on that line: "
+        f"write `{name}: <value>` on one line"
+    )
+
+
+def _control_said(what: str, text: str, written: str) -> str | None:
+    """What to say when `text`, the value of `what` as YAML reads `written`, holds a control character; or None."""
+    found = next((m for m in CONTROL_RE.finditer(text) if m.group() not in OTHER_BREAKS or m.group() not in written), None)
+    if found is None:
+        return None
+    said = (
+        f"{what} holds the control character U+{ord(found.group()):04X}, which the builder does not take in a value "
+        "it reads: remove it"
+    )
+    if written[:1] == '"' and "\\" in written:
+        said += " (in double quotes a backslash begins an escape, as `\\0` for U+0000: write `\\\\` for a backslash, or use single quotes)"
+    return said
+
+
+def _relation_value_said(key: str, v: str, flow: bool = False) -> str | None:
+    """Why YAML would not read `v`, a relation's `rel` or `target` on its line, as the text written; or None.
+
+    `v` is the value as written, without the white space around it; it does not go on below
+    its line, and a comment after it is reported as a comment.
+    """
+    if not v:
+        return None
+    if v[0] in ("\"", "'"):
+        end = _quote_end(v)
+        rest = v[end + 1 :].lstrip(WS) if end is not None else ""
+        if rest and not rest.startswith("#"):
+            return (
+                f"YAML cannot read a `{key}` that goes on after its closing quote: put the `{key}` in single quotes, "
+                f"with each `'` in it written `''`, as in `{_as_written(_requoted(v))}`"
+            )
+        if end is None:
+            return None
+        text = strip_quotes(v[: end + 1])
+        odd = _odd_space(text)
+        if odd:
+            return f"the `{key}` {odd}, which YAML keeps as part of the value: remove it"
+        return _control_said(f"the `{key}`", text, v)
+    reading = _not_text(v, flow)
+    if reading is not None:
+        if not reading[0]:
+            return f"YAML cannot read a `{key}` that {reading[1]}: put the `{key}` in quotes"
+        return (
+            f"to YAML a `{key}` that begins with `{v[0]}` {reading[1]}, and a relation's `{key}` is one text value: "
+            f"write it as text, in quotes if the `{v[0]}` belongs to it"
+        )
+    found = COMMENT_RE.search(v)
+    text = (v[: found.start()] if found else v).rstrip(WS)
+    odd = _odd_space(text)
+    if odd:
+        return f"the `{key}` {odd}, which YAML does not take for a space and keeps as part of the value: remove it"
+    return _control_said(f"the `{key}`", text, v)
+
+
+def _marker_cut_short(line: str) -> bool:
+    """True when `---` is followed on its line by a line separator that is not a line feed."""
+    return line.rstrip() != "---" and any(piece.rstrip() == "---" for piece in line.splitlines())
+
+
+def _misplaced_frontmatter(lines: list[str]) -> str | None:
+    """What is wrong when a page's frontmatter does not start on line 1, or None.
+
+    Such a page is read as plain Markdown and loses its id, title, role, status
+    and every reference, without a word. Two `---` rules with no line between them
+    that begins with a key the builder reads are not taken for frontmatter, and
+    are left alone.
+    """
+    first = next((idx for idx, line in enumerate(lines) if line.strip()), None)
+    if first is None or lines[first].strip() != "---" or (first == 0 and lines[0].rstrip() == "---"):
+        return None
+    close = next((idx for idx in range(first + 1, len(lines)) if lines[idx].strip() == "---"), None)
+    if close is None or not any(
+        line[:1] not in (" ", "\t") and _named(line.strip(WS)) in READ_KEYS for line in lines[first + 1 : close]
+    ):
+        return None
+    where = f"the first `---` is on line {first + 1}"
+    fixes = []
+    if first:
+        where += f", after {first} blank line(s)"
+        fixes.append("remove the blank line(s) above it")
+    if lines[first].rstrip() != "---":
+        where += ", and is indented"
+        fixes.append("write the `---` at the start of its line")
+    return (
+        f"{where}, so the frontmatter (lines {first + 1} to {close + 1}) is not read and the page has no id, "
+        f"title, role, status or references: frontmatter must start on line 1, so {' and '.join(fixes)}"
+    )
+
+
+def _never_closed(lines: list[str]) -> str | None:
+    """What to say when line 1 is `---` and no line `---` ends the frontmatter, or None.
+
+    The page is then read as plain Markdown, as Jekyll and Hugo read it. That is said when the
+    lines below look like frontmatter, up to the first line of text that cannot be part of it,
+    and one of them begins with a key the builder reads. A page that only opens with a rule is
+    left alone.
+    """
+    keyed = dots = indented = None
+    block_at: int | None = None
+    for idx in range(1, len(lines)):
+        line = lines[idx]
+        stripped, indent = line.strip(WS), _indent(line)
+        if block_at is not None:
+            if not stripped or indent > block_at:
+                continue
+            block_at = None
+        if not stripped or stripped.startswith("#"):
+            continue
+        if indent or stripped.startswith("- ") or stripped == "-":
+            if stripped == "---" and indented is None:
+                indented = idx
+        elif DOC_END_RE.fullmatch(stripped):
+            dots = idx if dots is None else dots
+        elif _key_colon(stripped) == -1:
+            break  # a line of text: closed above it, the frontmatter would have ended there
+        elif _named(stripped) in READ_KEYS and keyed is None:
+            keyed = idx
+        node = _node_value(stripped, indent)
+        if node is not None and BLOCK_TEXT_RE.fullmatch(_without_properties(node[1])):
+            block_at = node[0]
+    if keyed is None:
+        return None
+    if dots is not None:
+        return (
+            f"line {dots + 1} (`...`) ends frontmatter in some YAML tools but not here, and no line `---` ends it, "
+            "so the page's frontmatter is not read: write `---` in its place"
+        )
+    if indented is not None:
+        return (
+            f"line {indented + 1} (`---`) is indented, so it does not end the frontmatter, and the page's "
+            "frontmatter is not read: write the `---` that ends it at the start of its line"
+        )
+    return (
+        "the frontmatter that line 1 opens is never closed, so it is not read and the page has no id, title, "
+        "role, status or references: end it with a line `---`"
+    )
+
+
+def _collection_said(idx: int, line: str, collection: str) -> str:
+    """What to say about line idx, a list or a mapping in brackets or braces where a key belongs."""
+    what = "mapping" if collection[0] == "{" else "list"
+    where = (" in braces" if what == "mapping" else " in brackets") if _goes_on_below(collection) else " on one line"
+    return (
+        f"line {idx} (`{_as_written(line)}`) is a {what}{where}, which the builder does not read: write one "
+        "`key: value` to a line"
+    )
+
+
+def _unread_line(key: str, line: str) -> str:
+    return f"the line {line!r} under `{key}:` is not a list item, so it is not read; begin each entry with `- `"
+
+
+def _entry_key_again(idx: int, line: str, name: str) -> str:
+    """What to say about a `rel` or `target` written again in one relations entry (YAML keeps the last)."""
+    return (
+        f"line {idx} (`{_as_written(line)}`): `{name}` is written again in this relations entry, so only "
+        "the last is read; keep one"
+    )
+
+
+def _written_again(key: str, times: int) -> str:
+    """What to say about a key the builder reads that is written `times` times: only the last is read."""
+    fix = f"write all its entries under one `{key}:`" if key in LIST_KEYS else "keep one"
+    if times == 2:
+        return f"`{key}:` appears twice, so only the second is read; {fix}"
+    return f"`{key}:` appears {times} times, so only the last is read; {fix}"
 
 
 def parse_frontmatter(text: str, problems: list[str] | None = None) -> tuple[dict[str, Any], str]:
     """Parse restricted YAML frontmatter without external dependencies.
 
+    Returns the page's metadata and its body. The metadata is a Frontmatter: a
+    plain mapping whose `problems` say what the reader could not take as
+    written; `problems`, when given, receives the same sentences. A leading
+    U+FEFF is ignored, and a line ends at a line feed or a carriage return only
+    (see split_lines).
+
     The reader knows `key: value`, `key: [a, b]`, and `- item` lines under a
     key, where an item is text, `{ k: v }`, or `k: v` followed by indented
-    `k: v` lines. `problems`, when given, receives one sentence for each thing
-    under `cites`, `submissions` or `relations` that this reader drops: a line
-    that is none of these, a value on the key's line with more lines below it,
-    and a key written twice.
+    `k: v` lines. It follows what YAML reads as one value: a block of text
+    (`key: |`) and a value in quotes or brackets that goes on below its line,
+    at any depth. For the keys this script reads it names each thing it would
+    otherwise drop or misread: a line under `cites`, `submissions` or
+    `relations` that is none of these, a value on such a key's line with more
+    lines below it, a key written twice, a comment after a value, a value YAML
+    does not read as the text written, and the like.
     """
-    lines = text.splitlines()
-    if not lines or lines[0].strip() != "---":
-        return {}, text
+    meta, body = _read_frontmatter(text)
+    if problems is not None:
+        problems.extend(meta.problems)
+    return meta, body
+
+
+def _read_frontmatter(text: str) -> tuple[Frontmatter, str]:
+    meta = Frontmatter()
+    problems = meta.problems
+    lines = split_lines(text)
+    if lines and lines[0].startswith("﻿"):
+        lines[0] = lines[0][1:]
+    # The `---` that opens or ends frontmatter starts its line: an indented one is text in a value.
+    if not lines or lines[0].rstrip() != "---":
+        if lines and _marker_cut_short(lines[0]):
+            problems.append(
+                "line 1: `---` is followed on the same line by a line separator that is not a line feed, "
+                "so the page's frontmatter is not read: end the line with a line feed"
+            )
+        misplaced = _misplaced_frontmatter(lines)
+        if misplaced:
+            problems.append(misplaced)
+        return meta, text
     end_idx = None
     for idx in range(1, len(lines)):
-        if lines[idx].strip() == "---":
+        if lines[idx].rstrip() == "---":
             end_idx = idx
             break
+    cut_short = None
+    for idx in range(1, len(lines) if end_idx is None else end_idx):
+        if _marker_cut_short(lines[idx]):
+            cut_short = idx
+            problems.append(
+                f"line {idx + 1}: `---` is followed on the same line by a line separator that is not a line "
+                "feed, so it does not close the frontmatter: end the line with a line feed"
+            )
+            break
     if end_idx is None:
-        return {}, text
+        never = _never_closed(lines) if cut_short is None else None
+        if never:
+            problems.append(never)
+        return meta, text
 
     fm_lines = lines[1:end_idx]
     body = "\n".join(lines[end_idx + 1 :])
-    meta: dict[str, Any] = {}
-    current_key: str | None = None
-    seen: set[str] = set()
+    if fm_lines and fm_lines[0].startswith("﻿"):
+        # libyaml takes a byte order mark at the start of the YAML it reads for no part of it.
+        fm_lines[0] = fm_lines[0][1:]
+    for idx, line in enumerate(fm_lines):
+        # libyaml and Psych end the line there, and may read what follows as a key of its own.
+        found = next((ch for ch in line if ch in OTHER_BREAKS), None)
+        if found is not None and idx + 1 != cut_short:
+            problems.append(
+                f"line {idx + 2} holds {_char_name(found)}, which libyaml, Ruby's Psych and other YAML 1.1 readers "
+                "take for the end of a line, and YAML 1.2 readers do not: replace it with a space or a line feed"
+            )
+        if idx and line.startswith("\ufeff") and line[1:].strip(WS)[:1] not in ("", "#"):
+            # libyaml counts it there as one more column of indentation (in a value that goes on from the line
+            # above, as part of that value), and this reader does not: it would take a key right after it for a
+            # key at the start of the line.
+            problems.append(
+                f"line {idx + 2} begins with a byte order mark (U+FEFF), which YAML reads there as one more column "
+                "of indentation, or as part of a value that goes on from the line above: remove it"
+            )
+    current_key: str | None = None  # the key at the start of a line above, without quotes
+    key_value = ""  # the value on the current key's line, as written
+    has_value = False  # the current key has a value on its own line
+    block_at: int | None = None  # the column of the key or `-` whose block of text the lines below are part of
+    after_value = False  # the current key is one the builder does not read, with a whole value on its line
+    open_value: _OpenValue | None = None  # a value that goes on below its line, as far as it has been read
+    open_at = 0  # the line on which that value begins
+    open_top = False  # that value is the current key's own, not that of an entry or a key under it
+    open_said = False  # that value has been reported, so a key the builder reads inside it needs no sentence
+    unread_under: set[str | None] = set()  # keys (None: before any key) reported for a line nothing reads
+    written: dict[str, int] = {}  # read key -> times written so far
+    again_at: dict[str, int] = {}  # read key written more than once -> index of its sentence in `problems`
+    # What the last line read leaves for a line below it that is indented further (see _left_below): the rest
+    # of a plain value, or the value of a key or a `-` with nothing after it. Line `below_at` left it, and
+    # `below_said` is true when that line, or the value it leaves, has been reported.
+    below: tuple[str, int, str | None, bool] | None = None
+    below_at = 0
+    below_said = False
+    # The column of a key or a `-`, in what a key the builder reads holds, whose value is on the lines below
+    # it: the builder does not read them, and follows them only for a quote or a bracket they leave open.
+    # With `skip_seq`, a `- ` line at that column is one of them too (a list under that key).
+    skip_at: int | None = None
+    skip_seq = False
+    entry: dict[str, str] | None = None  # a `- key: value` entry, whose other keys may be on the lines below it
+    last_entry: dict[str, str] | None = None  # the last relation read
+    dropped: list[dict[str, str]] = []  # relations reported here, which are not passed on
 
-    def problem(sentence: str) -> None:
-        if problems is not None and current_key in REFERENCE_KEYS:
-            problems.append(sentence)
+    def comment(found: bool, idx: int) -> None:
+        if found:
+            problems.append(f"line {idx + 2} (`{_as_written(fm_lines[idx])}`): {COMMENT_AFTER_VALUE}")
+
+    def drop(relation: dict[str, str] | None) -> None:
+        # A relation that cannot be read as written is reported here, and is not passed on to be checked again.
+        if relation is not None and not any(relation is d for d in dropped):
+            dropped.append(relation)
+
+    def go_on(
+        stripped: str, indent: int, idx: int, said: bool, first: tuple[str, int, str | None, bool] | None = None
+    ) -> None:
+        """When line idx begins a key or an entry whose value goes on below, follow the value.
+
+        `first` is what `below` held when line idx begins the value of a key or a `-` above it
+        with nothing after it: a line that is neither a key nor an entry is then that value.
+        """
+        nonlocal block_at, open_value, open_at, open_top, open_said
+        node = _node_value(stripped, indent)
+        if node is None:
+            if first is None:
+                return
+            node = (first[1], stripped)
+        bare = _without_properties(node[1])
+        if BLOCK_TEXT_RE.fullmatch(bare):
+            block_at = node[0]
+        elif _goes_on_below(bare):
+            open_value, open_at, open_top, open_said = _OpenValue(bare), idx + 2, False, said
+
+    def leave(idx: int, first: tuple[str, int, str | None, bool] | None, start: int) -> None:
+        nonlocal below, below_at, below_said
+        below = None if open_value is not None or block_at is not None else _left_below(fm_lines[idx], first)
+        below_at, below_said = idx + 2, len(problems) > start
+
+    def entry_key(idx: int, k: str, v: str) -> None:
+        """Check `v`, the value of the key `k` on line idx, in the entry `entry` of the current key."""
+        line = fm_lines[idx]
+        bare_v = _without_properties(v.strip(WS))
+        if bare_v.startswith("#"):
+            bare_v = ""  # `rel: # comment`: no value, and the comment is YAML's
+        if BLOCK_TEXT_RE.fullmatch(bare_v) or _goes_on_below(bare_v):
+            # A block of text, or a value that goes on below its line: the builder reads neither in an entry.
+            if current_key in LIST_KEYS:
+                said = (
+                    _goes_on_below_said(bare_v, "value", _right_form(current_key))
+                    if _goes_on_below(bare_v)
+                    else f"to YAML a value that begins with `{bare_v[0]}` {NOT_TEXT[bare_v[0]]}: write "
+                    f"{_right_form(current_key)}"
+                )
+                problems.append(f"line {idx + 2} (`{_as_written(line)}`): {said}")
+                if current_key == "relations":
+                    drop(entry)
+            go_on(line.strip(WS), _indent(line), idx, current_key in READ_KEYS)
+            return
+        if bare_v:
+            comment(_has_comment(v), idx)
+        name = strip_quotes(k.strip(WS))
+        written_v = v.strip(WS)
+        if current_key == "relations" and name in ("rel", "target") and written_v and not written_v.startswith("#"):
+            # `target: !` or `rel: &r`: to YAML an anchor or a tag alone is no text, and the value is empty.
+            said = _relation_value_said(name, written_v)
+            if said:
+                problems.append(f"line {idx + 2} (`{_as_written(line)}`): {said}")
+                drop(entry)
 
     i = 0
     while i < len(fm_lines):
         raw = fm_lines[i]
-        stripped = raw.strip()
-        if not stripped or stripped.startswith("#"):
+        if open_value is None and raw.startswith("\ufeff") and raw[1:].strip(WS)[:1] in ("", "#"):
+            # libyaml passes over a byte order mark at the start of a line: before nothing or a comment, the line
+            # is blank or a comment line. (Before more, it is reported above.)
+            raw = raw[1:]
+        stripped = raw.strip(WS)
+        indent = _indent(raw)
+        if open_value is not None:
+            # The rest of a value that an earlier line opened with a quote or a bracket: YAML reads every
+            # line up to the closing one as part of it, wherever the line starts and whatever it holds.
+            named = "" if indent or stripped.startswith("- ") else _named(stripped)
+            if named in READ_KEYS and not open_said:
+                # At the start of its line it looks like a key, and most often the value was meant to end
+                # on its own line.
+                problems.append(
+                    f"line {i + 2} (`{_as_written(raw)}`) is inside the value that line {open_at} opens with a "
+                    f"quote or a bracket, so `{named}` is not read: close that value on line {open_at}"
+                )
+            if open_value.feed("\n" + raw):
+                open_value = None
+                if open_top:
+                    after_value = current_key not in READ_KEYS
+            below = None
             i += 1
             continue
-
-        if raw.startswith((" ", "\t")) or stripped.startswith("- "):
-            if current_key is None:
+        if block_at is not None:
+            # A line of a block of text (`notes: |`): YAML reads it as text, a `#` or a `---` in it too, up
+            # to a line that is indented no further than the key or the `-` that the block belongs to.
+            if not stripped or indent > block_at:
                 i += 1
                 continue
-            if not isinstance(meta.get(current_key), list):
-                if meta.get(current_key):
-                    problem(
-                        f"`{current_key}:` has the value {meta[current_key]!r} on its own line and more lines below "
-                        "it, so that value is not read; write every entry as a `- ` item below the key"
-                    )
-                meta[current_key] = []
-            if stripped.startswith("- "):
-                item_str = stripped[2:].strip()
-                if item_str.startswith("{") and item_str.endswith("}"):
-                    meta[current_key].append(parse_inline_map(item_str))
-                elif ":" in item_str and not item_str.startswith(("http://", "https://")):
-                    k, v = item_str.split(":", 1)
-                    obj: dict[str, str] = {strip_quotes(k): strip_quotes(v)}
-                    # Consume indented continuation lines belonging to this mapping item.
-                    j = i + 1
-                    while j < len(fm_lines):
-                        nxt = fm_lines[j]
-                        nxt_s = nxt.strip()
-                        if not nxt_s or nxt_s.startswith("#"):
-                            j += 1
-                            continue
-                        if nxt.startswith(("  ", "\t")) and not nxt_s.startswith("- ") and ":" in nxt_s:
-                            nk, nv = nxt_s.split(":", 1)
-                            obj[strip_quotes(nk)] = strip_quotes(nv)
-                            j += 1
-                        else:
-                            break
-                    meta[current_key].append(obj)
-                    i = j
-                    continue
-                else:
-                    meta[current_key].append(strip_quotes(item_str))
-            elif stripped != "-":  # a bare `-` is an empty entry
-                problem(_unread_line(current_key, stripped))
+            block_at = None
+        if not stripped:
             i += 1
             continue
+        if stripped.startswith("#"):
+            # A comment on a line of its own ends a plain value that goes on over lines (YAML cannot read a
+            # line after it that would go on that value), and changes nothing else.
+            if below is not None and below[0] == "plain":
+                below = None
+            i += 1
+            continue
+        if (
+            below is not None
+            and below[0] == "plain"
+            and indent > below[1]
+            and stripped != "---"
+            and _goes_on_plain(raw, below[1])
+        ):
+            # YAML reads the line as more of the plain value above it: text, whatever it holds, and no key,
+            # entry, quote or bracket (`- Demo2026` with `- Knuth1997` indented further below it is one entry).
+            if skip_at is None and not below_said and current_key in READ_KEYS:
+                if below[3] and current_key in LIST_KEYS:
+                    # `cites: Demo2026`, and `- Knuth1997` indented below it.
+                    if current_key not in unread_under:
+                        unread_under.add(current_key)
+                        problems.append(_has_value_said(current_key, key_value))
+                    meta[current_key] = []
+                else:
+                    problems.append(_goes_on_said(i + 2, raw, below_at, current_key, below[2], below[3]))
+                below_said = True
+                if current_key == "relations" and below[2] in ("rel", "target"):
+                    drop(last_entry)
+            if COMMENT_RE.search(stripped):
+                below = None  # a comment ends the value
+            i += 1
+            continue
+        first = None
+        if below is not None and below[0] == "empty" and (
+            indent > below[1]
+            or (indent == below[1] and below[2] is not None and (stripped == "-" or stripped.startswith("- ")))
+        ):
+            first = below  # line i begins the value of the key or the `-` on line below_at
+        start = len(problems)
+        if skip_at is not None:
+            if indent > skip_at or (skip_seq and indent == skip_at and (stripped == "-" or stripped.startswith("- "))):
+                go_on(stripped, indent, i, True, first)
+                leave(i, first, start)
+                i += 1
+                continue
+            skip_at = None
+        if first is not None and not first[3] and current_key in READ_KEYS:
+            # The value of a bare `-`, or of a key in an entry, is on the lines below it, where the builder does
+            # not read it: in an entry of `cites`, `submissions` or `relations`, that is said once.
+            if not below_said and current_key in LIST_KEYS:
+                at_line = fm_lines[below_at - 2]
+                if first[2] is None:
+                    problems.append(
+                        f"line {below_at} (`{_as_written(at_line)}`): the entry is on the line(s) below its `-`, "
+                        "which the builder does not read: write the entry on the line of its `-`"
+                    )
+                elif current_key == "relations" and first[2] in ("rel", "target"):
+                    problems.append(
+                        f"line {below_at} (`{_as_written(at_line)}`): the value of `{first[2]}` is on the line(s) "
+                        f"below it, which the builder does not read: write `{first[2]}: <value>` on one line"
+                    )
+                    drop(last_entry)
+            skip_at, skip_seq = first[1], first[2] is not None
+            continue  # line i again, as a line of that value
 
-        if ":" in raw:
-            key, val = raw.split(":", 1)
-            key = key.strip()
-            val = val.strip()
-            current_key = key
-            if key in seen:
-                problem(f"`{key}:` appears twice, so only the second is read; write all its entries under one `{key}:`")
-            seen.add(key)
-            if val == "":
-                meta[key] = []
-            elif val.startswith("[") and val.endswith("]"):
-                meta[key] = parse_inline_list(val)
+        if indent or stripped.startswith("- "):
+            # An indented `cites: [A]` under no key, or under a key that already has a value, is no part of
+            # anything the builder reads: it would be dropped. Under `author:` with nothing after the colon
+            # it is part of a mapping under `author`, and that is none of the builder's business.
+            named = "" if stripped.startswith("- ") else _named(stripped)
+            # Below a key the builder does not read, with a value on its line, an indented line is the rest of
+            # that value to YAML (or a line YAML cannot read): it begins no key or entry.
+            follow = not after_value
+            said = current_key in READ_KEYS
+            # `    target: x` below `  - rel: cites`: another key of that entry. (YAML wants it at the column
+            # of `rel`; the builder takes it at any indentation.)
+            sibling = (
+                entry is not None
+                and not stripped.startswith("- ")
+                and stripped != "-"
+                and raw.startswith(("  ", "\t"))
+                and _key_colon(stripped) != -1
+            )
+            if not sibling:
+                entry = None
+            if stripped == "---" and (current_key is None or current_key in READ_KEYS):
+                # Below a key the builder does not read, YAML reads it as part of that key's value.
+                problems.append(
+                    f"line {i + 2} (`---`) is indented, so it does not end the frontmatter: if the frontmatter "
+                    "ends there, write the `---` at the start of its line; if not, remove it"
+                )
+                unread_under.add(current_key)
+            elif current_key is None:
+                # Before any key, YAML takes an indented line for the start of the frontmatter.
+                bare = _without_properties(stripped)
+                if named in READ_KEYS or re.match(r"\?(?:[ \t]|$)", stripped):
+                    problems.append(
+                        f"line {i + 2} (`{_as_written(raw)}`) is indented and comes before any key, so "
+                        + (f"`{named}` is not read" if named in READ_KEYS else "it is not read")
+                        + ": write the key at the start of the line"
+                    )
+                elif bare[:1] in ("[", "{") and _key_colon(bare) == -1:
+                    problems.append(_collection_said(i + 2, raw, bare))
+                if not stripped.startswith("- ") and _key_colon(bare) == -1 and _goes_on_below(bare):
+                    # `"` or `[` alone: the lines below are in that value, up to the one that closes it.
+                    open_value, open_at, open_top, open_said = _OpenValue(bare), i + 2, False, len(problems) > start
+                else:
+                    go_on(stripped, indent, i, False, first)
+            elif sibling:
+                colon = _key_colon(stripped)
+                k, v = stripped[:colon], stripped[colon + 1 :]
+                assert entry is not None
+                name = strip_quotes(k.strip(WS))
+                if current_key == "relations" and name in ("rel", "target") and name in entry:
+                    problems.append(_entry_key_again(i + 2, raw, name))
+                    drop(entry)
+                entry[name] = strip_quotes(v)
+                entry_key(i, k, v)
             else:
-                meta[key] = strip_quotes(val)
-        elif stripped != "-":
-            problem(_unread_line(current_key, stripped))
+                if after_value and named in READ_KEYS:
+                    problems.append(
+                        f"line {i + 2} (`{_as_written(raw)}`) is indented below `{current_key}:`, which already has "
+                        f"a value, so `{named}` is not read: write the key at the start of the line"
+                    )
+                if current_key in LIST_KEYS and has_value and current_key not in unread_under:
+                    # `cites: [Demo2026]`, and `- Knuth1997` below it.
+                    unread_under.add(current_key)
+                    problems.append(_has_value_said(current_key, key_value))
+                if not isinstance(meta.get(current_key), list):
+                    meta[current_key] = []
+                item_str = stripped[2:].strip(WS) if stripped.startswith("- ") else ""
+                item_bare = _without_properties(item_str)
+                if item_bare and not item_bare.startswith("#"):
+                    if _goes_on_below(item_bare):
+                        # `- "Knuth` with `1997"` on the line below, or `- { rel: cites,` with `target: x }`.
+                        if not follow:
+                            meta[current_key].append(strip_quotes(item_str))
+                        else:
+                            if current_key in LIST_KEYS:
+                                problems.append(
+                                    f"line {i + 2} (`{_as_written(raw)}`): "
+                                    + _goes_on_below_said(item_bare, "entry", _right_form(current_key))
+                                )
+                            if current_key != "relations":
+                                meta[current_key].append(strip_quotes(item_str))
+                            open_value, open_at, open_top, open_said = _OpenValue(item_bare), i + 2, False, said
+                    elif _key_colon(item_bare) != -1:
+                        # `- rel: cites`; not `- https://example.org/x` or `- eprint:2025/055`, which are text, nor
+                        # `- { rel: cites, target: x }`. (`- { rel: cites }: x` is a mapping with that key, as in YAML.)
+                        colon = _key_colon(item_bare)
+                        k, v = item_bare[:colon], item_bare[colon + 1 :]
+                        entry = {strip_quotes(k.strip(WS)): strip_quotes(v)}
+                        meta[current_key].append(entry)
+                        if current_key == "relations":
+                            last_entry = entry
+                        entry_key(i, k, v)
+                    elif item_bare.startswith("{") and current_key not in ("relations", "cites", "submissions"):
+                        # `- { since: 2026-12-01 }` under `status`: a mapping, as YAML reads it (`{x}` is {x: ''}).
+                        end = _flow_end(item_bare)
+                        assert end is not None  # the entry does not go on below
+                        stray = []
+                        mapping = parse_inline_map(item_bare[: end + 1], stray)
+                        for part in stray:
+                            mapping.setdefault(strip_quotes(part), "")
+                        meta[current_key].append(mapping)
+                        comment(_has_comment(stripped[1:]), i)
+                    elif item_bare.startswith("{") and current_key == "relations":
+                        end = _flow_end(item_bare)
+                        assert end is not None  # the entry does not go on below
+                        inner, rest = item_bare[1:end], item_bare[end + 1 :]
+                        stray: list[str] = []
+                        relation = parse_inline_map(item_bare[: end + 1], stray)
+                        meta[current_key].append(relation)
+                        last_entry = relation
+                        glued = [s for s in stray if s.split(":", 1)[0].strip(WS).lower() in ("rel", "target")]
+                        if glued:
+                            # `{ rel:cites, ... }`: to YAML a key `rel:cites` with no value.
+                            problems.append(
+                                f"line {i + 2}: relations entry `{_as_written(item_bare)}` has "
+                                f"{' and '.join(f'`{s}`' for s in glued)}, which YAML reads as a key with no value, "
+                                "for a colon ends a key only when a space follows it: put a space after the colon"
+                            )
+                        elif stray:
+                            # Most often the rest of a value with a comma in it: the value was cut at the comma.
+                            problems.append(
+                                f"line {i + 2}: relations entry `{_as_written(item_bare)}` has "
+                                f"{' and '.join(f'`{s}`' for s in stray)} after a comma, which is not `key: value`: a "
+                                "comma ends a value in the one-line form. Put the value in quotes, write a comma inside "
+                                "a value as %2C, or put `rel:` and `target:` on two lines"
+                            )
+                        if rest.strip(WS) and not _has_comment(rest):
+                            problems.append(
+                                f"line {i + 2} (`{_as_written(raw)}`): YAML cannot read an entry that goes on after its "
+                                f"closing brace: write {_right_form(current_key)}"
+                            )
+                        parts = split_commas(inner)
+                        comment(any(_part_has_comment(p, True) for p in parts) or _has_comment(rest), i)
+                        names: list[str] = []
+                        for part in parts:
+                            p = part.strip(WS)
+                            colon = _flow_key_colon(p)
+                            name = strip_quotes(p[:colon].strip(WS)) if colon != -1 else ""
+                            if name in ("rel", "target") and name in names:
+                                problems.append(_entry_key_again(i + 2, raw, name))
+                                drop(relation)
+                                break
+                            names.append(name)
+                            if name in ("rel", "target"):
+                                found = _relation_value_said(name, p[colon + 1 :].strip(WS), flow=True)
+                                if found:
+                                    problems.append(f"line {i + 2} (`{_as_written(raw)}`): {found}")
+                                    drop(relation)
+                                    break
+                    else:
+                        meta[current_key].append(strip_quotes(item_str))
+                        comment(_has_comment(stripped[1:]), i)
+                        found = _entry_problem(current_key, [item_str], i + 2, raw, flow=False)
+                        if found:
+                            problems.append(found)
+                        if follow:
+                            go_on(stripped, indent, i, said)
+                elif (stripped == "-" or stripped.startswith("- ")) and current_key not in TEXT_KEYS:
+                    # An empty entry (`-`, `- # comment`, `- &anchor`). When its value is on the lines below the
+                    # `-`, that is followed above.
+                    pass
+                else:
+                    if current_key in LIST_KEYS:
+                        problems.append(_unread_line(current_key, stripped))
+                    elif current_key in TEXT_KEYS and current_key not in unread_under:
+                        # Not part of the value: the rest of a value that was broken over two lines, or a
+                        # list or mapping under a key that takes one text value.
+                        unread_under.add(current_key)
+                        if first is not None and first[3] and not stripped.startswith("-") and _key_colon(stripped) == -1:
+                            problems.append(
+                                f"line {i + 2} (`{_as_written(raw)}`): the value of `{current_key}` is on the line "
+                                f"below it, which the builder does not read: write {_right_form(current_key)}"
+                            )
+                        else:
+                            problems.append(
+                                f"line {i + 2} (`{_as_written(raw)}`) is indented under `{current_key}` and is not "
+                                f"read: write {_right_form(current_key)}"
+                            )
+                    if follow:
+                        go_on(stripped, indent, i, said, first)
+        else:
+            entry = None
+            collection = _without_properties(stripped)
+            colon = _key_colon(raw)
+            if collection[:1] in ("[", "{") and _key_colon(collection) == -1:
+                # `{title: x, status: verified}`: YAML reads the keys, and the builder reads one key to a line.
+                problems.append(_collection_said(i + 2, raw, collection))
+                if _goes_on_below(collection):
+                    open_value, open_at, open_top, open_said = _OpenValue(collection), i + 2, False, True
+            elif re.match(r"---[ \t]", stripped):
+                # `--- {title: x}`: YAML begins another document there, which holds what follows.
+                problems.append(
+                    f"line {i + 2} (`{_as_written(raw)}`) begins with `---`, which YAML reads as the start of "
+                    "another document: write one `key: value` to a line, without the `---`"
+                )
+            elif DOC_END_RE.fullmatch(stripped):
+                # Jekyll and Pandoc end frontmatter there; the builder goes on to the line `---`.
+                problems.append(
+                    f"line {i + 2} (`...`) ends frontmatter in some YAML tools but not here: if the frontmatter ends "
+                    "there, write `---` in its place; if not, remove it"
+                )
+            elif colon != -1:
+                written_key = raw[:colon].strip(WS)
+                key = strip_quotes(written_key)  # YAML reads `"title": x` as the key title
+                after_colon = raw[colon + 1 :]
+                val = after_colon.strip(WS)
+                bare = _without_properties(val)
+                if bare.startswith("#"):
+                    # `cites:  # entries below`: a comment, and no value. (Only an anchor or a tag comes before it.)
+                    val, bare, after_colon = val[: len(val) - len(bare)].strip(WS), "", ""
+                current_key, key_value = key, val
+                has_value = bare != ""
+                header = BLOCK_TEXT_RE.fullmatch(bare) is not None
+                opened = not header and _goes_on_below(bare)
+                if header:
+                    block_at = 0
+                if opened:
+                    # A value may go on below, in quotes or brackets that its line leaves open.
+                    open_value, open_at, open_top, open_said = _OpenValue(bare), i + 2, True, key in READ_KEYS
+                # For a key the builder does not read, with a whole value on its line, nothing may be nested below
+                # it. An anchor or a tag alone (`meta: &m`) is not a value: the value is on the lines below. (While
+                # a value is open, its lines are read at the top of the loop, and this is set again where it closes.)
+                after_value = key not in READ_KEYS and has_value and not header and not opened
+                as_read = _named(raw)
+                if key not in READ_KEYS and as_read in READ_KEYS:
+                    problems.append(_key_not_read(i + 2, written_key, as_read))
+                if written_key.startswith("*"):
+                    # `*k: x`: YAML reads the key as the value that the anchor `&k` names, perhaps `title`.
+                    problems.append(
+                        f"line {i + 2} (`{_as_written(raw)}`): the key is an alias, which YAML reads as the value it "
+                        "names, and the builder does not: write the key itself"
+                    )
+                if key == "<<":
+                    # A merge key: Psych and other YAML 1.1 readers put the keys of that mapping in the frontmatter.
+                    problems.append(
+                        f"line {i + 2} (`{_as_written(raw)}`): YAML 1.1 readers such as Ruby's Psych merge the keys of "
+                        "the mapping named here into the frontmatter, and the builder does not: write the keys out"
+                    )
+                if key in READ_KEYS:
+                    written[key] = written.get(key, 0) + 1
+                    if written[key] > 1:
+                        # One sentence per key, however many times it is written: the last one is read.
+                        again = _written_again(key, written[key])
+                        if key in again_at:
+                            problems[again_at[key]] = again
+                        else:
+                            again_at[key] = len(problems)
+                            problems.append(again)
+                if not has_value and (val == "" or key in LIST_KEYS):
+                    # A list key with an anchor or a tag alone (`cites: &c`) has its entries on the lines below.
+                    meta[key] = []
+                elif key in LIST_KEYS:
+                    meta[key] = []
+                    if opened:
+                        unread_under.add(key)
+                        problems.append(
+                            f"line {i + 2} (`{_as_written(raw)}`): " + _goes_on_below_said(bare, "value", _right_form(key))
+                        )
+                    elif header:
+                        # `cites: |`: the lines below are a block of text, not entries.
+                        unread_under.add(key)
+                        problems.append(
+                            f"line {i + 2} (`{_as_written(raw)}`): to YAML a value that begins with `{bare[0]}` "
+                            f"{NOT_TEXT[bare[0]]}, and `{key}` takes a list: write {_right_form(key)}"
+                        )
+                    elif bare[0] == "[" and _flow_end(bare) == len(bare) - 1:
+                        meta[key] = parse_inline_list(bare)
+                        parts = split_commas(bare[1:-1])
+                        comment(any(_part_has_comment(p, False) for p in parts), i)
+                        found = _entry_problem(key, parts, i + 2, raw, flow=True)
+                        if found:
+                            problems.append(found)
+                    else:
+                        # A value that is not a list is reported by resolve_references, with advice about a comment.
+                        meta[key] = strip_quotes(bare)
+                elif key in TEXT_KEYS:
+                    meta[key] = strip_quotes(val)
+                    found = None
+                    if opened:
+                        # `title: "Sums and` with `bounds: a survey"` on the next line: YAML reads one title, and the
+                        # line below is not a key. The builder reads a text value on its key's line only.
+                        found = _goes_on_below_said(bare, "value", _right_form(key))
+                        if bare[0] in ("\"", "'"):
+                            found += f"; if the `{bare[0]}` is part of the value, put the whole value in quotes of the other kind"
+                    elif val[0] in NOT_TEXT and not (val[0] == "[" and _flow_end(val) == len(val) - 1):
+                        # `status: { value: verified }`, `title: &t Sums` or `licence: >`: YAML does not read the value
+                        # as the text that is written, and that text is not signed in its place.
+                        reading = _not_text(val)
+                        assert reading is not None
+                        if reading[0]:
+                            found = (
+                                f"to YAML a value that begins with `{val[0]}` {reading[1]}, and `{key}` takes one text "
+                                f"value: write `{key}: <value>` on one line, in quotes if the `{val[0]}` belongs to it"
+                            )
+                        else:
+                            found = f"YAML cannot read a value that {reading[1]}: put the value of `{key}` in quotes"
+                    elif val[0] == "[":
+                        # A list, which resolve_references reports: the key takes one text value.
+                        meta[key] = parse_inline_list(val)
+                        comment(any(_part_has_comment(p, False) for p in split_commas(val[1:-1])), i)
+                    else:
+                        found = _text_problem(key, val)
+                        if found is None:
+                            comment(_has_comment(after_colon), i)
+                    if found:
+                        unread_under.add(key)
+                        problems.append(f"line {i + 2} (`{_as_written(raw)}`): {found}")
+                elif val.startswith("[") and val.endswith("]") and not opened:
+                    meta[key] = parse_inline_list(val)
+                    comment(any(_part_has_comment(p, False) for p in split_commas(val[1:-1])), i)
+                else:
+                    meta[key] = strip_quotes(val)
+                    if not opened and not header:
+                        comment(_has_comment(after_colon), i)
+            elif stripped == "-" and current_key in TEXT_KEYS and meta.get(current_key) == []:
+                # `title:` and then `-` at the start of the next line: YAML reads a list as the title.
+                if current_key not in unread_under:
+                    unread_under.add(current_key)
+                    problems.append(
+                        f"line {i + 2} (`-`) is under `{current_key}` and is not read: write {_right_form(current_key)}"
+                    )
+            elif stripped != "-" and current_key in LIST_KEYS:
+                problems.append(_unread_line(current_key, stripped))
+                go_on(stripped, indent, i, True)
+            elif stripped != "-" and current_key not in unread_under:
+                # `status verified` without its colon, or the rest of a title broken onto a line of its own:
+                # not YAML, and what it holds is lost. One sentence for the lines below one key.
+                unread_under.add(current_key)
+                problems.append(
+                    f"line {i + 2} (`{_as_written(raw)}`) is not `key: value`, so it is not read: write the key and "
+                    "its colon, and keep a value on one line"
+                )
+                go_on(stripped, indent, i, True)
+        leave(i, first, start)
         i += 1
 
+    if dropped and isinstance(meta.get("relations"), list):
+        meta["relations"] = [r for r in meta["relations"] if not any(r is d for d in dropped)]
     return meta, body
-
-
-def _unread_line(key: str, line: str) -> str:
-    return f"the line {line!r} under `{key}:` is not a list item, so it is not read; begin each entry with `- `"
 
 
 def not_utf8(rel: str, exc: UnicodeDecodeError) -> str:
@@ -371,7 +1879,7 @@ def classify_path(rel_path: str, meta: dict[str, Any]) -> tuple[str, str, str, s
     else:
         role, atype, mtype, lic = "report", "synthesis", "text/markdown", "CC-BY-4.0"
 
-    if isinstance(meta.get("role"), str) and meta["role"] in CONTROLLED_ROLES:
+    if isinstance(meta.get("role"), str) and meta["role"] in PAGE_ROLES:
         role = meta["role"]
     if isinstance(meta.get("licence"), str) and meta["licence"].strip():
         lic = meta["licence"].strip()
@@ -505,6 +2013,17 @@ class References:
     notes: list[str] = field(default_factory=list)
 
 
+def in_yukon_namespace(rel_name: str) -> bool:
+    """True for a URI under the guide's own relation namespace, written with https or with http.
+
+    That namespace holds the seven typed relations and nothing else. A URI in it
+    that is not exactly one of them (`.../rel/depends-on`, `.../rel/Bounds`, or a
+    typed relation written with http) would be signed as a relation this guide
+    never defined, so it is refused. A hub's own relation needs a URI of its own.
+    """
+    return rel_name.strip().lower().startswith((YUKON_REL_NS, YUKON_REL_NS_HTTP))
+
+
 def relation_names(rel_name: str) -> tuple[str, str] | None:
     """(`describes` rel, RDF predicate IRI) for a relation named in page frontmatter.
 
@@ -516,13 +2035,16 @@ def relation_names(rel_name: str) -> tuple[str, str] | None:
 
     Anything else returns None: a bare word that IANA has not registered is not a
     relation a `describes` link may carry, and it has no IRI to expand to. So does
-    a URI with a character an IRI cannot hold (IRI_UNSAFE_RE).
+    a URI with a character an IRI cannot hold (IRI_UNSAFE_RE), and any other URI
+    under YUKON_REL_NS (see in_yukon_namespace).
     """
     name = rel_name.strip()
     if name.startswith(YUKON_REL_NS) and name[len(YUKON_REL_NS) :] in TYPED_RELATIONS:
         name = name[len(YUKON_REL_NS) :]
     if name in TYPED_RELATIONS:
         return YUKON_REL_NS + name, YUKON_REL_NS + name
+    if in_yukon_namespace(name):
+        return None
     registered = name.lower()
     if registered == "related":
         return "related", DCT_RELATION
@@ -633,10 +2155,33 @@ def _match_submission(ref: str, notes: list[_SubmissionNote]) -> list[tuple[_Sub
     for n in notes:
         if n in exact:
             continue
-        prefixes = [p for p in (_shared_prefix(ref, k) for k in ((n.full,) if n.full else n.names)) if p]
+        if n.full:
+            # The note says which submission it is about: the entry must be the beginning of that UUID.
+            prefixes = [ref] if len(ref) >= MIN_SHORT_ID and n.full.startswith(ref) else []
+        else:
+            prefixes = [p for p in (_shared_prefix(ref, k) for k in n.names) if p]
         if prefixes:
             found.append((n, max(prefixes, key=len)))
     return found
+
+
+def _frontmatter_errors(path: str, fm: dict[str, Any]) -> list[str]:
+    """What stops the build in one page's frontmatter before any reference is looked up.
+
+    These are the reader's own problems (see Frontmatter) and a key that must be one
+    text value and is a list or a mapping. A key with nothing after its colon has no
+    value and is left alone.
+    """
+    errors = [f"{path}: {problem}" for problem in getattr(fm, "problems", ())]
+    for key in TEXT_KEYS:
+        value = fm.get(key)
+        if value is None or isinstance(value, str) or value == []:
+            continue
+        errors.append(
+            f"{path}: `{key}` is {value!r}, which is not one text value: write {_right_form(key)}, "
+            "with no list or mapping under it"
+        )
+    return errors
 
 
 def resolve_references(
@@ -670,6 +2215,10 @@ def resolve_references(
     `unresolved`. `bibliography_keys` and `ledger` (submission ID to the data
     files that list it) only make those rows say more; `ledger` also catches a
     prefix that two listed submissions share.
+
+    An entry that cannot be read as written is an error too, never passed over:
+    a key that is not a list, a relation that is not a mapping of `rel` and
+    `target`, and whatever the frontmatter reader reported (_frontmatter_errors).
     """
     refs = References()
     by_path = {r["path"]: r for r in file_records}
@@ -684,9 +2233,15 @@ def resolve_references(
             continue
         declared = _declared_id(frontmatters.get(r["path"], {}))
         names = tuple(dict.fromkeys(n.lower() for n in (declared, Path(r["path"]).stem) if n))
+        if len(names) == 2 and all(UUID_RE.match(n) for n in names):
+            refs.errors.append(
+                f"{r['path']}: the file is named by the submission {names[1]} and declares `id: {declared}`. "
+                "A case study is about one submission: rename the file or correct the id, so that the two agree"
+            )
         notes.append(_SubmissionNote(r["path"], r["content"], names, next((n for n in names if UUID_RE.match(n)), None)))
 
     ledger_ids = sorted(ledger) if ledger else []
+    generated: list[str] = []  # one line for each relation whose target is a file this script writes
 
     def paths_of(records: list[dict[str, Any]]) -> str:
         return ", ".join(sorted(r["path"] for r in records))
@@ -695,13 +2250,15 @@ def resolve_references(
         path = r["path"]
         fm = frontmatters.get(path, {})
         out: list[Link] = []
+        kept: set[Link] = set()  # the links in `out`, for a look-up that does not grow with the page
 
         def keep(link: Link) -> None:
             # A `describes` statement is about bytes, so a file with the same bytes as this page is this page.
             if link.path == path or (link.content is not None and link.content == r["content"]):
                 refs.self_references.append({"page": path, "field": link.field, "reference": link.reference})
                 refs.own.setdefault(path, []).append(link)
-            elif link not in out:
+            elif link not in kept:
+                kept.add(link)
                 out.append(link)
 
         def missing(link: Link, problem: str, **more: Any) -> None:
@@ -717,10 +2274,10 @@ def resolve_references(
             keep(link)
 
         def not_text(name: str, entry: Any) -> None:
-            # The frontmatter reader takes a list item with a colon, one item to a line, for a mapping.
+            # `- cryptoeprint: 2025/055`, with a space after the colon, is a mapping, as YAML reads it.
             refs.errors.append(
-                f"{path}: {name} entry {entry!r} is not text, so it cannot be looked up. An entry that has a "
-                f"colon must be written in brackets on the key's own line, as in `{name}: [first, second]`"
+                f"{path}: {name} entry {entry!r} is a mapping to YAML, not text, so it cannot be looked up: write the "
+                "entry as text, with no space after a colon in it (`- cryptoeprint:2025/055`), or in quotes"
             )
 
         def entries(name: str, how: str) -> list[Any]:
@@ -736,6 +2293,8 @@ def resolve_references(
                 + (". A comment goes on a line of its own: this reader takes the rest of the line for the value" if comment else "")
             )
             return []
+
+        refs.errors.extend(_frontmatter_errors(path, fm))
 
         for key in entries("cites", "Write it in brackets, as in `cites: [first, second]`"):
             if not isinstance(key, str):
@@ -790,14 +2349,15 @@ def resolve_references(
                             f"{path}: submissions '{sid}' matches {note.path} only by the prefix '{prefix}', "
                             f"which {len(rivals)} submissions share ({', '.join(rivals[:4])}"
                             f"{', ...' if len(rivals) > 4 else ''}); cite the whole UUID, and give the case "
-                            "study its whole UUID as `id:`"
+                            f"study its whole UUID as `id:`. {CAPTURED_TWICE}"
                         )
                         continue
                 keep(Link("submissions", sid, rel, rel, path=note.path, content=note.content))
             else:
                 listed: list[str] = []
                 if ledger:
-                    hits = [ref] if UUID_RE.match(ref) else [u for u in ledger_ids if _shared_prefix(ref, u) == ref]
+                    # Listed under this ID, or under one that is the beginning of the other (written short).
+                    hits = [u for u in ledger_ids if u == ref or _shared_prefix(ref, u)]
                     listed = sorted({p for u in hits for p in ledger.get(u, [])})
                 missing(
                     Link("submissions", sid, rel, rel, logical=logical_id(challenge, "submission", sid)),
@@ -812,23 +2372,46 @@ def resolve_references(
                     f"Write it as {RELATION_FORM}"
                 )
                 continue
+            other = sorted(str(k) for k in edge if k not in ("rel", "target"))
+            if any(k.startswith("{") for k in other):
+                refs.errors.append(
+                    f"{path}: relations entry {edge!r} is not read as `{{ rel: ..., target: ... }}`, because "
+                    "something follows its closing brace: put nothing after the `}`"
+                )
+                continue
+            if other:
+                # `path:` for `target:`, `Rel:` or `type:` for `rel:`, or the rest of a value that a comma cut.
+                refs.errors.append(
+                    f"{path}: relations entry {edge!r} has {', '.join(repr(k) for k in other)} besides `rel` and "
+                    "`target`, the only keys that are read (in lower case). If that is the rest of a value with a "
+                    "comma in it, the comma cut the value short: put the value in quotes, write the comma as %2C, "
+                    "or put `rel:` and `target:` on two lines"
+                )
+                continue
             rel_name = str(edge.get("rel", "related")).strip() or "related"
             target = edge.get("target")
             target = target.strip() if isinstance(target, str) else ""
-            if not target:
-                refs.errors.append(
-                    f"{path}: relations entry {edge!r} has no target, so it is not read. Give it one, as in "
-                    f"{RELATION_FORM}, or remove it"
-                )
-                continue
             named = relation_names(rel_name)
-            if named is None:
+            # The relation is checked before the target, so that an entry with neither right says both.
+            if named is None and in_yukon_namespace(rel_name):
+                refs.errors.append(
+                    f"{path}: relation '{rel_name}' is a URI under {YUKON_REL_NS}, which holds only the typed "
+                    f"relations ({', '.join(sorted(TYPED_RELATIONS))}); write one of those by its name, and give "
+                    "a relation of your own a URI of your own"
+                )
+            elif named is None:
                 refs.errors.append(
                     f"{path}: relation '{rel_name}' is not one of the typed relations "
                     f"({', '.join(sorted(TYPED_RELATIONS))}), not a name in the IANA Link Relations registry, "
                     "and not a usable http(s) or urn URI, so a `describes` link cannot carry it and the graph has "
                     "no predicate for it; use one of those, `related`, or the full URI of your own relation"
                 )
+            if not target:
+                refs.errors.append(
+                    f"{path}: relations entry {edge!r} has no target, so it is not read. Give it one, as in "
+                    f"{RELATION_FORM}, or remove it"
+                )
+            if named is None or not target:
                 continue
             rel, predicate = named
             if target.startswith(("http://", "https://")):
@@ -863,21 +2446,30 @@ def resolve_references(
                     Link("relations", target, rel, predicate, logical=logical_id(challenge, "ref", target)),
                     problem,
                 )
+                if problem == "generated-file":
+                    generated.append(
+                        f"{path}: relations '{target}' is a file this script writes after the graph, so no link "
+                        "can name it and the entry keeps a logical ID; every annotation links to the inventory already"
+                    )
 
         if out:
             refs.links[path] = out
 
     # Two listed submissions that share their first eight characters cannot both be `submissions/<id8>.md`.
+    # A listed ID may be a UUID or the beginning of one (eight characters or more); an ID that is the
+    # beginning of another is that submission, written short. Other IDs (`baseline-...`) are not compared.
     by_id8: dict[str, list[str]] = defaultdict(list)
     for uid in ledger_ids:
-        if UUID_RE.match(uid):
+        if SHORTENED_UUID_RE.match(uid):
             by_id8[uid[:8]].append(uid)
-    for id8, uids in sorted(by_id8.items()):
+    for id8, spelled in sorted(by_id8.items()):
+        uids = sorted(u for u in spelled if not any(v != u and v.startswith(u) for v in spelled))
         if len(uids) > 1:
             refs.notes.append(
                 f"submissions {', '.join(uids)} share the prefix '{id8}': name their case studies by a longer "
-                "prefix or the whole UUID, declare the whole UUID as `id:`, and cite the whole UUID"
+                f"prefix or the whole UUID, declare the whole UUID as `id:`, and cite the whole UUID. {CAPTURED_TWICE}"
             )
+    refs.notes.extend(generated)
     return refs
 
 
@@ -950,20 +2542,24 @@ def build_semantic_graph(
         if fm.get("status"):
             node["rc:status"] = fm["status"]
 
-        def add(key: str, obj: dict[str, str]) -> None:
-            values = node.setdefault(key, [])
-            if obj not in values:
-                values.append(obj)
+        # What is already in the node, for a look-up that does not grow with the page.
+        added: set[tuple[str, str]] = set()
+
+        def add(key: str, iri: str) -> None:
+            if (key, iri) not in added:
+                added.add((key, iri))
+                node.setdefault(key, []).append({"@id": iri})
 
         edges: list[dict[str, str]] = []
+        edges_seen: set[tuple[str, str]] = set()
         for link in references.links.get(path, []):
-            target = {"@id": link.iri}
-            add(_predicate_key(link.predicate), target)
+            add(_predicate_key(link.predicate), link.iri)
             if link.field == "submissions":
-                add("prov:wasDerivedFrom", target)
+                add("prov:wasDerivedFrom", link.iri)
             elif link.field == "relations":
                 edge = {"rel": "related" if link.rel == "related" else link.predicate, "target": link.iri}
-                if edge not in edges:
+                if (edge["rel"], edge["target"]) not in edges_seen:
+                    edges_seen.add((edge["rel"], edge["target"]))
                     edges.append(edge)
         if edges:
             node["rc:relations"] = edges
@@ -1480,15 +3076,19 @@ def main(argv: list[str] | None = None) -> int:
         fm: dict[str, Any] = {}
         body = ""
         if rel.endswith(".md"):
-            unread: list[str] = []
             try:
                 text = raw.decode("utf-8")
             except UnicodeDecodeError as exc:
                 errors.append(not_utf8(rel, exc))
                 text = ""
-            fm, body = parse_frontmatter(text, unread)
-            errors.extend(f"{rel}: {problem}" for problem in unread)
+            # What the reader could not take as written is reported once, by resolve_references.
+            fm, body = parse_frontmatter(text)
             frontmatters[rel] = fm
+            if isinstance(fm.get("role"), str) and fm["role"] in DATA_ROLES:
+                errors.append(
+                    f"{rel}: `role: {fm['role']}` is the role of a data file, not of a page: use one of "
+                    f"{', '.join(sorted(PAGE_ROLES))}, or leave `role:` out"
+                )
             validate_markdown_links(staging_dir, rel, body, errors)
         elif rel.endswith((".json", ".jsonld")):
             try:

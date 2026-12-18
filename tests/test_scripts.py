@@ -1050,8 +1050,10 @@ class ReferenceTests(unittest.TestCase):
 
     def test_whole_uuid_does_not_resolve_to_another_submission(self) -> None:
         """Guide issue #11: a whole UUID never resolves to another submission's case study."""
-        a = "12345678-0000-4000-8000-000000000001"
-        b = "12345678-9999-4000-8000-000000000002"
+        # Both have hex letters, so that the upper-case spellings below are different strings.
+        a = "12345678-0000-4000-8000-00000000000a"
+        b = "12345678-9999-4000-8000-00000000000b"
+        self.assertNotEqual((a.upper(), b.upper()), (a, b))
         lead = record("leads/question.md", "lead", "c")
         first = record("submissions/12345678.md", "submission-note", "a")
         second = record("submissions/12345678-9999.md", "submission-note", "b")
@@ -1221,8 +1223,8 @@ class ReferenceTests(unittest.TestCase):
                 ("url", "leads/other.md", "---\nrelations:\n  - { rel: related, target: https://example.org/a b }\n---\n# Other\n", "is not a usable URL"),
                 ("nbsp", "leads/other.md", "---\nrelations:\n  - { rel: related, target: https://example.org/a\u00a0b }\n---\n# Other\n", "is not a usable URL"),
                 ("bom", "leads/other.md", "---\nrelations:\n  - { rel: related, target: https://example.org/a\ufeffb }\n---\n# Other\n", "is not a usable URL"),
-                ("colon", "leads/other.md", "---\ncites:\n  - cryptoeprint:2025/055\n---\n# Other\n", "leads/other.md: cites entry {'cryptoeprint': '2025/055'} is not text"),
-                ("mapping", "leads/other.md", "---\nsubmissions:\n  - id: 12345678\n---\n# Other\n", "leads/other.md: submissions entry {'id': '12345678'} is not text"),
+                ("colon", "leads/other.md", "---\ncites:\n  - cryptoeprint: 2025/055\n---\n# Other\n", "leads/other.md: cites entry {'cryptoeprint': '2025/055'} is a mapping to YAML, not text, so it cannot be looked up: write the entry as text, with no space after a colon in it (`- cryptoeprint:2025/055`), or in quotes"),
+                ("mapping", "leads/other.md", "---\nsubmissions:\n  - id: 12345678\n---\n# Other\n", "leads/other.md: submissions entry {'id': '12345678'} is a mapping to YAML, not text"),
                 ("scalar-cites", "leads/other.md", "---\ncites: Demo2026\n---\n# Other\n", "leads/other.md: cites is 'Demo2026', which is not a list, so it is not read"),
                 ("scalar-submissions", "leads/other.md", "---\nsubmissions: 12345678\n---\n# Other\n", "leads/other.md: submissions is '12345678', which is not a list"),
                 ("comment", "leads/other.md", "---\ncites: Demo2026  # main source\n---\n# Other\n", "A comment goes on a line of its own"),
@@ -1254,15 +1256,17 @@ class ReferenceTests(unittest.TestCase):
                 self.assertIn(message, err)
                 self.assertFalse((bad / "inventory.json").exists(), name)
 
-            # The same key in brackets is text, and resolves like any other.
-            good = root / "bracketed"
-            populate_linked_staging(good)
-            write_text(good / "papers" / "eprint-2025-055.md", "---\nid: cryptoeprint:2025/055\n---\n# A paper\n")
-            write_text(good / "leads" / "other.md", "---\ncites: [cryptoeprint:2025/055]\n---\n# Other\n")
-            rc, err = run_builder(good, root / "drafts-bracketed")
-            self.assertEqual(rc, 0, err)
-            cited = read_drafts(root / "drafts-bracketed")["leads/other.md"]["links"]
-            self.assertEqual(len([l for l in cited if l["rel"] == bes.YUKON_REL_NS + "cites"]), 1)
+            # The same key with no space after its colon is text, in brackets or as a `- ` entry, as YAML reads
+            # it, and resolves like any other.
+            for name, cites in (("bracketed", "cites: [cryptoeprint:2025/055]"), ("entry", "cites:\n  - cryptoeprint:2025/055")):
+                good = root / name
+                populate_linked_staging(good)
+                write_text(good / "papers" / "eprint-2025-055.md", "---\nid: cryptoeprint:2025/055\n---\n# A paper\n")
+                write_text(good / "leads" / "other.md", f"---\n{cites}\n---\n# Other\n")
+                rc, err = run_builder(good, root / ("drafts-" + name))
+                self.assertEqual(rc, 0, err)
+                cited = read_drafts(root / ("drafts-" + name))["leads/other.md"]["links"]
+                self.assertEqual(len([l for l in cited if l["rel"] == bes.YUKON_REL_NS + "cites"]), 1, name)
 
     def test_frontmatter_reader_reports_what_it_drops(self) -> None:
         """Under `cites`, `submissions` and `relations` the reader drops nothing without saying so."""
@@ -1313,6 +1317,16 @@ class ReferenceTests(unittest.TestCase):
 
     def test_relation_names(self) -> None:
         yukon, iana = bes.YUKON_REL_NS, bes.IANA_REL_NS
+        # These two strings are in every typed link a hub has signed and in every graph: spelled out
+        # here, not taken from the constants, so that a change to either constant fails.
+        self.assertEqual(yukon, "https://w3id.org/research-commons/yukon/rel/")
+        self.assertEqual(iana, "http://www.iana.org/assignments/relation/")
+        self.assertEqual(bes.relation_names("cites"), ("https://w3id.org/research-commons/yukon/rel/cites",) * 2)
+        self.assertEqual(bes.relation_names("prev"), ("prev", "http://www.iana.org/assignments/relation/prev"))
+        self.assertEqual((self.CITES, self.DERIVES), (yukon + "cites", yukon + "derives-from"))
+        self.assertEqual(
+            sorted(bes.TYPED_RELATIONS), ["bounds", "cites", "derives-from", "extends", "implements", "motivates", "refutes"]
+        )
         self.assertEqual(bes.relation_names("motivates"), (yukon + "motivates", yukon + "motivates"))
         self.assertEqual(bes.relation_names(yukon + "bounds"), (yukon + "bounds", yukon + "bounds"))
         self.assertEqual(bes.relation_names("related"), ("related", "http://purl.org/dc/terms/relation"))
@@ -1329,6 +1343,14 @@ class ReferenceTests(unittest.TestCase):
         # No typed relation is also a registered link relation, so a name means one thing.
         self.assertEqual(bes.TYPED_RELATIONS & bes.IANA_LINK_RELATIONS, set())
         self.assertEqual(len(bes.IANA_LINK_RELATIONS), 134)
+        # The list decides which bare words may be signed as a `rel`, so its content is pinned and
+        # not only its size: SHA-256 of the sorted names, one to a line. A change to the list has
+        # to be made here as well, with the date of the registry it was taken from.
+        self.assertEqual(
+            hashlib.sha256("\n".join(sorted(bes.IANA_LINK_RELATIONS)).encode("utf-8")).hexdigest(),
+            "cde676c697854c0d01d0234277e0adeadb63b1c346c50360f7a57011f385b8ae",
+        )
+        self.assertTrue({"about", "related", "prev", "cite-as", "describedby"} <= bes.IANA_LINK_RELATIONS)
 
 
 class SemanticGraphTests(unittest.TestCase):
@@ -1619,7 +1641,7 @@ class IncrementalBuildTests(unittest.TestCase):
 
 
 class SchemaTests(unittest.TestCase):
-    """The frontier and lineage schemas keep Yukon's `superseded` promotion status (guide issue #10)."""
+    """The frontier and lineage schemas keep Yukon's `superseded` and `failed` promotion statuses (guide issue #10)."""
 
     def load(self, name: str) -> dict[str, Any]:
         return json.loads((ROOT / "schemas" / f"{name}.schema.json").read_text(encoding="utf-8"))
@@ -1655,11 +1677,26 @@ class SchemaTests(unittest.TestCase):
         }
         self.assertEqual(schema_errors(lineage_schema, lineage), [])
 
-        # Both files use one vocabulary, and it still refuses a value that is not in it.
+        # An accepted submission whose promotion failed, as Proximity Prize captured one
+        # (af92c9f3-1d45-4f97-8ad1-1bf7b248ac1b): the captured value is recorded, not folded into `unpromoted`.
+        failed = dict(row, submission_id="af92c9f3-1d45-4f97-8ad1-1bf7b248ac1b", promotion_status="failed")
+        frontier["accepted_submissions"].append(failed)
+        self.assertEqual(schema_errors(frontier_schema, frontier), [])
+        frontier["accepted_submissions"].pop()
+        lineage["nodes"].append(dict(lineage["nodes"][0], id=failed["submission_id"], short_id="af92c9f3", promotion_status="failed"))
+        self.assertEqual(schema_errors(lineage_schema, lineage), [])
+        lineage["nodes"].pop()
+
+        # Both files use one vocabulary, and it still refuses a value that is not in it. The list is
+        # spelled out, so that a literal added to both schemas by mistake fails here.
         def enum(schema: dict[str, Any], rows: str) -> list[str]:
             return schema["properties"][rows]["items"]["properties"]["promotion_status"]["enum"]
 
         self.assertEqual(enum(frontier_schema, "accepted_submissions"), enum(lineage_schema, "nodes"))
+        self.assertEqual(
+            enum(lineage_schema, "nodes"),
+            ["promoted", "superseded", "unpromoted", "failed", "pareto-frontier", "pareto-dominated", "baseline", "none"],
+        )
         self.assertIn("superseded", enum(lineage_schema, "nodes"))
         frontier["accepted_submissions"][-1]["promotion_status"] = "withdrawn"
         lineage["nodes"][0]["promotion_status"] = "withdrawn"
