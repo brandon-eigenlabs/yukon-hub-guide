@@ -685,7 +685,7 @@ class YukonHubScriptsTests(unittest.TestCase):
             )
             self.assertEqual(
                 bes.main(["--staging-dir", str(s1), *base, "--prev-inventory", str(prev), "--prev-edition", "d" * 64,
-                          "--out-drafts", str(root / "d2")]), 0
+                          "--tag", "edition-002", "--out-drafts", str(root / "d2")]), 0
             )
 
             # The generated script runs under macOS's bash 3.2 (no bare empty-array expansion
