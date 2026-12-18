@@ -2,7 +2,7 @@
 
 If you are a coding agent tasked with creating or updating a Research Commons (`rc-store/1`, `v1.0.0-rc.1`) Hub for a [Yukon](https://www.yukon.org) competition, follow this repository's standard.
 
-Checked against `commons` at `9acf9885ec22147fa160745b83bc6400daf23ac4` (`next`, 2026-12-17) on copies of the six Yukon hubs.
+Written for `commons` at `9acf9885ec22147fa160745b83bc6400daf23ac4` (`next`). What was run, and on which hubs, is in the README's [Status](README.md#status) section.
 
 ---
 
@@ -12,7 +12,7 @@ A signed statement cannot be edited, and once pushed it cannot be withdrawn. Set
 
 1. **Licence.** The owner decides which licence the hub's prose and data carry and whether redistribution is permitted. Do not pick one for them. Without an answer, sign `NOASSERTION` and `redistribution: restricted` ([`docs/03-hub-standard.md` §6.1](docs/03-hub-standard.md#61-mandatory-authored-disclosures-r6--r7)).
 2. **Yukon environment.** Confirm the `yukon` CLI points at the environment the competition runs on before you capture standings.
-3. **Existing state.** Read the hub's `HANDOFF.md` if there is one. In the hub clone, run `git status` and `git log origin/<store-branch>..HEAD`. Untracked files under `statements/`, or commits that are not pushed, mean an edition is in progress. Resume it ([`docs/05-translation-pipeline.md` Step 4](docs/05-translation-pipeline.md#step-4--compile-staging-manifests--sign-the-edition)). Do not start over, and do not reset.
+3. **Existing state.** Read the hub's `HANDOFF.md` if there is one. In the hub clone, run `git status` and `git log origin/<store-branch>..HEAD`. Untracked files under `statements/`, or commits that are not pushed, mean an edition is in progress. Resume it ([`docs/05-translation-pipeline.md` Step 4](docs/05-translation-pipeline.md#step-4--compile-staging-manifests--sign-the-edition)). Do not start over, and do not reset. Finish it with the drafts it has: do not run the builder again for that edition, and do not update this guide until it is published. The builder refuses, with exit status `2`, to build into a drafts directory whose receipts show a signed step.
 4. **One writer.** Make sure no other agent or terminal is signing with this hub's key.
 5. **Workspace.** Work in a durable directory outside `/tmp` and outside every Git repository other than the hub clone itself ([`docs/05-translation-pipeline.md` Prerequisite 4](docs/05-translation-pipeline.md#prerequisites)).
 
@@ -57,7 +57,7 @@ A signed statement cannot be edited, and once pushed it cannot be withdrawn. Set
 `W` is the hub's workspace, for example `~/yukon-hubs/<challenge-slug>/work`. Full commands are in [`docs/05-translation-pipeline.md`](docs/05-translation-pipeline.md).
 
 1. **Extract Yukon data (read-only):** Run `yukon benchmark show`, `yukon tracks --json`, `yukon submissions --all --json`, `yukon submission-note`, `yukon attribution show`, and `yukon discussion list`. Normalize into `staging/data/frontier.json` and `staging/data/submissions.json` (conforming to [`schemas/`](schemas/)).
-2. **Stage atomic wiki & `COMMONS.md`:** Populate `staging/{README.md, COMMONS.md, overview/, data/, concepts/, papers/, submissions/, leads/, negatives/}` using [`templates/wiki-starter/`](templates/wiki-starter/). Verify all DOIs/commits and separate official `status` from `promotion_status` (keep the captured value: `superseded` is not `unpromoted`). In page frontmatter, cite a paper by the `id` or file name of its paper note and a submission by its whole UUID, write `cites` and `submissions` in brackets on the key's own line, and use only a typed relation, `related`, a registered link relation or a full URI as `rel` ([`docs/03-hub-standard.md` §4.1](docs/03-hub-standard.md#41-how-cites-submissions-and-relations-are-resolved)).
+2. **Stage atomic wiki & `COMMONS.md`:** Populate `staging/{README.md, COMMONS.md, overview/, data/, concepts/, papers/, submissions/, leads/, negatives/}` using [`templates/wiki-starter/`](templates/wiki-starter/). Verify all DOIs/commits and separate official `status` from `promotion_status` (keep the captured value: `superseded` and `failed` are values of their own, not `unpromoted`). In page frontmatter, set `role` to the page's own kind, cite a paper by the `id` or file name of its paper note and a submission by its whole UUID, write `cites` and `submissions` in brackets on the key's own line, and use only a typed relation, `related`, a registered link relation or a full URI as `rel` ([`docs/03-hub-standard.md` §4.1](docs/03-hub-standard.md#41-how-cites-submissions-and-relations-are-resolved)). Put each comment on a line of its own: frontmatter the reader cannot take as written stops the build ([§4](docs/03-hub-standard.md#what-the-frontmatter-reader-accepts)).
 3. **Compile manifests & drafts:**
    ```bash
    python3 scripts/build_edition_staging.py \
@@ -68,8 +68,8 @@ A signed statement cannot be edited, and once pushed it cannot be withdrawn. Set
      --licence-prose "<owner's choice>" --licence-data "<owner's choice>" --redistribution "<permitted|restricted>" \
      --out-drafts "$W/drafts-001"
    ```
-   On edition 002 and later, pass both `--prev-edition` and `--prev-inventory`. An unchanged page gets a new annotation when a page it links to changed or was added, or when a page it may have linked to went away or was edited.
-   Read the `note:` and `warning:` lines the builder prints. An entry that fits two pages stops the build, and so does anything under `cites`, `submissions` or `relations` that the frontmatter reader cannot use ([`docs/03-hub-standard.md` §4.1](docs/03-hub-standard.md#41-how-cites-submissions-and-relations-are-resolved)). An entry that fits none gets no link and is listed under `references` in `publish-plan.json`: fix a typo now, because a signed annotation cannot be edited.
+   On edition 002 and later, use a new `--out-drafts` and pass both `--prev-edition` and `--prev-inventory`. An unchanged file gets a new annotation when a file it links to changed or was added, or when a file it may have linked to went away or was edited. On a densely linked hub that is hundreds of files in every edition (350 to 464 on ConsensusFast): count them with `jq '.reannotated | length' "$W/drafts-002/publish-plan.json"` and tell the owner before the first edition built this way.
+   Read what the builder prints. If it stops with `validation error:` lines, nothing is written, and each line is one cause, such as an entry that fits two files, a relation name it cannot map, or frontmatter the reader cannot use ([`docs/03-hub-standard.md` §4.1](docs/03-hub-standard.md#41-how-cites-submissions-and-relations-are-resolved)). Drafts that an earlier run left in `--out-drafts` stay there, and the builder's last line is a `note:` saying not to run their script. If it builds, read its `note:` and `warning:` lines: an entry that fits no staged file and is not a URL gets no link and is listed under `references` in `publish-plan.json`. Fix a typo now, because a signed annotation cannot be edited.
 4. **Sign:** Run `bash "$W/drafts-001/publish-commands.sh"` inside the hub checkout with `COMMONS_KEY` set. It dry-runs the edition first, keeps a receipt per step, and can be run again after an interruption. Then `commons fsck` and `commons verify "$COLLECTION_ID"`. Do not commit yet.
 5. **Render & audit the `wiki` tree:**
    ```bash

@@ -40,7 +40,7 @@ This audit also incorporates upstream dogfooding issues [`research-commons#317`â
 2. **From `shrincspl-us-commons`:**
    - **Clean SPDX split:** `CC0-1.0` for structured datasets, lineage graphs, inventories, and BibTeX; `CC-BY-4.0` for original prose; explicit non-relicensing notice for third-party papers and submissions.
    - **Machine-parseable YAML frontmatter** on every wiki page (`slug`, `title`, `kind`, `status`, `licence`, `cites`, `relations`) driving graph/edge generation.
-   - **Explicit submission lineage DAG** (`submissions_lineage.json`), **first-class quantified negative results**, and **typed relation URIs** (`bounds`, `depends-on`, `extends`, `implements`, `refutes`) over content digests.
+   - **Explicit submission lineage DAG** (`submissions_lineage.json`), **first-class quantified negative results**, and **typed relation URIs** (`bounds`, `depends-on`, `extends`, `implements`, `refutes`) over content digests. (Those URIs are in that hub's own namespace. `depends-on` is not one of this guide's seven typed relations.)
 3. **From `hermite-svp-commons-hub`:**
    - **Complete 1.0 `COMMONS.md` integration contract** (`COMMONS-TEMPLATE.md` R1â€“R14 self-review + explicit R13 key-recovery disclosure).
    - **Multi-track Pareto & exact big-integer serialization:** storing bounds above `2^53 - 1` (`W_exact`, `S_exact`, `gammaNumerator`/`gammaDenominator`) as exact decimal strings, deduplicating cross-track binaries via `programFamilies`, and separating `scores_float64`.
