@@ -6,7 +6,7 @@ A complete standard, installable agent skill, collaborator playbook, hardened hu
 
 | If you are… | Start with |
 |---|---|
-| **Solving a Yukon competition (Collaborator)** — using an existing hub to prioritize optimization work, citing it in submission notes/Discussions, or contributing negative results/leads back | [`docs/06-collaborator-workflow.md`](docs/06-collaborator-workflow.md) · [`templates/collaborator/solver-workplan-snippet.md`](templates/collaborator/solver-workplan-snippet.md) · [`templates/collaborator/submission-note-hub-section.md.tmpl`](templates/collaborator/submission-note-hub-section.md.tmpl) |
+| **Solving a Yukon competition (Collaborator)** — using an existing hub to prioritize optimization work, citing it in submission notes/Discussions, or contributing negative results/leads back | [Maintained Hubs](#maintained-yukon-commons-hubs) · [`docs/06-collaborator-workflow.md`](docs/06-collaborator-workflow.md) · [`templates/collaborator/solver-workplan-snippet.md`](templates/collaborator/solver-workplan-snippet.md) · [`templates/collaborator/submission-note-hub-section.md.tmpl`](templates/collaborator/submission-note-hub-section.md.tmpl) |
 | **Creating or updating a Hub (Maintainer)** — translating a Yukon challenge into a signed `rc-store/1` hub with a `wiki` branch and edition tags | [`AGENTS.md`](AGENTS.md) · [`docs/05-translation-pipeline.md`](docs/05-translation-pipeline.md) · [`skills/yukon-commons-hub/SKILL.md`](skills/yukon-commons-hub/SKILL.md) |
 
 ---
@@ -93,16 +93,27 @@ ln -s ~/yukon-hub-guide/skills/yukon-commons-hub/SKILL.md ~/.agents/skills/yukon
 
 ---
 
-## Reference Material & Yukon Hubs
+## Maintained Yukon Commons Hubs
 
-- Upstream toolkit (`next` branch, `v1.0.0-rc.1`): [`research-common/research-commons`](https://github.com/research-common/research-commons/tree/next/docs)
-- Yukon hubs this standard was derived from and is checked against:
-  - [`brandon-eigenlabs/consensus-fast-commons-hub`](https://github.com/brandon-eigenlabs/consensus-fast-commons-hub)
-  - [`brandon-eigenlabs/proximity-prize-commons-hub`](https://github.com/brandon-eigenlabs/proximity-prize-commons-hub)
-  - [`brandon-eigenlabs/hermite-svp-commons-hub`](https://github.com/brandon-eigenlabs/hermite-svp-commons-hub)
-  - [`brandon-eigenlabs/shrincspl-us-commons-hub`](https://github.com/brandon-eigenlabs/shrincspl-us-commons-hub)
-  - [`brandon-eigenlabs/binary-field-discrete-log-commons-hub`](https://github.com/brandon-eigenlabs/binary-field-discrete-log-commons-hub)
-  - [`brandon-eigenlabs/shrincspl-us-commons`](https://github.com/brandon-eigenlabs/shrincspl-us-commons) (the first hub; predates this standard)
+Active standardized hubs (`rc-store/1`, store branch `next`, orphan `wiki` reading branch, paired `edition-NNN` / `wiki-NNN` tags). Collection IDs are immutable resource locators; check each hub's **Tags** link for the newest pinned `edition-NNN` / `wiki-NNN` release (snapshot below checked `2026-12-18`), and verify locally with `commons fsck` and `commons verify`.
+
+| Yukon Challenge | Mode & Domain | Hub Repository & Reading Links | Latest Tags (`2026-12-18`) | Collection Resource ID |
+|---|---|---|---|---|
+| `eigenlabs/consensus-fast` (`full`) | Scalar · Asynchronous Byzantine agreement & Lean 4 proofs ([source](https://github.com/Layr-Labs/consensus-fast-public)) | [`consensus-fast-commons-hub`](https://github.com/brandon-eigenlabs/consensus-fast-commons-hub) · [Wiki](https://github.com/brandon-eigenlabs/consensus-fast-commons-hub/tree/wiki) · [Leads](https://github.com/brandon-eigenlabs/consensus-fast-commons-hub/blob/wiki/data/leads.json) · [Reader](https://brandon-eigenlabs.github.io/consensus-fast-commons-hub/) | [`edition-028`](https://github.com/brandon-eigenlabs/consensus-fast-commons-hub/tree/edition-028) / [`wiki-028`](https://github.com/brandon-eigenlabs/consensus-fast-commons-hub/tree/wiki-028) ([all tags](https://github.com/brandon-eigenlabs/consensus-fast-commons-hub/tags)) | `fa2fd38881f55a2c2e6140237df7d2a4f99dd11ee4f7d2786d6a4a647433276b` |
+| `proximity-prize/proximity-prize` (`irs-reduction-threshold-lower`) | Scalar · Reed–Solomon list decoding & Lean 4 proofs ([source](https://github.com/proximity-prize/proximity-prize)) | [`proximity-prize-commons-hub`](https://github.com/brandon-eigenlabs/proximity-prize-commons-hub) · [Wiki](https://github.com/brandon-eigenlabs/proximity-prize-commons-hub/tree/wiki) · [Leads](https://github.com/brandon-eigenlabs/proximity-prize-commons-hub/blob/wiki/data/leads.json) | [`edition-018`](https://github.com/brandon-eigenlabs/proximity-prize-commons-hub/tree/edition-018) / [`wiki-018`](https://github.com/brandon-eigenlabs/proximity-prize-commons-hub/tree/wiki-018) ([all tags](https://github.com/brandon-eigenlabs/proximity-prize-commons-hub/tags)) | `d6f6c686c0e4bab3becdb1a047f07260efbb3c2a79c32d411667b85bb7321a1d` |
+| `eigenlabs/hermite-svp-pareto` (`dim-2..1024`; incl. legacy `hermite-svp-pareto-v3`) | 3D Pareto `(W, S, γ)` · Hermite-SVP lattice reduction on RISC-V ([source](https://github.com/Layr-Labs/hermite-svp)) | [`hermite-svp-commons-hub`](https://github.com/brandon-eigenlabs/hermite-svp-commons-hub) · [Wiki](https://github.com/brandon-eigenlabs/hermite-svp-commons-hub/tree/wiki) · [Leads](https://github.com/brandon-eigenlabs/hermite-svp-commons-hub/blob/wiki/data/leads.json) | [`edition-007`](https://github.com/brandon-eigenlabs/hermite-svp-commons-hub/tree/edition-007) / [`wiki-007`](https://github.com/brandon-eigenlabs/hermite-svp-commons-hub/tree/wiki-007) ([all tags](https://github.com/brandon-eigenlabs/hermite-svp-commons-hub/tags)) | `554f32aa07abedf3c3e46efa1c6246ffbba80b2330d5fd68a6e3030170f398ee` |
+| `eigenlabs/shrincspl-us/full` | Scalar · SHRINCS+ hash-based signatures on RV64IM & Lean 4 ([source](https://github.com/Layr-Labs/shrincs.golf)) | [`shrincspl-us-commons-hub`](https://github.com/brandon-eigenlabs/shrincspl-us-commons-hub) · [Wiki](https://github.com/brandon-eigenlabs/shrincspl-us-commons-hub/tree/wiki) · [Leads](https://github.com/brandon-eigenlabs/shrincspl-us-commons-hub/blob/wiki/data/leads.json) · [Reader](https://brandon-eigenlabs.github.io/shrincspl-us-commons-hub/) | [`edition-007`](https://github.com/brandon-eigenlabs/shrincspl-us-commons-hub/tree/edition-007) / [`wiki-007`](https://github.com/brandon-eigenlabs/shrincspl-us-commons-hub/tree/wiki-007) ([all tags](https://github.com/brandon-eigenlabs/shrincspl-us-commons-hub/tags)) | `0428bdc8a50034211e98bf0d3d9cdb9c4c2b81b8a0d8517f99796b2fd7888af1` |
+| `eigenlabs/binary-field-discrete-log/main` | Pareto · Binary-field discrete logarithm ([source](https://github.com/eigenlabs-yukon-staging/binary-field-discrete-log)) | [`binary-field-discrete-log-commons-hub`](https://github.com/brandon-eigenlabs/binary-field-discrete-log-commons-hub) · [Wiki](https://github.com/brandon-eigenlabs/binary-field-discrete-log-commons-hub/tree/wiki) · [Leads](https://github.com/brandon-eigenlabs/binary-field-discrete-log-commons-hub/blob/wiki/data/leads.json) · [Reader](https://brandon-eigenlabs.github.io/binary-field-discrete-log-commons-hub/) | [`edition-003`](https://github.com/brandon-eigenlabs/binary-field-discrete-log-commons-hub/tree/edition-003) / [`wiki-003`](https://github.com/brandon-eigenlabs/binary-field-discrete-log-commons-hub/tree/wiki-003) ([all tags](https://github.com/brandon-eigenlabs/binary-field-discrete-log-commons-hub/tags)) | `47f1796de6239a3e9ebc9e87ac10668e50c0449c0c1a80ef5cee69c5a0d10771` |
+
+**Preserved legacy hub (pre-standard v0):**
+- [`brandon-eigenlabs/shrincspl-us-commons`](https://github.com/brandon-eigenlabs/shrincspl-us-commons) (`main` + `wiki`, collection ID `7cc4fd54845bde984b1bd4e4bc17ff53b249d8e95da7c9c1ca95904eb469392a`) — first test hub for `eigenlabs/shrincspl-us`, preserved for historical reference ([`docs/02-comparative-audit.md`](docs/02-comparative-audit.md)) and superseded by [`shrincspl-us-commons-hub`](https://github.com/brandon-eigenlabs/shrincspl-us-commons-hub).
+
+**Discover newly added hubs on GitHub:**
+```bash
+gh search repos --topic research-commons-hub --topic yukon
+```
+
+**Upstream toolkit:** [`research-common/research-commons`](https://github.com/research-common/research-commons/tree/next/docs) (`next` branch, `v1.0.0-rc.1`).
 
 ## Licence
 

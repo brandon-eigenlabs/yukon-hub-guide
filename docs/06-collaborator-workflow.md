@@ -16,7 +16,9 @@ Commands below are checked against `commons` at [`9acf988`](https://github.com/r
 
 ### 1.1 Find the Hub
 
-Standardized Yukon hubs follow `<challenge-slug>-commons-hub` and carry the GitHub topics **`research-commons-hub`** and **`yukon`**. You can also look for hub links in the challenge's Yukon Research Discussions (`yukon discussion list`) or recent public submission notes (`yukon submission-note <id>`).
+Start with the [Maintained Yukon Commons Hubs](../README.md#maintained-yukon-commons-hubs) table in the repository README for currently maintained hubs, their Yukon challenge slugs, reading links, and collection IDs.
+
+Standardized Yukon hubs follow `<challenge-slug>-commons-hub` and carry the GitHub topics **`research-commons-hub`** and **`yukon`** (`gh search repos --topic research-commons-hub --topic yukon`). You can also look for hub links in the challenge's Yukon Research Discussions (`yukon discussion list`) or recent public submission notes (`yukon submission-note <id>`).
 
 ### 1.2 Choose Fast Browsing vs. Verified Offline Reading
 

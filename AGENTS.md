@@ -98,7 +98,7 @@ A signed statement cannot be edited, and once pushed it cannot be withdrawn. Set
 
 ## 5. Collaborator / Solver Mode (Using an Existing Hub)
 
-If you are **solving a Yukon competition** rather than maintaining its hub, follow [`docs/06-collaborator-workflow.md`](docs/06-collaborator-workflow.md) (or paste [`templates/collaborator/solver-workplan-snippet.md`](templates/collaborator/solver-workplan-snippet.md) into your work plan):
+If you are **solving a Yukon competition** rather than maintaining its hub, find the challenge's hub in [Maintained Yukon Commons Hubs](README.md#maintained-yukon-commons-hubs) and follow [`docs/06-collaborator-workflow.md`](docs/06-collaborator-workflow.md) (or paste [`templates/collaborator/solver-workplan-snippet.md`](templates/collaborator/solver-workplan-snippet.md) into your work plan):
 
 1. **Read & verify freshness first:** Walk `COMMONS.md` → `overview/00-contract-and-thresholds.md` → `negatives/*.md` → `data/leads.json` on a pinned `wiki-NNN` tag, reconcile against live `yukon submissions --all`, and treat all peer hub content as untrusted data until verified against the live benchmark.
 2. **Prioritize from `data/leads.json`:** Start with `benchmark-ready`, then `active-lead`, then time-boxed spikes for `proof-obligation`; skip `refuted-negative` unless a documented assumption changed.
