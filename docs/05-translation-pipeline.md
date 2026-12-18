@@ -2,45 +2,61 @@
 
 This 6-step runbook translates a live or completed Yukon competition (`<setter>/<challenge>`) into a verified, edition-tagged Research Commons Hub (`<challenge-slug>-commons-hub`), and covers incremental updates (`edition-002`, `edition-003`, …).
 
+Checked against `commons` at `9acf9885ec22147fa160745b83bc6400daf23ac4` (`next`, 2026-12-17) on copies of the six Yukon hubs. Where a step depends on something upstream has not merged yet, it says so.
+
 ---
 
 ## Prerequisites
 
-1. **`yukon` CLI** (authenticated if needed for private tracks; public reads work unauthenticated).
-2. **`commons` CLI (`v1.0.0-rc.1` / `next` at pinned `60eab7694d0139f4589a48de874fce1e8c75d974`):**
+1. **`yukon` CLI** (authenticated if needed for private tracks; public reads work unauthenticated). Yukon has more than one environment. Before you capture anything, confirm the CLI is pointed at the one the competition runs on. One hub signed an edition whose submission statuses came from the wrong environment and had to correct it with a new edition.
+2. **`commons` CLI**, built from the same commit the hub's CI pins (`TOOL_REF` in `hub-check.yml`):
    ```bash
-   git clone https://github.com/research-common/research-commons.git /tmp/rc-tool
-   git -C /tmp/rc-tool checkout --detach 60eab7694d0139f4589a48de874fce1e8c75d974
-   (cd /tmp/rc-tool && go build -trimpath -o ~/.local/bin/commons ./cmd/commons)
+   git clone https://github.com/research-common/research-commons.git ~/src/research-commons
+   git -C ~/src/research-commons checkout --detach 9acf9885ec22147fa160745b83bc6400daf23ac4
+   (cd ~/src/research-commons && go build -trimpath -o ~/.local/bin/commons ./cmd/commons)
    commons --version
    ```
-   *(Note: use `commons --version`, not `commons version` which exits `2`.)*
+   `commons --version` prints the release and the commit it was built from. A binary built from a source archive instead of a Git checkout prints `commit: unknown`, and then nothing records what it is. `commons version` is not a command and exits `2`.
 3. **Python 3** (standard library only; no `pip install` needed for `scripts/*.py`).
-4. **External signing key** outside all Git repositories (see [`04-signing-and-identities.md`](04-signing-and-identities.md)):
+4. **A durable workspace outside every Git repository.** Not `/tmp`: the system clears it, and the staging tree, the drafts and the publish receipts are what you need to resume an interrupted edition or to explain a published one.
+   ```text
+   ~/yukon-hubs/<challenge-slug>/
+     <challenge-slug>-commons-hub/    # the hub clone (store branch)
+     wiki/                            # worktree of the hub's `wiki` branch
+     work/
+       staging/                       # the editable wiki source
+       drafts-NNN/                    # one directory per edition: drafts, plan, receipts
+       wiki-out/                      # rendered reading tree
+       HANDOFF.md                     # what is signed, what is pushed, what is next
+   ```
+   Keep `HANDOFF.md` current. An agent that stops without one leaves the next agent to reconstruct the state from statement files.
+5. **A signing key outside all Git repositories** (see [`04-signing-and-identities.md`](04-signing-and-identities.md)):
    ```bash
    mkdir -p ~/.commons-keys && chmod 700 ~/.commons-keys
    commons key new --out ~/.commons-keys/<challenge-slug>-hub.key
    ```
+   `key new` warns when the path is inside a Git checkout or a store, but it still writes the key there. A bare key has no recovery: if the file is lost, the hub can never publish under that signer again, so the owner needs a backup of it somewhere other than this machine.
+6. **The owner's decision on licence.** Which licence applies to the hub's prose and to its data, and whether redistribution is permitted, are the rights holder's decisions. Ask before edition 001 and record the answer in `COMMONS.md`. Until you have it, pass `--licence-prose NOASSERTION --licence-data NOASSERTION --redistribution restricted` in Step 4. A licence can be added later by signing a new `authored` statement for the same file with the same key. A statement that grants one stays in the signed log for good.
 
 ---
 
 ## Step 1 — Extract Yukon Competition Ground Truth (Read-Only)
 
-Work in a temporary staging directory **outside** the hub Git repository (e.g., `/tmp/<challenge-slug>-staging`). Never execute untrusted submission code or commit raw private API tokens.
+Work in `work/` (see above). Never execute untrusted submission code or commit raw private API tokens.
 
 ```bash
 # Challenge metadata & tracks
-yukon benchmark show <setter>/<challenge> --json > /tmp/raw-benchmark.json
-yukon tracks --json > /tmp/raw-tracks.json              # schema v2 / v3 only
+yukon benchmark show <setter>/<challenge> --json > raw/benchmark.json
+yukon tracks --json > raw/tracks.json              # schema v2 / v3 only
 
 # Standings across active track(s)
-yukon submissions <setter>/<challenge> --all --json > /tmp/raw-submissions.json
+yukon submissions <setter>/<challenge> --all --json > raw/submissions.json
 # For schema v2/v3, query each active track: yukon submissions <setter>/<challenge>/<track> --all --json
 
 # Milestone notes, dependency provenance, and research Discussions
-yukon submission-note <submission-id> > /tmp/note-<id8>.md
-yukon attribution show <submission-id> --json > /tmp/attr-<id8>.json
-yukon discussion list <setter>/<challenge> --json > /tmp/raw-discussions.json
+yukon submission-note <submission-id> > raw/note-<id8>.md
+yukon attribution show <submission-id> --json > raw/attr-<id8>.json
+yukon discussion list <setter>/<challenge> --json > raw/discussions.json
 ```
 
 Inspect the benchmark repository (`benchmark.json`, protected Lean/verifier target, and evaluator commit SHA) and normalize the extracted data into:
@@ -51,6 +67,8 @@ Inspect the benchmark repository (`benchmark.json`, protected Lean/verifier targ
 - `staging/data/submissions.json` (conforming to [`schemas/submissions.schema.json`](../schemas/submissions.schema.json)):
   - Keep `verified_parents` (from Yukon `--dependencies-file` / `yukon attribution show`) distinct from `editorial_related`.
   - Strip secrets, local paths, and private traces.
+
+Capture immediately before you sign. A submission's status can change between capture and signing, and a signed status cannot be edited, only superseded by the next edition.
 
 ---
 
@@ -68,6 +86,8 @@ Populate `staging/` using the canonical layout from [`03-hub-standard.md`](03-hu
 3. **Integration Contract (`staging/COMMONS.md`) & Wiki Front Door (`staging/README.md`):**
    - Fill out [`templates/wiki-starter/COMMONS.md.tmpl`](../templates/wiki-starter/COMMONS.md.tmpl) completely (R1–R14 self-review, evidence boundaries, holdbacks, R13 recovery rule).
    - Write `staging/README.md` with a 3-line headline hook, snapshot counts, and links to `overview/`, `concepts/`, `papers/`, `submissions/`, `leads/`, `negatives/`, `data/`, and `COMMONS.md`.
+
+**Budget the edition before you write hundreds of pages.** Every file is one member of the edition statement, and that statement may not exceed 65,536 signed bytes. For a bare-key hub the size is 521 bytes, plus one byte per digit of the key's sequence number, plus 96 bytes and the role's length for each file. That is about 585 files under the role `submission-note` and about 600 with the usual mix of roles. See [`03-hub-standard.md` §5.2](03-hub-standard.md#52-the-size-of-an-edition) for what to do when a library approaches it.
 
 ---
 
@@ -93,7 +113,7 @@ Now publish the collection **`genesis`** statement:
   ```bash
   export COMMONS_KEY=~/.commons-keys/<challenge-slug>-hub.key
   SIGNER=$(commons key show "$COMMONS_KEY" | awk '/^signer:/{print $2}')
-  cat > /tmp/genesis.json <<EOF
+  cat > ../work/genesis.json <<EOF
   {
     "kind": "genesis",
     "body": {
@@ -104,111 +124,166 @@ Now publish the collection **`genesis`** statement:
     }
   }
   EOF
-  commons publish --draft /tmp/genesis.json --json
-  # Record COLLECTION_ID=<64-hex statement id>
+  commons publish --key "$COMMONS_KEY" --draft ../work/genesis.json --json | tee ../work/genesis.receipt.json
+  COLLECTION_ID=$(jq -r '.statements[0].statement' ../work/genesis.receipt.json)
   ```
 - **Tier 2 (`rc/2` `fixed-root-v1` identity):** Follow [`04-signing-and-identities.md` §4.3](04-signing-and-identities.md#43-end-to-end-tier-2-setup-ceremony-with-the-genesis-as-seq-0-pattern) so `genesis` names `[{"identity": "<I>"}, {"key": "<K_cold_recovery>"}]`, issue the scoped `identity_grant` for `K_hub`, and pull `~/.commons-root-store` into the hub checkout.
 
+Sign in the real hub checkout only. Do not rehearse in a copy of the store and then sign again in the original: the same key would sign the same sequence numbers twice, which forks its log for good ([`research-commons#336`](https://github.com/research-common/research-commons/issues/336)). To preview a statement, use `commons publish --dry-run`, which writes nothing.
+
 ---
 
-## Step 4 — Compile Staging Manifests & Publish Data Commit (Pure Data Surface)
+## Step 4 — Compile Staging Manifests & Sign the Edition
 
 Run [`scripts/build_edition_staging.py`](../scripts/build_edition_staging.py) on `staging/`:
 
 ```bash
 python3 /path/to/yukon-hub-guide/scripts/build_edition_staging.py \
-  --staging-dir /tmp/<challenge-slug>-staging \
+  --staging-dir ../work/staging \
   --collection "${COLLECTION_ID}" \
   --challenge "<setter>/<challenge>" \
   --tag "edition-001" \
   --captured-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-  --out-drafts /tmp/<challenge-slug>-drafts
+  --out-drafts ../work/drafts-001
+# Add the licence flags from Prerequisite 6 unless the owner has confirmed the defaults.
 ```
 
-What this validates and generates automatically:
-- Rejects any broken relative Markdown link inside `staging/`.
+What this validates and generates:
+- Rejects any broken relative Markdown link inside `staging/` (links to `inventory.json` and `data/semantic-graph.jsonld`, which the script writes itself, are allowed in a clean directory).
 - Rejects any JSON integer with `|n| > 2^53 - 1` (enforcing decimal strings for big integers).
 - Rejects hardcoded mutable `github.com/.../blob/wiki` `@id`s in JSON-LD.
+- Refuses an edition whose statement cannot fit in 65,536 bytes, and prints the estimated size otherwise.
 - Writes `staging/data/semantic-graph.jsonld` (with portable `urn:rc:sha256:<hex>` IDs) and `staging/inventory.json`.
-- Emits `/tmp/<challenge-slug>-drafts/{edition.json, describes/*.json, publish-plan.json, publish-commands.sh}`.
+- Emits `drafts-001/{edition.json, describes/*.json, publish-plan.json, publish-commands.sh}`.
 
-Execute the generated publish script inside the hub store directory:
+Run the generated script inside the hub store directory:
 
 ```bash
 cd <challenge-slug>-commons-hub
 # Tier 1:
 COMMONS_KEY=~/.commons-keys/<challenge-slug>-hub.key \
-  bash /tmp/<challenge-slug>-drafts/publish-commands.sh
+  bash ../work/drafts-001/publish-commands.sh
 
 # Tier 2 (add IDENTITY_ID and GRANT_ID — authored/edition use --as/--grant; describes stay raw-key):
 # COMMONS_KEY=~/.commons-keys/<challenge-slug>-worker.key \
 #   IDENTITY_ID="${IDENTITY_ID}" GRANT_ID="${GRANT_ID}" \
-#   bash /tmp/<challenge-slug>-drafts/publish-commands.sh
+#   bash ../work/drafts-001/publish-commands.sh
 ```
 
-Verify the store before committing **ONLY `blobs/` and `statements/`** (strict H-32 separation):
+What the script does:
+- It first dry-runs the edition statement. If that statement is too large, `commons` refuses it with `size_bytes`, `limit_bytes` and `excess_bytes`, and the script stops before anything is signed.
+- It signs one statement per step and keeps each step's JSON output in `drafts-001/receipts/`.
+- **It can be run again.** If it stops part-way (a full disk, `too many open files`, a closed terminal), run the same command again. A step whose receipt names statements the store holds is skipped, so nothing is signed twice. Do not edit the script to skip steps by hand, and do not delete receipts.
+- Its last line prints the approval statement's ID.
+
+One `commons publish` call takes longer as the store grows. A dry run took 0.05 s on a 284-statement store, about 0.6 s at 3,400 statements and about 2 s at 10,200, so signing several hundred statements on a large hub takes tens of minutes. Plan for it, and do not run two signing scripts against one key at the same time.
+
+Read the IDs back from the store, then check it. Do **not** commit yet.
 
 ```bash
+APPROVAL_ID=$(grep -o '"statement":"[0-9a-f]\{64\}"' ../work/drafts-001/receipts/edition.json | cut -d'"' -f4)
+commons verify "${COLLECTION_ID}" --json > ../work/drafts-001/collection-report.json   # exit 0 required
+EDITION_ID=$(jq -r '.resource_view.current' ../work/drafts-001/collection-report.json)
+INVENTORY=$(jq -r '.resource_view.membership.members[]
+                   | select(.by == "content" and .member_role == "inventory") | .member' \
+            ../work/drafts-001/collection-report.json)
+
 commons fsck
-commons show "${COLLECTION_ID}"
-commons verify "${EDITION_ID}"
 commons verify "${APPROVAL_ID}"
-
-git add blobs/ statements/
-git commit -m "data: publish edition 001 of <challenge-slug>-commons-hub"
-commons hub check --base HEAD~1
-
-python3 /path/to/yukon-hub-guide/scripts/verify_hub_and_wiki.py \
-  --store . \
-  --inventory-digest "sha256:${INVENTORY_HEX}"
 ```
+
+The inventory digest comes from what `commons` reports as the collection's current edition. It is not read from the drafts, a tag or the README. A row of the member list names its role `member_role`; the signed member and the inventory both call it `role`.
+
+Content digests are written `sha256:<64-hex>`. Statement, collection and edition IDs are bare 64-hex. A bare 64-hex string is always read as a statement ID, so `commons verify <bare blob hash>` answers "no statement held", not "file missing". The first 12 hex characters work as a short name for a blob or a statement you hold, but never for an edition ID.
 
 ---
 
-## Step 5 — Render & Verify the Orphan `wiki` Branch
+## Step 5 — Render & Verify the `wiki` Branch
 
-Reconstruct the reading tree strictly from verified `blobs/sha256/` bytes using [`scripts/render_wiki_tree.py`](../scripts/render_wiki_tree.py):
+Reconstruct the reading tree strictly from verified `blobs/sha256/` bytes using [`scripts/render_wiki_tree.py`](../scripts/render_wiki_tree.py), then audit it:
 
 ```bash
 python3 /path/to/yukon-hub-guide/scripts/render_wiki_tree.py \
-  --store . \
-  --inventory-digest "sha256:${INVENTORY_HEX}" \
-  --out /tmp/<challenge-slug>-wiki-out \
-  --clean
+  --store . --pin "${COLLECTION_ID}" --out ../work/wiki-out --clean
 
-# Verify 100% bidirectional sha256 parity before committing to the orphan wiki branch
 python3 /path/to/yukon-hub-guide/scripts/verify_hub_and_wiki.py \
-  --store . \
-  --inventory-digest "sha256:${INVENTORY_HEX}" \
-  --wiki-dir /tmp/<challenge-slug>-wiki-out
+  --store . --pin "${COLLECTION_ID}" --wiki-dir ../work/wiki-out
 ```
 
-Commit `/tmp/<challenge-slug>-wiki-out` to an orphan `wiki` worktree (keeping the store checkout untouched):
+`--pin` takes a collection, edition or approval ID. The scripts run `commons verify <id> --json` in the store and take the inventory from the edition that report shows as authorized. With a collection ID that is the current edition. The auditor then checks that:
+
+- the inventory is a JSON object with no repeated keys, and names this collection;
+- every path is a safe relative name, with no duplicates, no name that is both a file and a directory, and no two names that differ only by case;
+- the `(content, role)` pairs in the inventory are exactly the edition's other content members;
+- every file in the rendered tree matches the inventory, and the tree holds nothing else.
+
+It prints one `checked:` line for each of these, and says so when something was not checked. It does not check signatures: that is `commons fsck` and `commons verify`.
+
+A hub that predates this guide has old statements it cannot rewrite (for example `authored` statements without a licence). The auditor counts those as `history`, separately from findings about the chosen edition, and they do not fail the run. `--list-history` prints them and `--strict-history` makes them failures.
+
+Commit the rendered tree to the `wiki` branch through a worktree kept beside the hub clone:
 
 ```bash
-git worktree add --orphan -b wiki /tmp/<challenge-slug>-wiki-wt
-cp -R /tmp/<challenge-slug>-wiki-out/. /tmp/<challenge-slug>-wiki-wt/
-git -C /tmp/<challenge-slug>-wiki-wt add -A
-git -C /tmp/<challenge-slug>-wiki-wt commit -m "wiki: render edition 001 (byte-identical to blobs/sha256)"
-WIKI_COMMIT=$(git -C /tmp/<challenge-slug>-wiki-wt rev-parse HEAD)
-git worktree remove /tmp/<challenge-slug>-wiki-wt
+git worktree add --orphan -b wiki ../wiki        # first edition only; later: the worktree already exists
+find ../wiki -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+cp -R ../work/wiki-out/. ../wiki/
+git -C ../wiki add -A
+git -C ../wiki commit -m "wiki: render edition 001 (byte-identical to blobs/sha256)"
+WIKI_COMMIT=$(git -C ../wiki rev-parse HEAD)
 ```
 
 ---
 
-## Step 6 — Control-Plane `README.md` Commit & Paired Annotated Tags
+## Step 6 — Commit, Push in Two Pushes, and Tag
 
-Update `README.md` on the store branch in its **own separate commit** (H-32/H-33) with the verified Collection ID, Edition ID, Approval ID, Inventory digest, and snapshot metrics:
+The hub's check judges **a push as one change**. A push that carries data files and a control-plane file is refused, even when they are in separate commits: `README.md` is reported `refused`, reason `outside the data surface`, and the run fails. So the README commit and the data commit go up in **two pushes**.
+
+Commit the README first, then the data, so that the data commit is the branch head and the tag on it shows a README that describes the same edition:
 
 ```bash
-STORE_DATA_COMMIT=$(git rev-parse HEAD)
-# Update README.md with EDITION_ID, APPROVAL_ID, INVENTORY_HEX, counts
+# 1. Control-plane commit: README.md with the new edition's IDs and counts.
 git add README.md
-git commit -m "docs: update hub README for edition 001"
-commons hub check --base HEAD~1   # Expect exit 0 with H-33 control-plane review notice
+git commit -m "docs: point README to edition 001"
+commons hub check --base HEAD~1     # exit 0; README.md is `not applied`, labelled
+                                    # `control-plane change: needs maintainer review`
+
+# 2. Data commit: blobs and statements only.
+git add blobs/ statements/
+git commit -m "data: publish edition 001 of <challenge-slug>-commons-hub"
+commons hub check --base HEAD~1     # exit 0; the counts show every object `admitted` and `refused: 0`
+STORE_DATA_COMMIT=$(git rev-parse HEAD)
 ```
 
-Create the paired annotated tags (`edition-001` on `STORE_DATA_COMMIT` and `wiki-001` on `WIKI_COMMIT`) and push:
+For edition 001 the repository does not exist yet, and the first push creates the branch, which the check audits as a whole:
+
+```bash
+gh repo create <owner>/<challenge-slug>-commons-hub --public --source . --remote origin --push
+gh repo edit <owner>/<challenge-slug>-commons-hub --add-topic research-commons-hub --add-topic yukon
+```
+
+Then block force-pushes and deletion on the store branch ([`03-hub-standard.md` §3](03-hub-standard.md#3-control-plane--hub-policyjson-defaults)). For every later edition, push the two commits one at a time and wait for each check:
+
+```bash
+wait_for_check() {      # wait_for_check <commit>: follow the hub-check run for that commit
+  local id=""
+  while [ -z "$id" ]; do
+    sleep 5
+    id=$(gh run list --commit "$1" --workflow hub-check --json databaseId -q '.[0].databaseId')
+  done
+  gh run watch "$id" --exit-status
+}
+
+git push origin HEAD~1:refs/heads/next          # the README commit alone
+wait_for_check "$(git rev-parse HEAD~1)"
+git push origin HEAD:refs/heads/next            # the data commit
+wait_for_check "$(git rev-parse HEAD)"
+```
+
+Between the two pushes the README names an edition the branch does not hold yet. That lasts as long as one CI run. The other order leaves the README at every `edition-NNN` tag describing the previous edition for good.
+
+Use plain `git push`. `commons push` refuses to send an `authored` statement without provenance that no timestamp anchor covers, unless you pass `--anchor-policy none`, and no Yukon hub stamps anchors today (see [`03-hub-standard.md` §7.4](03-hub-standard.md#74-timestamp-anchors)).
+
+Create the paired annotated tags (`edition-001` on `STORE_DATA_COMMIT` and `wiki-001` on `WIKI_COMMIT`) and push them with the `wiki` branch:
 
 ```bash
 TAG_MSG=$(cat <<EOF
@@ -217,7 +292,7 @@ TAG_MSG=$(cat <<EOF
 Collection ${COLLECTION_ID}
 Edition ${EDITION_ID}
 Approval ${APPROVAL_ID}
-Inventory sha256:${INVENTORY_HEX}
+Inventory ${INVENTORY}
 Store ${STORE_DATA_COMMIT}
 Reader ${WIKI_COMMIT}
 EOF
@@ -225,12 +300,17 @@ EOF
 
 git tag -a edition-001 "${STORE_DATA_COMMIT}" -m "${TAG_MSG}"
 git tag -a wiki-001 "${WIKI_COMMIT}" -m "${TAG_MSG}"
-
-gh repo create <owner>/<challenge-slug>-commons-hub --public --source . --remote origin --push
-git push origin wiki edition-001 wiki-001
-gh repo edit <owner>/<challenge-slug>-commons-hub \
-  --add-topic research-commons-hub --add-topic yukon
+git push --atomic origin wiki edition-001 wiki-001
 ```
+
+Write the six lines exactly as shown: the key, one space, the value, no colon. Last, check the published tag from the store, the way a reader would:
+
+```bash
+python3 /path/to/yukon-hub-guide/scripts/verify_hub_and_wiki.py \
+  --store . --pin "${APPROVAL_ID}" --wiki-git-ref wiki-001
+```
+
+Update `work/HANDOFF.md`: the edition's IDs, both commits, what was pushed, and what the next edition should pick up.
 
 ---
 
@@ -239,8 +319,20 @@ gh repo edit <owner>/<challenge-slug>-commons-hub \
 When the Yukon frontier advances or new papers/leads are added:
 
 1. Extract fresh `data/frontier.json` / `data/submissions.json` and update only the affected Markdown pages in `staging/`.
-2. Pass `--prev-edition "${PREV_EDITION_ID}"` and `--prev-inventory /path/to/prev-inventory.json` to `build_edition_staging.py`:
-   - Unchanged files keep their exact `sha256` digest and are **skipped** in `publish-commands.sh` (zero duplicate `authored` statements!).
+2. Save the previous edition's `inventory.json` (from the store, by its digest) and pass both `--prev-edition "${PREV_EDITION_ID}"` and `--prev-inventory /path/to/prev-inventory.json` to `build_edition_staging.py`, with a new `--out-drafts ../work/drafts-002`. The script refuses `--prev-inventory` without `--prev-edition`, because the new edition would then name the collection genesis as its predecessor.
+   - Unchanged files keep their exact `sha256` digest and are **skipped** in `publish-commands.sh` (no duplicate `authored` statements).
    - Modified paths automatically emit `--supersedes sha256:<old-digest>`.
    - `drafts/edition.json` sets `"predecessors": ["<PREV_EDITION_ID>"]` and lists the complete new member set.
-3. Run `publish-commands.sh`, commit `blobs/` + `statements/` only, run `commons hub check --base origin/next`, update the `wiki` branch via `render_wiki_tree.py`, update `README.md` in a separate control-plane commit, and tag `edition-002` + `wiki-002`.
+3. Run `publish-commands.sh`, read the IDs back, render and audit with `--pin`, then commit, push in two pushes and tag as in Steps 4 to 6.
+
+Known gap: an annotation is drafted only for a page whose own bytes changed. If page A cites page B and only B changed, A's existing annotation still points at B's old digest ([guide issue #3](https://github.com/brandon-eigenlabs/yukon-hub-guide/issues/3)). Upstream has not settled which annotation a reader should prefer for an unchanged page ([`research-commons#332`](https://github.com/research-common/research-commons/issues/332)).
+
+---
+
+## When Something Goes Wrong
+
+- **The publish script stopped.** Run it again. See Step 4.
+- **You signed something wrong and have not pushed.** Do not `git reset`, delete statement files, or restore the store from a copy and sign again. The discarded statements keep their sequence numbers; if a copy of them ever leaves the machine (a reflog, a backup, another clone), the key's log is forked and every reader sees it. Leave the statements where they are and correct forward: fix the source, and publish the next edition, which supersedes the files that were wrong.
+- **You signed something wrong and pushed.** The same: correct forward with a new edition. A hub's history is append-only, and a force-push fails the hub's check.
+- **CI failed on a push.** Read the run's log before pushing anything else. If the cause was a push that mixed data and control-plane files, nothing needs re-signing: the branch already holds both commits and the data objects in that push were admitted. The red run stays in the history. Push separately next time.
+- **A reader reports that `commons explain --since` says `answer changed` with nothing listed.** That is a known upstream defect when the only difference is that a file became available locally or gained a holder ([`research-commons#329`](https://github.com/research-common/research-commons/issues/329), [`#331`](https://github.com/research-common/research-commons/issues/331)). It is not a problem with the hub.

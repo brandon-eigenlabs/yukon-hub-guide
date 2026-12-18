@@ -12,7 +12,7 @@
 
 ### For Data Surface PRs
 - [ ] Private signing key lives outside all Git repositories (`~/.commons-keys/`).
-- [ ] Every new `authored` statement explicitly declares `--type`, `--media-type`, SPDX `--licence` (`CC0-1.0` or `CC-BY-4.0`), and `--availability`.
+- [ ] Every new `authored` statement explicitly declares `--type`, `--media-type`, SPDX `--licence` (the terms this hub's owner confirmed), and `--availability`.
 - [ ] No secrets, private local paths, or unattributed third-party full texts are included.
 - [ ] `commons fsck` passes cleanly.
 - [ ] `commons hub check --base origin/<store-branch>` exits `0` with zero `unreferenced`, `FORK`, or `detached` labels.

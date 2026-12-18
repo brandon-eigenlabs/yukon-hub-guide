@@ -1,45 +1,47 @@
 #!/usr/bin/env python3
 """Render a byte-identical wiki reading tree from an rc-store/1 hub and its signed inventory.json.
 
-Pure Python 3 standard library. Enforces path-traversal protection and verifies
-every blob's SHA-256 digest before writing output files.
+Pure Python 3 standard library. Every blob is re-hashed before anything is
+written, and every path is checked by the rules in hub_inventory.py.
+
+Choose the inventory in one of three ways:
+
+  --pin <id>            a collection, edition or approval id. The script runs
+                        `commons verify <id> --json` in the store and takes the
+                        inventory from the edition that report shows as authorized.
+  --pin-report <file>   the same report, saved beforehand.
+  --inventory-digest    a digest you already took from such a report.
+
+A digest copied from a tag message or a README is a hint about where to look,
+not evidence of what the controllers approved.
 """
 
 from __future__ import annotations
 
 import argparse
 import hashlib
-import json
-import re
 import shutil
 import sys
 from pathlib import Path, PurePosixPath
 
-DIGEST_RE = re.compile(r"^sha256:([0-9a-f]{64})$")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from hub_inventory import (  # noqa: E402
+    DIGEST_RE,
+    inventory_digest_of,
+    inventory_errors,
+    inventory_rows,
+    load_json_unique,
+    run_commons_report,
+    selection_from_report,
+    validate_rel_path,
+)
+
+__all__ = ["validate_rel_path", "load_verified_blob", "main"]
 
 
 def sha256_bytes(data: bytes) -> str:
     return "sha256:" + hashlib.sha256(data).hexdigest()
-
-
-def validate_rel_path(rel_path: str) -> PurePosixPath:
-    if not isinstance(rel_path, str) or not rel_path:
-        raise ValueError("empty path in inventory")
-    if "\\" in rel_path:
-        raise ValueError(f"backslash not allowed in path: {rel_path!r}")
-    if rel_path.startswith("/") or "\x00" in rel_path:
-        raise ValueError(f"absolute or NUL path forbidden: {rel_path!r}")
-    p = PurePosixPath(rel_path)
-    if p.is_absolute():
-        raise ValueError(f"absolute path forbidden: {rel_path!r}")
-    parts = p.parts
-    if not parts:
-        raise ValueError(f"invalid empty path: {rel_path!r}")
-    if parts[0] == ".git" or any(seg in ("..", ".", "") for seg in parts):
-        raise ValueError(f"unsafe path segment in inventory: {rel_path!r}")
-    if rel_path == "inventory.json":
-        raise ValueError("inventory.json must not list itself inside files[]")
-    return p
 
 
 def load_verified_blob(store_dir: Path, digest: str) -> bytes:
@@ -61,8 +63,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--store", required=True, type=Path, help="Path to rc-store/1 hub directory")
     inv_group = parser.add_mutually_exclusive_group(required=True)
+    inv_group.add_argument("--pin", help="Collection, edition or approval id; the inventory is taken from `commons verify <id> --json`")
+    inv_group.add_argument("--pin-report", type=Path, help="Saved output of `commons verify <id> --json` (or show --json)")
     inv_group.add_argument("--inventory-digest", help="sha256:<64-hex> digest of inventory.json in store")
     inv_group.add_argument("--inventory-file", type=Path, help="Path to inventory.json file")
+    parser.add_argument("--commons-bin", default=None, help="commons binary for --pin (default: the one on PATH)")
     parser.add_argument("--out", required=True, type=Path, help="Target directory for rendered wiki tree")
     parser.add_argument(
         "--clean",
@@ -76,9 +81,19 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {store_dir} does not contain an rc-store marker", file=sys.stderr)
         return 2
 
+    selection = None
     try:
-        if args.inventory_digest:
-            inv_bytes = load_verified_blob(store_dir, args.inventory_digest)
+        if args.pin or args.pin_report:
+            if args.pin:
+                report = run_commons_report(store_dir, args.pin, args.commons_bin)
+            else:
+                report = load_json_unique(args.pin_report.read_bytes(), str(args.pin_report))
+            selection = selection_from_report(report)
+            inv_digest = inventory_digest_of(selection)
+            inv_bytes = load_verified_blob(store_dir, inv_digest)
+        elif args.inventory_digest:
+            inv_digest = args.inventory_digest
+            inv_bytes = load_verified_blob(store_dir, inv_digest)
         else:
             inv_bytes = args.inventory_file.read_bytes()
             inv_digest = sha256_bytes(inv_bytes)
@@ -86,30 +101,22 @@ def main(argv: list[str] | None = None) -> int:
             store_inv = load_verified_blob(store_dir, inv_digest)
             if store_inv != inv_bytes:
                 raise ValueError("inventory file differs from store blob")
-        inventory = json.loads(inv_bytes.decode("utf-8"))
+        inventory = load_json_unique(inv_bytes, "inventory.json")
     except Exception as exc:
         print(f"error: failed to load inventory: {exc}", file=sys.stderr)
         return 1
 
-    files = inventory.get("files")
-    if not isinstance(files, list) or not files:
-        print("error: inventory.json has no non-empty 'files' array", file=sys.stderr)
+    # Check the whole inventory, and pre-verify every blob, before mutating --out
+    problems = inventory_errors(inventory, inv_digest, selection)
+    if problems:
+        for msg in problems:
+            print(f"error: {msg}", file=sys.stderr)
         return 1
 
-    # Validate all paths and pre-verify all blobs before mutating --out
     validated: list[tuple[PurePosixPath, bytes]] = []
-    seen_paths: set[str] = set()
     try:
-        for entry in files:
-            rel_str = entry.get("path", "")
-            digest = entry.get("content", "")
-            rel = validate_rel_path(rel_str)
-            norm = rel.as_posix()
-            if norm in seen_paths:
-                raise ValueError(f"duplicate path in inventory: {norm}")
-            seen_paths.add(norm)
-            data = load_verified_blob(store_dir, digest)
-            validated.append((rel, data))
+        for rel_str, digest, _role in inventory_rows(inventory):
+            validated.append((PurePosixPath(rel_str), load_verified_blob(store_dir, digest)))
     except Exception as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -147,6 +154,15 @@ def main(argv: list[str] | None = None) -> int:
         dest.write_bytes(data)
 
     print(f"Rendered inventory.json + {len(validated)} verified files into {out_dir}.")
+    if selection is not None:
+        print(f"Inventory {inv_digest} taken from edition {selection.edition} ({selection.source}).")
+        for note in selection.notes:
+            print(f"note: {note}")
+    else:
+        print(
+            f"note: inventory {inv_digest} was named by the caller; nothing here checked that an "
+            "authorized edition selects it (pass --pin to check)."
+        )
     return 0
 
 

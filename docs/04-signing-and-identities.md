@@ -5,6 +5,10 @@ This guide answers two foundational operational questions for running multiple Y
 1. **Should multiple hubs share one bare signing key?** — **No.**
 2. **Can one identity assign specific operational keys to specific hubs and purposes?** — **Yes**, using the frozen `rc/2` Fixed-Root Identity Profile (`fixed-root-v1`, active in `commons 1.0.0-rc.1`).
 
+Checked against `commons` at `9acf9885ec22147fa160745b83bc6400daf23ac4` (`next`, 2026-12-17): the commands and flags below exist there, and the Tier 1 path was run end to end. The Tier 2 ceremony was not re-run on that commit.
+
+**Where identities stand upstream.** `fixed-root-v1` is the only profile the tool can write today, and it has no recovery: if the root key is lost or stolen, the identity is lost with it. A second profile, `recoverable-root-v1`, can already be read by the tool but not yet written (the writer is an open upstream pull request, [`#312`](https://github.com/research-common/research-commons/pull/312)). Upstream's design note places it in `1.0.0-rc.2`. All six Yukon hubs are Tier 1 today: each collection has one bare-key controller under `any_one`. Before moving an official hub to Tier 2, check whether the recoverable profile has shipped, because a collection's controllers are fixed at `genesis` (`L-21`).
+
 ---
 
 ## 1. Why Multiple Hubs Must NEVER Share One Bare Signing Key
@@ -21,6 +25,8 @@ In `rc-store/1`, **each signing key has a single, global, hash-chained append-on
    If a shared bare key leaks in one agent session, revoking it disrupts every hub it controls. Moreover, for a bare controller key, a thief holding the revoked key can still sign an edition over any historical edition where that key was a controller, turning the collection **`contested`** (`verify` exit `3`) for every reader (`DESIGN-notes-claims-model.md` §4.1, `L-23`).
 
 **Rule:** Every hub — and every independent agent writer session — gets its **own fresh operational key** stored outside all Git repositories (`~/.commons-keys/<name>.key`, mode `0600` in a `0700` directory).
+
+The same reasoning forbids two smaller habits. Do not sign with one key in two copies of the same hub (a rehearsal copy, a second clone, a restored backup): both copies start from the same sequence number and the key's log forks. And do not undo a signing run by deleting statement files and signing again, which reuses the same numbers. See [`03-hub-standard.md` §7.2](03-hub-standard.md#72-sign-once-in-the-real-store).
 
 ---
 
@@ -45,7 +51,15 @@ commons key new --out ~/.commons-keys/<challenge-slug>-hub.key
 commons key show ~/.commons-keys/<challenge-slug>-hub.key
 ```
 
-Never generate keys inside a Git checkout or hub directory ([`#319`](https://github.com/research-common/research-commons/issues/319)). Pass `--key ~/.commons-keys/<challenge-slug>-hub.key` or export `COMMONS_KEY` when publishing.
+Pass `--key ~/.commons-keys/<challenge-slug>-hub.key` or export `COMMONS_KEY` when publishing.
+
+Custody rules for a hub key:
+
+- **Never generate or keep a key inside a Git checkout or a hub directory** ([`#319`](https://github.com/research-common/research-commons/issues/319)). On the pinned commit `key new` warns when the path is inside a checkout or a store, and writes the key anyway. The hub template's `.gitignore` ignores `*.key`, which protects a hub clone but not any other repository.
+- **One place for keys.** Use `~/.commons-keys/` on every machine. Keys for Yukon hubs have ended up in three different directories on one machine, which makes "which key signs this hub" a search. Write the signer ID (`ed25519:<64-hex>`, public) and the key file's path, never its contents, in the hub's `HANDOFF.md`.
+- **Back the key up once, somewhere other than this machine**, readable only by the hub owner. A bare key cannot be recovered. If the file is lost, nothing can sign as that key again and the hub's collection can take no further editions; the way forward is then a new collection that names the old one (`forked_from`, recorded in `COMMONS.md` under R13).
+- **Scratch keys are for scratch stores.** A key made to test a command belongs in a temporary directory with the temporary store, and is deleted with it. Never point a test at a hub's real key.
+- **Never print a key file.** `commons key show` prints the signer ID, which is all anyone needs.
 
 ---
 
@@ -94,12 +108,13 @@ Remember two wire rules verified against `cmd_publish.go`:
 - Never put `"x_identity_v1"` inside a `--draft` JSON file (`markerOnRC1` refuses it) — `commons publish` automatically writes `rc/2` with `crit: ["x_identity_v1"]` and `body.x_identity_v1: {}` whenever `genesis.body.controllers` uses typed subjects!
 - Sort `controllers` canonically by JCS text (`{"identity":"..."}` sorts before `{"key":"..."}`).
 
-Inside the new hub checkout:
+Inside the new hub checkout (`WORK` is the hub's durable workspace, see [`05-translation-pipeline.md` Prerequisite 4](05-translation-pipeline.md#prerequisites)):
 ```bash
+WORK=~/yukon-hubs/<challenge-slug>/work
 commons key new --out ~/.commons-keys/<hub-slug>-worker.key
 WORKER_SIGNER=$(commons key show ~/.commons-keys/<hub-slug>-worker.key | awk '/^signer:/{print $2}')
 
-cat > /tmp/genesis.json <<EOF
+cat > "$WORK/genesis.json" <<EOF
 {
   "kind": "genesis",
   "body": {
@@ -115,7 +130,7 @@ cat > /tmp/genesis.json <<EOF
 EOF
 
 # Sign raw (no --as). This is K_hub's seq: 0 statement!
-commons publish --draft /tmp/genesis.json --key ~/.commons-keys/<hub-slug>-worker.key --json
+commons publish --draft "$WORK/genesis.json" --key ~/.commons-keys/<hub-slug>-worker.key --json | tee "$WORK/genesis.receipt.json"
 # Record: GENESIS_ID=<64-hex>  (this is BOTH the collection resource ID AND K_hub's delegate inception!)
 ```
 
@@ -145,7 +160,7 @@ commons identity grant \
 # 1. On the hub/staging machine (no root key present):
 commons identity grant \
   --store ~/.commons-root-store \
-  --prepare /tmp/grant.pkg.json \
+  --prepare "$WORK/grant.pkg.json" \
   --signer "${ROOT_SIGNER}" \
   --identity "${IDENTITY_ID}" \
   --delegate "${WORKER_SIGNER}" \
@@ -154,13 +169,13 @@ commons identity grant \
 # Note the printed pae_sha256!
 
 # 2. On the air-gapped signing machine or Ledger host:
-commons package show /tmp/grant.pkg.json --expect-pae-sha256 "<pae_sha256>"
-commons key sign --package /tmp/grant.pkg.json --key ~/.commons-keys/org-root.key --out /tmp/grant.sig
+commons package show "$WORK/grant.pkg.json" --expect-pae-sha256 "<pae_sha256>"
+commons key sign --package "$WORK/grant.pkg.json" --key ~/.commons-keys/org-root.key --out "$WORK/grant.sig"
 # Or with Ledger Ethereum app:
-# commons key sign --package /tmp/grant.pkg.json --ledger --ledger-path "m/44'/60'/0'/0/0" --out /tmp/grant.sig
+# commons key sign --package "$WORK/grant.pkg.json" --ledger --ledger-path "m/44'/60'/0'/0/0" --out "$WORK/grant.sig"
 
 # 3. Back on the admin store:
-commons identity grant --store ~/.commons-root-store --complete /tmp/grant.pkg.json --signature /tmp/grant.sig --json
+commons identity grant --store ~/.commons-root-store --complete "$WORK/grant.pkg.json" --signature "$WORK/grant.sig" --json
 ```
 
 #### Step D — Replicate `R`'s Administrative Log Into the Hub & Publish as `I`
@@ -174,8 +189,8 @@ export COMMONS_KEY=~/.commons-keys/<hub-slug>-worker.key
 commons publish --kind authored \
   --as "${IDENTITY_ID}" --grant "${GRANT_ID}" \
   --content staging/COMMONS.md --type report --media-type text/markdown \
-  --licence CC-BY-4.0 \
-  --availability '{"obtainable":true,"redistribution":"permitted"}' \
+  --licence "<licence the hub owner confirmed>" \
+  --availability '{"obtainable":true,"redistribution":"<permitted|restricted>"}' \
   --description "COMMONS.md · Integration contract"
 
 # Describes edges are raw-key statements by K_hub (omit --as and --grant):

@@ -1,13 +1,28 @@
 name: hub-check
 # Gate every change to this hub with `commons hub check`.
-# Hardened against research-commons#318 (fail-silent next push + force-push audit
-# fallback) and research-commons#321 (strict curated-hub label enforcement):
-# - pull_request_target ensures the workflow always comes from the base branch.
+#
+# What runs, and what does not:
+# - push: every push to the store branch is checked against the commit it replaced.
+#   This is the gate that has run on every Yukon hub so far.
+# - pull_request_target: checks a pull request with the workflow and policy of the
+#   base branch, never the PR's own. On a PUBLIC repository GitHub does not start
+#   this event unless the repository's Actions policy allows it: the run shows a
+#   startup failure and nothing is checked (research-commons#318). Until you allow
+#   it, check a pull request by hand before merging:
+#       git fetch origin pull/<n>/head && git checkout --detach FETCH_HEAD
+#       commons hub check --base origin/<store-branch>
+#   Do not switch the trigger to `pull_request`: a pull request that edits
+#   .github/ would then choose its own check.
+#
+# Hardening (research-commons#318, #321):
 # - The PR head is checked out as DATA only; `commons` is built from a pinned
 #   upstream commit BEFORE the hub tree is checked out.
 # - No credentials persisted; no Actions cache.
-# - Unreachable non-zero $BASE fails closed (exit 2) instead of falling back to
-#   Audit mode (no --base).
+# - An unreachable base commit fails closed (exit 2) instead of falling back to
+#   an audit of the whole store. A force-push therefore fails this check; block
+#   force-pushes on the store branch as well (see the hub standard).
+# - A push is judged as one change. Data and control-plane files in the same
+#   push are refused, even in separate commits: push them separately.
 # - Curated label gate fails loudly on accidental unreferenced blobs, log FORKs,
 #   detached statements, or denied/unknown rc/2 identity actors.
 on:
@@ -19,8 +34,11 @@ on:
 permissions:
   contents: read
 
+# One group per pull request, so a newer push to the PR replaces the older run.
+# One group per pushed commit, so no push is ever cancelled or displaced by the
+# next one: each push is the only check its range of commits will get.
 concurrency:
-  group: hub-check-${{ github.event.pull_request.number || github.ref }}
+  group: hub-check-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
 jobs:
@@ -28,8 +46,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      # Full 40-char commit SHA of research-common/research-commons (next, v1.0.0-rc.1+)
-      TOOL_REF: "60eab7694d0139f4589a48de874fce1e8c75d974"
+      # Full 40-char commit SHA of research-common/research-commons (next, v1.0.0-rc.1+).
+      # Build your local `commons` from the same commit.
+      TOOL_REF: "9acf9885ec22147fa160745b83bc6400daf23ac4"
       # Comma-separated labels treated as hard CI failures for this curated hub.
       # Set empty ("") only if this hub intentionally accepts unreferenced/forked intake.
       STRICT_FAIL_LABELS: "unreferenced,FORK,detached"
@@ -120,7 +139,10 @@ jobs:
 
           if [ "$HUMAN_RC" -ne 0 ] || [ "$JSON_RC" -ne 0 ]; then
             echo "::error::commons hub check failed (human exit=$HUMAN_RC, json exit=$JSON_RC)."
-            exit "${JSON_RC:-$HUMAN_RC}"
+            # Exit with whichever run failed. (`${JSON_RC:-$HUMAN_RC}` would exit 0 when
+            # only the first run failed, because "0" is not an empty string.)
+            if [ "$HUMAN_RC" -ne 0 ]; then exit "$HUMAN_RC"; fi
+            exit "$JSON_RC"
           fi
 
           if [ -n "$STRICT_FAIL_LABELS" ]; then

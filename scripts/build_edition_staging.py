@@ -68,6 +68,23 @@ TYPED_RELATIONS = {
 }
 
 
+# Files this script writes into the staging directory on every run.
+GENERATED_PATHS = ("inventory.json", "data/semantic-graph.jsonld")
+
+# Signed size of an edition statement, measured on research-commons `next` (9acf988) for a
+# bare-key statement with one predecessor: 521 bytes, plus one byte per digit of the signer's
+# sequence number, plus 96 bytes and the role's length for each content member. The limit is
+# 65,536 bytes (research-commons#333). The dry run in publish-commands.sh gives the exact figure.
+EDITION_BASE_BYTES = 521
+CONTENT_MEMBER_BYTES = 96
+SIGNED_STRING_LIMIT = 65536
+
+
+def estimate_edition_bytes(members: list[dict[str, Any]]) -> int:
+    """Smallest possible signed size: the figure for a one-digit sequence number."""
+    return EDITION_BASE_BYTES + 1 + sum(CONTENT_MEMBER_BYTES + len(m["role"]) for m in members)
+
+
 def sha256_bytes(data: bytes) -> str:
     return "sha256:" + hashlib.sha256(data).hexdigest()
 
@@ -299,6 +316,10 @@ def validate_markdown_links(staging_dir: Path, rel_path: str, text: str, errors:
             errors.append(f"{rel_path}: link '{raw_target}' escapes staging root")
             continue
         if not resolved.exists():
+            # inventory.json and data/semantic-graph.jsonld are written by this script
+            # after link validation, so a clean staging directory does not hold them yet.
+            if resolved in (root / rel for rel in GENERATED_PATHS):
+                continue
             errors.append(f"{rel_path}: broken relative link '{raw_target}'")
 
 
@@ -327,6 +348,7 @@ def build_semantic_graph(
     captured_at: str,
     file_records: list[dict[str, Any]],
     frontmatters: dict[str, dict[str, Any]],
+    licence: str = "CC0-1.0",
 ) -> dict[str, Any]:
     path_to_digest = {r["path"]: r["content"] for r in file_records}
     slug_to_digest: dict[str, str] = {}
@@ -409,7 +431,7 @@ def build_semantic_graph(
         "challenge": challenge,
         "tag": tag,
         "captured_at": captured_at,
-        "licence": "CC0-1.0",
+        "licence": licence,
         "@graph": graph_nodes,
     }
 
@@ -518,34 +540,83 @@ def generate_publish_script(
     drafts_dir: Path,
     plan: dict[str, Any],
     attribution: str,
+    redistribution: str = "permitted",
 ) -> str:
+    """Write the ordered `commons publish` commands for one edition.
+
+    The script can be run again after it stops part-way: a step whose receipt
+    names statements this store already holds is skipped, so nothing is signed
+    twice. It first dry-runs the edition statement, so an edition too large to
+    sign is refused before any other statement is signed.
+    """
+    avail = json.dumps({"obtainable": True, "redistribution": redistribution}, separators=(",", ":"))
     lines = [
         "#!/usr/bin/env bash",
         "set -euo pipefail",
         "",
-        '# Run from inside the hub store checkout (directory holding rc-store).',
-        '# Tier 1 (bare key):  COMMONS_KEY=~/.commons-keys/<hub>.key bash publish-commands.sh',
-        '# Tier 2 (rc/2 ID):   COMMONS_KEY=~/.commons-keys/<hub>-worker.key IDENTITY_ID=<id> GRANT_ID=<grant> bash publish-commands.sh',
+        "# Run from inside the hub store checkout (directory holding rc-store).",
+        "# Tier 1 (bare key):  COMMONS_KEY=~/.commons-keys/<hub>.key bash publish-commands.sh",
+        "# Tier 2 (rc/2 ID):   COMMONS_KEY=~/.commons-keys/<hub>-worker.key IDENTITY_ID=<id> GRANT_ID=<grant> bash publish-commands.sh",
+        "#",
+        "# Safe to run again after a failure: finished steps are skipped by their receipts.",
+        "# Never run it in a copy of the store and then again in the real one: that signs",
+        "# the same sequence numbers twice and forks the key's log (research-commons#336).",
         "",
         'COMMONS="${COMMONS:-commons}"',
         ': "${COMMONS_KEY:?Set COMMONS_KEY to a key file outside all Git repositories}"',
-        'ACTOR_ARGS=()',
+        '[ -f rc-store ] || { echo "error: run this from the hub store directory (no rc-store here)" >&2; exit 2; }',
+        "ACTOR_ARGS=()",
         'if [ -n "${IDENTITY_ID:-}" ] || [ -n "${GRANT_ID:-}" ]; then',
         '  : "${IDENTITY_ID:?IDENTITY_ID is required when GRANT_ID is set}"',
         '  : "${GRANT_ID:?GRANT_ID is required when IDENTITY_ID is set}"',
         '  ACTOR_ARGS=(--as "$IDENTITY_ID" --grant "$GRANT_ID")',
         "fi",
         "",
-        'AVAIL=\'{"obtainable":true,"redistribution":"permitted"}\'',
+        f"AVAIL={shlex.quote(avail)}",
         f"ATTRIB={shlex.quote(attribution)}",
         f"STAGING={shlex.quote(str(staging_dir.resolve()))}",
         f"DRAFTS={shlex.quote(str(drafts_dir.resolve()))}",
+        'RECEIPTS="${RECEIPTS:-$DRAFTS/receipts}"',
+        'mkdir -p "$RECEIPTS"',
+        "",
+        "# True when a receipt records a committed publish whose statements are all in this store.",
+        "receipt_holds() {",
+        '  local file="$1" sid found=0',
+        '  [ -s "$file" ] || return 1',
+        "  grep -q '\"committed\":true' \"$file\" || return 1",
+        "  for sid in $(grep -o '\"statement\":\"[0-9a-f]\\{64\\}\"' \"$file\" | cut -d'\"' -f4); do",
+        '    ls statements/*/"$sid" >/dev/null 2>&1 || return 1',
+        "    found=1",
+        "  done",
+        '  [ "$found" -eq 1 ]',
+        "}",
+        "",
+        "# run_step <name> <command...>: run one publish and keep its JSON output as the receipt.",
+        "run_step() {",
+        '  local name="$1"; shift',
+        '  if receipt_holds "$RECEIPTS/$name.json"; then',
+        '    echo "skip $name (already published)"',
+        "    return 0",
+        "  fi",
+        '  "$@" > "$RECEIPTS/$name.partial"',
+        '  mv "$RECEIPTS/$name.partial" "$RECEIPTS/$name.json"',
+        '  echo "done $name"',
+        "}",
+        "",
+        "# Preflight: refuse now, before anything is signed, if the edition statement is over the",
+        "# 65,536-byte limit (research-commons#333). A dry run writes nothing to the store.",
+        'if ! receipt_holds "$RECEIPTS/edition.json"; then',
+        '  "$COMMONS" publish --key "$COMMONS_KEY" ${ACTOR_ARGS[@]+"${ACTOR_ARGS[@]}"} \\',
+        '    --draft "$DRAFTS/edition.json" --dry-run --json > "$RECEIPTS/preflight-edition.json"',
+        '  echo "preflight ok: the edition statement fits"',
+        "fi",
         "",
     ]
 
-    for item in plan["publish_blobs"]:
+    for idx, item in enumerate(plan["publish_blobs"], start=1):
+        name = f"authored-{idx:04d}-{item['content'][len('sha256:'):][:12]}"
         cmd_parts = [
-            '"$COMMONS" publish --key "$COMMONS_KEY" "${ACTOR_ARGS[@]}"',
+            f'run_step {name} "$COMMONS" publish --key "$COMMONS_KEY" ${{ACTOR_ARGS[@]+"${{ACTOR_ARGS[@]}}"}}',
             "--kind authored",
             f'--content "$STAGING/{item["path"]}"',
             f"--type {shlex.quote(item['type'])}",
@@ -565,10 +636,16 @@ def generate_publish_script(
 
     lines.append("# Describes statements are always raw-key (no --as / --grant in rc/2 fixed-root-v1).")
     for drel in plan["describes_drafts"]:
-        lines.append(f'"$COMMONS" publish --key "$COMMONS_KEY" --draft "$DRAFTS/{drel}" --json')
+        name = "describes-" + Path(drel).stem
+        lines.append(f'run_step {shlex.quote(name)} "$COMMONS" publish --key "$COMMONS_KEY" --draft "$DRAFTS/{drel}" --json')
     lines.append("")
     lines.append("# Curated collection edition approval (uses --as/--grant in Tier 2).")
-    lines.append('"$COMMONS" publish --key "$COMMONS_KEY" "${ACTOR_ARGS[@]}" --draft "$DRAFTS/edition.json" --json')
+    lines.append(
+        'run_step edition "$COMMONS" publish --key "$COMMONS_KEY" ${ACTOR_ARGS[@]+"${ACTOR_ARGS[@]}"} '
+        '--draft "$DRAFTS/edition.json" --json'
+    )
+    lines.append("")
+    lines.append('echo "approval statement: $(grep -o \'"statement":"[0-9a-f]\\{64\\}"\' "$RECEIPTS/edition.json" | cut -d\'"\' -f4)"')
     lines.append("")
     return "\n".join(lines)
 
@@ -597,14 +674,39 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--attribution",
-        default="Curated Yukon Research Commons Hub. Original metadata is CC0-1.0 and prose syntheses are CC-BY-4.0; cited papers and Yukon submissions remain under their respective authors' terms.",
-        help="Attribution disclosure written into publish-commands.sh",
+        default=None,
+        help="Attribution disclosure written into publish-commands.sh (default: a sentence naming the licences in use)",
+    )
+    parser.add_argument(
+        "--licence-prose",
+        default="CC-BY-4.0",
+        help="SPDX licence for prose pages that do not set `licence` in frontmatter (default: CC-BY-4.0). "
+        "The licence is the rights holder's decision: use NOASSERTION until the hub owner has confirmed one",
+    )
+    parser.add_argument(
+        "--licence-data",
+        default="CC0-1.0",
+        help="SPDX licence for data files, the semantic graph and the inventory (default: CC0-1.0)",
+    )
+    parser.add_argument(
+        "--redistribution",
+        choices=("permitted", "restricted"),
+        default="permitted",
+        help="availability.redistribution disclosed on every authored statement (default: permitted)",
     )
     parser.add_argument("--out-drafts", required=True, type=Path, help="Output directory for rc-store/1 drafts")
     args = parser.parse_args(argv)
 
     if not HEX64_RE.match(args.collection):
         print(f"error: --collection must be 64 lowercase hex characters: {args.collection}", file=sys.stderr)
+        return 2
+    if args.prev_inventory is not None and args.prev_edition is None:
+        print(
+            "error: --prev-inventory needs --prev-edition. Without it the new edition would name the "
+            "collection genesis as its predecessor and skip the edition the inventory came from. "
+            "Pass --prev-edition <collection id> only if you mean to branch from genesis.",
+            file=sys.stderr,
+        )
         return 2
     prev_edition = args.prev_edition or args.collection
     if not HEX64_RE.match(prev_edition):
@@ -661,6 +763,8 @@ def main(argv: list[str] | None = None) -> int:
                 errors.append(f"{rel}: invalid JSON ({exc})")
 
         role, atype, mtype, lic = classify_path(rel, fm)
+        if not (isinstance(fm.get("licence"), str) and fm["licence"].strip()):
+            lic = args.licence_data if lic == "CC0-1.0" else args.licence_prose
         title = extract_title(rel, fm, body)
         digest = sha256_bytes(raw)
         rec: dict[str, Any] = {
@@ -690,6 +794,7 @@ def main(argv: list[str] | None = None) -> int:
         captured_at=args.captured_at,
         file_records=file_records,
         frontmatters=frontmatters,
+        licence=args.licence_data,
     )
     graph_bytes = canonical_json_bytes(graph_obj)
     graph_path = staging_dir / "data" / "semantic-graph.jsonld"
@@ -704,7 +809,7 @@ def main(argv: list[str] | None = None) -> int:
         "role": "semantic-graph",
         "type": "dataset",
         "media_type": "application/ld+json",
-        "licence": "CC0-1.0",
+        "licence": args.licence_data,
         "title": f"{args.challenge} Semantic Graph ({args.tag})",
     }
     if "data/semantic-graph.jsonld" in prev_map and prev_map["data/semantic-graph.jsonld"] != graph_digest:
@@ -736,7 +841,7 @@ def main(argv: list[str] | None = None) -> int:
         "role": "inventory",
         "type": "dataset",
         "media_type": "application/json",
-        "licence": "CC0-1.0",
+        "licence": args.licence_data,
         "title": f"{args.challenge} Signed Inventory ({args.tag})",
     }
     if prev_inv_digest and prev_inv_digest != inventory_digest:
@@ -758,6 +863,16 @@ def main(argv: list[str] | None = None) -> int:
             },
         },
     }
+
+    estimated_bytes = estimate_edition_bytes(all_members)
+    if estimated_bytes > SIGNED_STRING_LIMIT:
+        print(
+            f"error: the edition statement would be at least {estimated_bytes} bytes with {len(all_members)} members; "
+            f"the limit is {SIGNED_STRING_LIMIT} (research-commons#333). Remove members or shorten role names "
+            "(each content member costs 96 bytes plus its role).",
+            file=sys.stderr,
+        )
+        return 1
 
     out_drafts: Path = args.out_drafts
     describes_dir = out_drafts / "describes"
@@ -803,6 +918,8 @@ def main(argv: list[str] | None = None) -> int:
         "prev_edition": prev_edition,
         "inventory_digest": inventory_digest,
         "total_edition_members": len(all_members),
+        "estimated_edition_bytes": estimated_bytes,
+        "signed_string_limit": SIGNED_STRING_LIMIT,
         "publish_blobs": publish_blobs,
         "skipped_unchanged": skipped_unchanged,
         "describes_drafts": emitted_describes,
@@ -810,7 +927,19 @@ def main(argv: list[str] | None = None) -> int:
     }
     (out_drafts / "publish-plan.json").write_bytes(canonical_json_bytes(plan))
 
-    script_text = generate_publish_script(staging_dir, out_drafts, plan, args.attribution)
+    attribution = args.attribution
+    if attribution is None:
+        if "NOASSERTION" in (args.licence_prose, args.licence_data):
+            attribution = (
+                "Curated Yukon Research Commons Hub. No licence is asserted here beyond what each file's own "
+                "statement declares; cited papers and Yukon submissions remain under their respective authors' terms."
+            )
+        else:
+            attribution = (
+                f"Curated Yukon Research Commons Hub. Original metadata is {args.licence_data} and prose syntheses "
+                f"are {args.licence_prose}; cited papers and Yukon submissions remain under their respective authors' terms."
+            )
+    script_text = generate_publish_script(staging_dir, out_drafts, plan, attribution, args.redistribution)
     script_path = out_drafts / "publish-commands.sh"
     script_path.write_text(script_text, encoding="utf-8")
     os.chmod(script_path, 0o755)
@@ -819,6 +948,11 @@ def main(argv: list[str] | None = None) -> int:
         f"Compiled {len(all_members)} edition members (inventory={inventory_digest}, "
         f"new/changed blobs={len(publish_blobs)}, unchanged reused={len(skipped_unchanged)}, "
         f"describes drafts={len(emitted_describes)})."
+    )
+    print(
+        f"Edition statement: at least {estimated_bytes} of {SIGNED_STRING_LIMIT} bytes for a bare-key signer "
+        "(one more byte per extra digit of the signer's sequence number). "
+        "publish-commands.sh confirms the exact size with a dry run before signing."
     )
     return 0
 

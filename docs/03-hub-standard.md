@@ -2,6 +2,8 @@
 
 This specification defines the canonical naming, Git layout, directory structure, schemas, disclosures, and graph conventions for turning any [Yukon](https://www.yukon.org) competition into a Research Commons (`rc-store/1`) Hub.
 
+Behaviour described here was checked against `commons` at `9acf9885ec22147fa160745b83bc6400daf23ac4` (`next`, 2026-12-17). Features that are still in an open upstream pull request are marked as such.
+
 ---
 
 ## 1. Repository Naming, Scope, and GitHub Topics
@@ -20,16 +22,16 @@ Because `rc-store/1` stores content under extensionless `blobs/sha256/<64-hex>` 
 
 | Branch | Role | Contents & Rules |
 |---|---|---|
-| **Store branch** (`next` during `1.0.0-rc.x`; `main` once `commons v1.0.0` releases) | Canonical, signed `rc-store/1` data hub | Initialized from one clean baseline commit using [`templates/hub-control-plane/`](../templates/hub-control-plane/) (do not inherit upstream template dev history). Holds ONLY `rc-store`, `hub-policy.json`, `.gitattributes`, `.gitignore`, `.github/`, `docs/ISSUE-AND-PR-PROCESS.md`, `README.md`, `blobs/sha256/*`, and `statements/*/*`. Data commits and control-plane commits are strictly separated (H-32). |
+| **Store branch** (`next` during `1.0.0-rc.x`; `main` once `commons v1.0.0` releases) | Canonical, signed `rc-store/1` data hub | Initialized from one clean baseline commit using [`templates/hub-control-plane/`](../templates/hub-control-plane/) (do not inherit upstream template dev history). Holds ONLY `rc-store`, `hub-policy.json`, `.gitattributes`, `.gitignore`, `.github/`, `docs/ISSUE-AND-PR-PROCESS.md`, `README.md`, `blobs/sha256/*`, and `statements/*/*`. Data commits and control-plane commits are separate commits and go up in **separate pushes** (H-32): the check judges a push as one change. |
 | **`wiki` branch** (orphan branch) | Human-browsable rendered mirror | 100% **byte-identical** projection of the current edition's endorsed blobs at the exact paths declared in `inventory.json` (plus `inventory.json` itself). Zero unsigned or extra files. Rendered deterministically with [`scripts/render_wiki_tree.py`](../scripts/render_wiki_tree.py) and checked with [`scripts/verify_hub_and_wiki.py`](../scripts/verify_hub_and_wiki.py). |
 
 ### Paired Annotated Edition Tags
 
 For every published collection edition (`001`, `002`, …), create two **annotated** Git tags:
-- **`edition-NNN`** pointing to the store-branch data commit containing the edition approval.
+- **`edition-NNN`** pointing to the store-branch data commit containing the edition approval. Make that commit the branch head: commit and push the `README.md` change for the edition first, then the data ([`05-translation-pipeline.md` Step 6](05-translation-pipeline.md#step-6--commit-push-in-two-pushes-and-tag)). The README at the tag then describes the tagged edition.
 - **`wiki-NNN`** pointing to the corresponding byte-identical commit on the orphan `wiki` branch.
 
-Use this exact machine-readable stanza in **both** tag messages so historical edition verification works offline in a 10-line shell script (and sidesteps [`research-commons#325`](https://github.com/research-common/research-commons/issues/325)):
+Use this exact stanza in **both** tag messages:
 
 ```text
 <Challenge Title> Commons Hub, edition NNN (captured YYYY-MM-DDTHH:MM:SSZ)
@@ -41,6 +43,12 @@ Inventory sha256:<64-hex-inventory-digest>
 Store <40-hex-store-commit>
 Reader <40-hex-wiki-commit>
 ```
+
+Rules for the stanza:
+- One line per key: the key, one space, the value. No colon. A reader's script splits each line on the first space, so `Collection: <id>` breaks it.
+- **A tag is a locator, not evidence.** Tags can be moved and their messages are unsigned text. They tell a reader which IDs to ask `commons` about. Whether the edition is authorized, and which inventory it selects, come from `commons verify`, never from the tag.
+- The `Approval` line matters most to a reader of an older edition. Until [research-commons PR #338](https://github.com/research-common/research-commons/pull/338) is in their build, `commons` does not list the members of an edition that is no longer current ([`#325`](https://github.com/research-common/research-commons/issues/325)), and the approval statement's signed body is where that list is. `verify_hub_and_wiki.py --pin <approval id>` reads it for them.
+- `Reader` is the `wiki` commit. A hub that also publishes a browsable reader application (see §7.5) tags that commit `reader-NNN` separately; it is not part of the stanza.
 
 ---
 
@@ -72,12 +80,26 @@ Copy all files from [`templates/hub-control-plane/`](../templates/hub-control-pl
     }
   }
   ```
-  16 MiB comfortably fits large multi-track Pareto frontier snapshots while staying well below GitHub's 100 MiB file ceiling ([`#321`](https://github.com/research-common/research-commons/issues/321)).
+  16 MiB comfortably fits large multi-track Pareto frontier snapshots while staying well below GitHub's 100 MiB file ceiling ([`#321`](https://github.com/research-common/research-commons/issues/321)). A policy with `"limits": {}` is not unlimited: it inherits the tool's default, which is 1 GiB per blob on the pinned commit. Set the limit explicitly so the hub's behaviour does not depend on the build.
 - **`.github/workflows/hub-check.yml` (Hardened):**
-  - Triggers on both `pull_request_target` and `push` for `branches: [main, next]`.
-  - Pins `TOOL_REF` (`60eab7694d0139f4589a48de874fce1e8c75d974` for `1.0.0-rc.1` `next`) and all GitHub Actions by full 40-char SHA, with `persist-credentials: false` and `cache: false`.
-  - Fails closed (`exit 2`) if `$BASE` is non-zero and unreachable (blocking force-push `Audit`-mode downgrades, [`#318`](https://github.com/research-common/research-commons/issues/318)).
-  - Parses `commons hub check ... --json` (`internal/cli/gatereport.go`) and fails CI if `.objects[].labels[]` contains `unreferenced`, `FORK`, or `detached`, or if any `rc/2` `.actor.state` is `denied` or `unknown`.
+  - Triggers on `push` and on `pull_request_target` for `branches: [main, next]`.
+  - **The push check is the gate that actually runs.** Every push is checked against the commit it replaced. It runs after the push has landed, so it reports a bad push; it cannot stop one.
+  - **The pull-request check does not start on a public repository by default.** GitHub restricts `pull_request_target` on public repositories unless the repository's Actions policy allows it. The run then shows a startup failure and nothing is checked ([`#318`](https://github.com/research-common/research-commons/issues/318)). Until the event is allowed, a maintainer runs `commons hub check --base origin/<store-branch>` on the PR head before merging. Do not change the trigger to `pull_request`: a pull request that edits `.github/` would then choose its own check.
+  - Pins `TOOL_REF` (`9acf9885ec22147fa160745b83bc6400daf23ac4`, `next` after `1.0.0-rc.1`) and all GitHub Actions by full 40-char SHA, with `persist-credentials: false` and `cache: false`. Build your local `commons` from the same commit.
+  - Fails closed (`exit 2`) if `$BASE` is non-zero and unreachable, so a force-push cannot downgrade the check to an audit of the whole store.
+  - Uses one concurrency group per pull request and one per pushed commit. A push is never cancelled or displaced by the next push, because each push is the only check its commits will get.
+  - Parses `commons hub check ... --json` and fails CI if `.objects[].labels[]` contains `unreferenced`, `FORK`, or `detached`, or if any `rc/2` `.actor.state` is `denied` or `unknown`. These are the label strings the pinned commit prints; upstream has not yet said whether they are stable across `1.0.x`, so re-check them when you move the pin.
+- **Branch protection (Mandatory): block force-pushes and deletion on the store branch and on `wiki`.** The signed log is append-only, but the Git branch that carries it is not unless you make it so. The workflow fails after a force-push; only branch protection prevents one. Set it when you create the repository:
+  ```bash
+  for BRANCH in next wiki; do
+    gh api -X PUT "repos/<owner>/<repo>/branches/$BRANCH/protection" --input - <<'EOF'
+  {"required_status_checks": null, "enforce_admins": true,
+   "required_pull_request_reviews": null, "restrictions": null,
+   "allow_force_pushes": false, "allow_deletions": false}
+  EOF
+  done
+  ```
+  This leaves ordinary pushes by the owner as they are. `enforce_admins` makes the rule apply to the owner too.
 
 ---
 
@@ -119,7 +141,6 @@ id: wots-plus-c-grinding
 title: "Zero-Checksum WOTS+C Grinding and Cycle Budgets"
 role: concept
 status: verified
-licence: CC-BY-4.0
 cites: [huelsing2022sphincsplusc, ren2026bgscc]
 submissions: [35dcd5a9-0000-0000-0000-000000000000]
 relations:
@@ -129,31 +150,66 @@ relations:
 
 Allowed `status` values: `verified`, `active-lead`, `proof-obligation`, `refuted-negative`, `unaccepted-lead`, `meta`.
 
+A page may also carry `licence: <SPDX expression>`, which overrides the builder's `--licence-prose` for that page. Leave it out unless one page needs different terms from the rest of the hub (see §6.1); the starter template does not include it.
+
 ---
 
 ## 5. Controlled `edition` `member.role` Vocabulary & `inventory.json`
 
 Keep **`member.role`** semantic and let the signed **`inventory.json`** blob supply the bijective `path ↔ sha256` mapping:
 
-| `member.role` | Path Pattern(s) | `authored.type` | Default `media_type` | Default `licence` |
+| `member.role` | Path Pattern(s) | `authored.type` | Default `media_type` | Licence class |
 |---|---|---|---|---|
-| `contract` | `COMMONS.md` | `report` | `text/markdown` | `CC-BY-4.0` |
-| `inventory` | `inventory.json` | `dataset` | `application/json` | `CC0-1.0` |
-| `guide` | `README.md`, `*/README.md` | `synthesis` | `text/markdown` | `CC-BY-4.0` |
-| `overview` | `overview/*.md` | `synthesis` | `text/markdown` | `CC-BY-4.0` |
-| `bibliography` | `data/bibliography.{json,bib,csl.json}` | `dataset` | `application/json`, `application/x-bibtex`, `application/vnd.citationstyles.csl+json` | `CC0-1.0` |
-| `frontier-data` | `data/frontier.json` (and optional `.csv`) | `dataset` | `application/json` (`text/csv`) | `CC0-1.0` |
-| `lineage-data` | `data/submissions.json` | `dataset` | `application/json` | `CC0-1.0` |
-| `leads-data` | `data/leads.json` | `dataset` | `application/json` | `CC0-1.0` |
-| `semantic-graph` | `data/semantic-graph.jsonld` | `dataset` | `application/ld+json` | `CC0-1.0` |
-| `concept` | `concepts/*.md` | `synthesis` | `text/markdown` | `CC-BY-4.0` |
-| `paper-note` | `papers/*.md` | `synthesis` | `text/markdown` | `CC-BY-4.0` |
-| `submission-note` | `submissions/*.md` | `synthesis` | `text/markdown` | `CC-BY-4.0` |
-| `lead` | `leads/*.md` | `synthesis` | `text/markdown` | `CC-BY-4.0` |
-| `negative-result` | `negatives/*.md` | `synthesis` | `text/markdown` | `CC-BY-4.0` |
-| `report` | `experiments/*.md` or evaluation reports | `report` | `text/markdown` | `CC-BY-4.0` |
+| `contract` | `COMMONS.md` | `report` | `text/markdown` | prose |
+| `inventory` | `inventory.json` | `dataset` | `application/json` | data |
+| `guide` | `README.md`, `*/README.md` | `synthesis` | `text/markdown` | prose |
+| `overview` | `overview/*.md` | `synthesis` | `text/markdown` | prose |
+| `bibliography` | `data/bibliography.{json,bib,csl.json}` | `dataset` | `application/json`, `application/x-bibtex`, `application/vnd.citationstyles.csl+json` | data |
+| `frontier-data` | `data/frontier.json` (and optional `.csv`) | `dataset` | `application/json` (`text/csv`) | data |
+| `lineage-data` | `data/submissions.json` | `dataset` | `application/json` | data |
+| `leads-data` | `data/leads.json` | `dataset` | `application/json` | data |
+| `semantic-graph` | `data/semantic-graph.jsonld` | `dataset` | `application/ld+json` | data |
+| `concept` | `concepts/*.md` | `synthesis` | `text/markdown` | prose |
+| `paper-note` | `papers/*.md` | `synthesis` | `text/markdown` | prose |
+| `submission-note` | `submissions/*.md` | `synthesis` | `text/markdown` | prose |
+| `lead` | `leads/*.md` | `synthesis` | `text/markdown` | prose |
+| `negative-result` | `negatives/*.md` | `synthesis` | `text/markdown` | prose |
+| `report` | `experiments/*.md` or evaluation reports | `report` | `text/markdown` | prose |
+
+The licence class says which builder flag sets a file's licence: `--licence-prose` or `--licence-data` (§6.1).
 
 **Membership invariant:** `inventory.json["files"]` lists every reading file *except* `inventory.json` itself (preventing circular hashing), while the signed `edition` statement lists **`inventory.json` (`role: "inventory"`) plus every entry in `inventory.json["files"]`**.
+
+### 5.1 How a reader uses the inventory
+
+A role is a label, not a filename: an edition may have 300 members with the role `paper-note`. The path of each one is in the inventory. That makes the inventory the one file a reader has to get right, and these are the rules for reading it. They follow upstream's [`docs/READING-AN-EDITION.md`](https://github.com/research-common/research-commons/pull/338) (in review as PR #338; the convention was settled in [`#327`](https://github.com/research-common/research-commons/issues/327)). [`scripts/hub_inventory.py`](../scripts/hub_inventory.py) implements them, and both guide scripts use it.
+
+1. **Take the inventory's digest from the edition `commons` reports as authorized**, never from a tag, a README or a build directory. An edition that is proposed but not authorized has no membership to read; do not fall back to the current edition in its place.
+2. Exactly one content member of that edition has the role `inventory`. Zero means the hub does not use this convention. Two or more is an error.
+3. Parse the inventory as JSON and **refuse repeated keys** at any depth.
+4. `collection` in the inventory must equal the collection the edition belongs to.
+5. Every path is relative and slash-separated. Refuse empty segments, `.`, `..`, a leading `/`, backslashes, drive prefixes such as `C:`, and control characters. The guide's scripts also refuse any `.git` segment.
+6. Refuse duplicate paths, a name used as both a file and a directory, and names that differ only by letter case or Unicode normalization (they collide on macOS and Windows).
+7. The `(content, role)` pairs listed in the inventory must be **exactly** the edition's other content members, counting repeats: nothing missing, nothing extra.
+8. `inventory.json` is reserved in the reading copy for the inventory itself. An inventory may not list it.
+
+A hub written to these rules can be read by anyone with `commons` and a JSON parser. The inventory's own layout (`schemas/inventory.schema.json`) is this guide's convention, not part of `rc-store/1`.
+
+### 5.2 The size of an edition
+
+The edition statement lists every member, and one statement may not exceed **65,536 signed bytes**. Measured on the pinned commit for a bare-key hub with one predecessor:
+
+```text
+signed bytes = 521 + digits(seq) + Σ over content members of (96 + len(role))
+```
+
+`seq` is the signing key's sequence number for the edition statement (four digits once the key has signed 1,000 statements). A member named by statement or by resource costs 91 or 90 bytes plus its role instead of 96. That allows 585 files if every one has a 15-character role (`submission-note`, `negative-result`), and 617 with the mix of roles the largest Yukon hub uses. That hub's current edition has 599 members and is about 63,600 bytes, some 1,900 under the limit.
+
+- `build_edition_staging.py` estimates the size, writes it to `publish-plan.json`, and refuses to generate an edition that cannot fit.
+- `commons publish --draft edition.json --dry-run --json` prints the exact `signed_bytes` and `signed_bytes_limit`. The generated publish script runs it before signing anything. On a statement that is too large, `commons` refuses with `size_bytes`, `limit_bytes` and `excess_bytes`.
+- A member's role is counted in every edition. Shorter roles buy room, but changing a role changes how readers find files, so do not rename roles to save bytes.
+
+When a library approaches the limit, the options are a design decision for the hub owner, and upstream has not chosen a recommended one ([`#333`](https://github.com/research-common/research-commons/issues/333)): retire pages that are superseded, merge very small pages, or split the library into more than one collection, each with its own inventory. A split changes what readers verify, so raise it with the owner well before the edition that needs it.
 
 ---
 
@@ -161,17 +217,19 @@ Keep **`member.role`** semantic and let the signed **`inventory.json`** blob sup
 
 ### 6.1 Mandatory `authored` Disclosures (R6 / R7)
 Every `authored` statement MUST explicitly include:
-- `--type <dataset|synthesis|report|workflow|skill|other>` (never omit `--type`, [`#320`](https://github.com/research-common/research-commons/issues/320)).
+- `--type <dataset|synthesis|report|workflow|skill|other>`. Never omit it: the statement would say `dataset`, and the type is part of what is signed. The pinned commit warns when `--type` is missing ([`#320`](https://github.com/research-common/research-commons/issues/320)); it still signs.
 - `--media-type <iana-media-type>`.
-- `--licence CC0-1.0` (structured data/inventories/BibTeX/CSL-JSON/JSON-LD) or `--licence CC-BY-4.0` (original Markdown prose). Never leave `licence` undeclared.
-- `--availability '{"obtainable":true,"redistribution":"permitted"}'`.
+- `--licence <SPDX expression>`. **The licence is the hub owner's decision, not the agent's.** A licence is a grant of rights by whoever holds them, and a signed grant stays in the log for good. Ask the owner before edition 001, record the answer in `COMMONS.md`, and pass it to the builder as `--licence-prose` and `--licence-data`. Until the owner has answered, sign `NOASSERTION`. The builder's defaults (`CC-BY-4.0` for prose, `CC0-1.0` for data) are the usual choice for a hub of original notes and extracted facts, and three Yukon hubs use them; they are defaults for the flags, not permission to use them.
+- `--availability '{"obtainable":true,"redistribution":"<permitted|restricted>"}'`. `permitted` only when the owner has confirmed the files may be redistributed; the builder's `--redistribution` sets it.
 - `--attribution` clarifying that original annotations/metadata are curated here and third-party papers and Yukon submissions remain under their respective authors' licences.
 - `--shelf-life-days 7` on `data/frontier.json` and `data/submissions.json` while a competition is open (`365` once closed).
 - `--supersedes sha256:<old-digest>` whenever a logical file's bytes change from the previous edition.
 
+A licence can be added to a file later: sign a new `authored` statement for the same bytes with the same key. The later statement amends the earlier one and **replaces it whole**. It does not patch it: a field the new statement leaves out becomes undeclared. Repeat every field (type, media type, licence, availability, attribution, replication, shelf life, supersedes) each time. The auditor reports an old statement without a licence as history, not as a failure, when a later statement by the same signer covers the same file.
+
 ### 6.2 Honest `authored` vs. `observed` & No Fake `provenance` (R1 / R5)
 - Normalized multi-query Yukon CLI extracts (`yukon submissions --all --json`, `yukon tracks --json`) are editorial transformations, so publish them as **`authored` (`type: "dataset"`, `replication: "protocol"`)** — *not* `observed/exact-bytes`. Only publish `observed` (`class: "source"`, with an `rc-request-log/1` request log) if archiving raw verbatim Yukon HTTP responses for independent observer corroboration.
-- **Do not attach `authored.provenance`** to human/agent prose syntheses without an actual executable `workflow` blob (`commons verify` exits `3` whenever `provenance` is present without an independent reproduction, [`#322`](https://github.com/research-common/research-commons/issues/322)).
+- **Do not attach `authored.provenance`** to human/agent prose syntheses without an actual executable `workflow` blob (`commons verify` exits `3` whenever `provenance` is present without an independent reproduction, [`#322`](https://github.com/research-common/research-commons/issues/322)). `rc-store/1` has no field for "this page builds on those three": `extends` and `supersedes` take one digest each, and `describes.links` is annotation from which nothing is computed. Record multi-parent lineage in `data/submissions.json` and in `describes` links, and do not present it as verified provenance.
 
 ### 6.3 Exact Big-Integer & Yukon Status Rules
 - **I-JSON Numeric Safety:** Canonical I-JSON restricts integers to `|n| <= 2^53 - 1` (`9007199254740991`). In all JSON datasets (`data/frontier.json`, `data/submissions.json`), store any cycle ceiling (`W <= 2^140`), rational numerator/denominator, or exact score that can exceed `2^53 - 1` as an **exact decimal string** (e.g., `"W_exact": "14098232919935093276"`, `"radius": "1843/5856"`). Keep float approximations strictly in clearly suffixed display fields (`*_float64`).
@@ -193,3 +251,39 @@ Every `authored` statement MUST explicitly include:
     - `https://w3id.org/research-commons/yukon/rel/motivates`
   - **Wire rule (`internal/wire/schema.go:405`):** External links in `describes.body.links[]` MUST use the key **`"url"`** (never `"href"`).
 - **Portable JSON-LD IDs:** In `data/semantic-graph.jsonld`, mint every artifact's `@id` as **`urn:rc:sha256:<64-hex>`** (and concept/paper/submission logical nodes as `urn:rc:yukon:<challenge-slug>:<kind>:<id>`). Never hardcode a mutable GitHub `org/repo/blob/wiki-...` URL as `@id`, so forks, repo renames, and offline mirrors never break signed graph identifiers.
+
+---
+
+## 7. Operating Rules
+
+These are not format rules. Each one comes from something that went wrong, or nearly did, on a Yukon hub.
+
+### 7.1 One durable workspace per hub, with a handoff file
+Keep the hub clone, the `wiki` worktree, the editable staging tree, each edition's drafts and receipts, and a `HANDOFF.md` together in one directory outside `/tmp` ([`05-translation-pipeline.md` Prerequisite 4](05-translation-pipeline.md#prerequisites)). The staging tree is the only editable source of the wiki: put it under version control or back it up. `HANDOFF.md` says what is signed, what is committed, what is pushed, and what the next edition should pick up. Write it before you stop, every time.
+
+### 7.2 Sign once, in the real store
+A key's statements are numbered. Signing the same number twice, in two copies of a store, forks the key's log, and a fork cannot be repaired: every reader who sees both copies is told so. Therefore:
+- Never run the publish script in a copy of the store "to try it" and then in the original. Preview with `commons publish --dry-run`.
+- Never `git reset`, `git checkout --` or delete statement files to undo a signing run, and never restore `statements/` from a backup and continue. Correct forward with a new edition.
+- One writer per key at a time. Two agents, or two terminals, signing with the same key in different clones is the same mistake.
+- If a signing run stops, run the generated script again. It skips what the store already holds.
+
+### 7.3 Data and control plane travel separately
+`README.md`, `hub-policy.json`, `.github/` and `docs/` are the control plane. `blobs/` and `statements/` are data. They are committed separately **and pushed separately**: the check judges everything in one push as one change and refuses a control-plane path that arrives with data. Order: the README commit first, then the data commit ([Step 6](05-translation-pipeline.md#step-6--commit-push-in-two-pushes-and-tag)).
+
+### 7.4 Timestamp anchors
+An `anchors` statement commits one of a signer's statement IDs, and with it that signer's whole log up to that point, to OpenTimestamps calendars and through them to a Bitcoin block (`commons anchor stamp`, then `commons anchor upgrade` hours later). It gives a reader a time bound that does not rest on the signer's own clock. Without one, the only time on a statement is the one its signer declared.
+
+No Yukon hub has an `anchors` statement today. Two consequences:
+- `commons push`, the tool's own way to send a hub's commits, refuses to carry an `authored` statement without provenance that no anchor covers. Yukon hubs therefore use plain `git push` (or `commons push --anchor-policy none`). Either is a choice not to anchor; say so in `COMMONS.md` rather than leaving it implicit.
+- Whether Yukon hubs should start stamping is an open decision for the hub owner. Stamping needs calendar servers chosen by the owner (`--calendar` or `$COMMONS_CALENDARS`; the tool has no default list), HTTPS access to them at signing time, and a second step later to upgrade the pending proof. It adds a statement and a proof blob each time.
+
+### 7.5 A browsable reader is a third branch, not the `wiki` branch
+Three hubs also publish a reader application on a `gh-pages` branch, tagged `reader-NNN`. It is generated from the edition and is not signed content: nothing on it is evidence, and it should say so on its front page and link to the store tag. Keep the names apart:
+- `wiki` / `wiki-NNN`: the byte-identical reading copy of the edition. This is what the tag stanza's `Reader` line names and what `verify_hub_and_wiki.py` checks.
+- `gh-pages` / `reader-NNN`: an optional rendered site. It may contain generated HTML, scripts and indexes that are in no inventory.
+
+Do not put generated site files on `wiki`: the auditor fails a `wiki` tree that holds anything the inventory does not list.
+
+### 7.6 Readers who do not use Git
+A reader can use a hub without cloning it: download a tag archive, extract it, and `commons pull <extracted folder>` into a store made with `commons init` (the hub `README.md` template shows the commands). Pull the folder, not the archive: GitHub's archive has an enclosing folder, which `commons pull` refuses in an archive ([`#328`](https://github.com/research-common/research-commons/issues/328)), and any archive is read only up to 10,000 members, which the largest Yukon hub is past ([`#337`](https://github.com/research-common/research-commons/issues/337)). A hub that wants to hand out an archive `commons pull` takes directly makes it from inside the checkout, `git archive --format=tar.gz <tag> -- rc-store blobs statements`; the 10,000-member limit still applies to it.

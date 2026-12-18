@@ -1,6 +1,20 @@
 # AGENTS.md — Operating Guide for Yukon Commons Hubs
 
-If you are a coding agent tasked with creating or updating a Research Commons (`rc-store/1`, `v1.0.0-rc.1`) Hub for a [Yukon](https://www.yukon.org) competition, follow this repository's standard verbatim.
+If you are a coding agent tasked with creating or updating a Research Commons (`rc-store/1`, `v1.0.0-rc.1`) Hub for a [Yukon](https://www.yukon.org) competition, follow this repository's standard.
+
+Checked against `commons` at `9acf9885ec22147fa160745b83bc6400daf23ac4` (`next`, 2026-12-17) on copies of the six Yukon hubs.
+
+---
+
+## 0. Before You Sign Anything
+
+A signed statement cannot be edited, and once pushed it cannot be withdrawn. Settle these first. If you cannot settle one, stop and ask the hub owner.
+
+1. **Licence.** The owner decides which licence the hub's prose and data carry and whether redistribution is permitted. Do not pick one for them. Without an answer, sign `NOASSERTION` and `redistribution: restricted` ([`docs/03-hub-standard.md` §6.1](docs/03-hub-standard.md#61-mandatory-authored-disclosures-r6--r7)).
+2. **Yukon environment.** Confirm the `yukon` CLI points at the environment the competition runs on before you capture standings.
+3. **Existing state.** Read the hub's `HANDOFF.md` if there is one. In the hub clone, run `git status` and `git log origin/<store-branch>..HEAD`. Untracked files under `statements/`, or commits that are not pushed, mean an edition is in progress. Resume it ([`docs/05-translation-pipeline.md` Step 4](docs/05-translation-pipeline.md#step-4--compile-staging-manifests--sign-the-edition)). Do not start over, and do not reset.
+4. **One writer.** Make sure no other agent or terminal is signing with this hub's key.
+5. **Workspace.** Work in a durable directory outside `/tmp` and outside every Git repository other than the hub clone itself ([`docs/05-translation-pipeline.md` Prerequisite 4](docs/05-translation-pipeline.md#prerequisites)).
 
 ---
 
@@ -13,6 +27,7 @@ If you are a coding agent tasked with creating or updating a Research Commons (`
   mkdir -p ~/.commons-keys && chmod 700 ~/.commons-keys
   commons key new --out ~/.commons-keys/<challenge-slug>-hub.key
   ```
+  A bare key cannot be recovered. Tell the owner where the file is so they can back it up, and never print it.
 - **When curating under a shared human/org identity (Tier 2 — `rc/2` `fixed-root-v1`):**
   1. Never sign ordinary statements with the root key `R`.
   2. Give this hub its own fresh delegate key `K_hub` (`~/.commons-keys/<challenge-slug>-worker.key`).
@@ -22,38 +37,56 @@ If you are a coding agent tasked with creating or updating a Research Commons (`
 
 ---
 
-## 2. Non-Negotiable Protocol Invariants (`commons 1.0.0-rc.1`, `60eab769`)
+## 2. Non-Negotiable Protocol Invariants (`commons 1.0.0-rc.1`, `9acf9885`)
 
-1. **Repo & Branches:** Name the hub **`<challenge-slug>-commons-hub`**; add GitHub topics `research-commons-hub` and `yukon`. Keep the store branch (`next` during `1.0.0-rc.x`, `main` after `1.0.0`) pure `rc-store/1` initialized cleanly from [`templates/hub-control-plane/`](templates/hub-control-plane/). Render human-readable Markdown strictly on an orphan **`wiki`** branch.
-2. **H-32 Commit Separation:** Never mix `blobs/` or `statements/` with `README.md`, `hub-policy.json`, or `.github/` in the same commit or PR.
-3. **Mandatory Disclosures (R6 / R7):** Pass `--type`, `--media-type`, `--licence` (`CC0-1.0` for data/JSON/BibTeX/CSL-JSON/JSON-LD/inventory; `CC-BY-4.0` for prose `.md`), and `--availability '{"obtainable":true,"redistribution":"permitted"}'` on every `authored` statement. Never omit `--type` (it silently defaults to `"dataset"`, `#320`).
+1. **Repo & Branches:** Name the hub **`<challenge-slug>-commons-hub`**; add GitHub topics `research-commons-hub` and `yukon`. Keep the store branch (`next` during `1.0.0-rc.x`, `main` after `1.0.0`) pure `rc-store/1` initialized cleanly from [`templates/hub-control-plane/`](templates/hub-control-plane/). Render human-readable Markdown strictly on an orphan **`wiki`** branch. Block force-pushes and deletion on both.
+2. **Data and Control Plane in Separate Pushes (H-32):** Never put `blobs/` or `statements/` in the same commit **or the same push** as `README.md`, `hub-policy.json`, `.github/` or `docs/`. The check judges one push as one change. Push the README commit first and alone, wait for its check, then push the data commit.
+3. **Mandatory Disclosures (R6 / R7):** Pass `--type`, `--media-type`, `--licence` and `--availability` on every `authored` statement, with the licence and redistribution terms the owner confirmed (§0). Never omit `--type`: the statement would say `dataset` (`#320`). A later `authored` statement for the same file replaces the earlier one whole, so repeat every field.
 4. **Honest `authored` vs. `observed` & No Fake `provenance`:** Normalized multi-call Yukon CLI extracts are `authored` (`type: "dataset"`, `replication: "protocol"`, `shelf_life_days: 7` while open). Never attach `authored.provenance` to non-executable prose (`commons verify` exits `3`).
 5. **Draft JSON Rules:** `--draft` files contain **only** `{"kind": "...", "body": {...}}`. Never include `x_identity_v1` in a draft (`markerOnRC1` refuses it). External URLs in `describes.body.links[]` use **`"url"`** (never `"href"`).
 6. **I-JSON Safe Integers & Portable Graph IDs:** Serialize any score, cycle bound (`W <= 2^140`), or rational component exceeding `2^53 - 1` (`9007199254740991`) as an **exact decimal string**. Mint JSON-LD `@id`s as `urn:rc:sha256:<hex>` — never hardcode mutable `github.com/.../blob/wiki` URLs.
-7. **Paired Annotated Tags:** Tag every edition with `edition-NNN` (on the store data commit) and `wiki-NNN` (on the `wiki` branch commit) using the standardized tag stanza (`Collection`, `Edition`, `Approval`, `Inventory`, `Store`, `Reader`).
+7. **Paired Annotated Tags:** Tag every edition with `edition-NNN` (on the store data commit) and `wiki-NNN` (on the `wiki` branch commit) using the tag stanza (`Collection`, `Edition`, `Approval`, `Inventory`, `Store`, `Reader`): one line each, key, one space, value, no colon. A tag tells a reader where to look. It is not evidence.
+8. **Sign Once, in the Real Store:** Never run the publish script in a copy of the store and then in the original. Never undo signing with `git reset`, `git checkout --`, or by deleting statement files. Preview with `commons publish --dry-run`. If a signing run stops, run the same script again: it skips what is already signed. Correct mistakes with a new edition.
+9. **Take the Inventory From the Authorized Edition:** Render and audit with `--pin <collection, edition or approval ID>`, which asks `commons` which edition is authorized. Do not pass an inventory digest copied from a build directory, a tag or a README.
+10. **An Edition Statement Holds About 600 Files:** The limit is 65,536 signed bytes ([`docs/03-hub-standard.md` §5.2](docs/03-hub-standard.md#52-the-size-of-an-edition)). The builder refuses an edition that cannot fit. Tell the owner when a library passes 500 files.
 
 ---
 
 ## 3. Standard 6-Step Execution Sequence
+
+`W` is the hub's workspace, for example `~/yukon-hubs/<challenge-slug>/work`. Full commands are in [`docs/05-translation-pipeline.md`](docs/05-translation-pipeline.md).
 
 1. **Extract Yukon data (read-only):** Run `yukon benchmark show`, `yukon tracks --json`, `yukon submissions --all --json`, `yukon submission-note`, `yukon attribution show`, and `yukon discussion list`. Normalize into `staging/data/frontier.json` and `staging/data/submissions.json` (conforming to [`schemas/`](schemas/)).
 2. **Stage atomic wiki & `COMMONS.md`:** Populate `staging/{README.md, COMMONS.md, overview/, data/, concepts/, papers/, submissions/, leads/, negatives/}` using [`templates/wiki-starter/`](templates/wiki-starter/). Verify all DOIs/commits and separate official `status` from `promotion_status`.
 3. **Compile manifests & drafts:**
    ```bash
    python3 scripts/build_edition_staging.py \
-     --staging-dir /tmp/<slug>-staging \
+     --staging-dir "$W/staging" \
      --collection "$COLLECTION_ID" \
      --challenge "<setter>/<challenge>" \
      --tag "edition-001" \
-     --out-drafts /tmp/<slug>-drafts
+     --licence-prose "<owner's choice>" --licence-data "<owner's choice>" --redistribution "<permitted|restricted>" \
+     --out-drafts "$W/drafts-001"
    ```
-4. **Publish data commit (blobs & statements only):** Run `/tmp/<slug>-drafts/publish-commands.sh` inside the hub checkout, run `commons fsck` + `commons verify` + `commons hub check --base HEAD~1`, and commit **only** `blobs/` and `statements/`.
-5. **Render & audit orphan `wiki` branch:**
+   On edition 002 and later, pass both `--prev-edition` and `--prev-inventory`.
+4. **Sign:** Run `bash "$W/drafts-001/publish-commands.sh"` inside the hub checkout with `COMMONS_KEY` set. It dry-runs the edition first, keeps a receipt per step, and can be run again after an interruption. Then `commons fsck` and `commons verify "$COLLECTION_ID"`. Do not commit yet.
+5. **Render & audit the `wiki` tree:**
    ```bash
-   python3 scripts/render_wiki_tree.py --store . --inventory-digest "$INV_DIGEST" --out /tmp/<slug>-wiki --clean
-   python3 scripts/verify_hub_and_wiki.py --store . --inventory-digest "$INV_DIGEST" --wiki-dir /tmp/<slug>-wiki
+   python3 scripts/render_wiki_tree.py --store . --pin "$COLLECTION_ID" --out "$W/wiki-out" --clean
+   python3 scripts/verify_hub_and_wiki.py --store . --pin "$COLLECTION_ID" --wiki-dir "$W/wiki-out"
    ```
-   Commit `/tmp/<slug>-wiki` to the orphan `wiki` branch.
-6. **Update `README.md` (separate commit) & push paired tags (`edition-NNN` + `wiki-NNN`):** Confirm `commons hub check --base HEAD~1` exits `0` (H-33 notice only) and push both branches + tags.
+   Commit `$W/wiki-out` to the orphan `wiki` branch through a worktree.
+6. **Commit, push twice, tag:** Commit `README.md` (new IDs) alone and run `commons hub check --base HEAD~1`. Commit `blobs/` and `statements/` alone and run it again. Push the README commit, wait for CI, push the data commit, wait for CI. Tag `edition-NNN` on the data commit and `wiki-NNN` on the `wiki` commit, push `wiki` and both tags, and audit the published tag with `--pin "$APPROVAL_ID" --wiki-git-ref wiki-NNN`. Update `HANDOFF.md`.
+
+---
+
+## 4. Upstream Behaviour to Know About
+
+- **Pull requests are not checked automatically on a public hub.** GitHub does not start `pull_request_target` workflows on public repositories by default. Check a PR by hand with `commons hub check --base origin/<store-branch>` on its head. Never switch the workflow to `pull_request`.
+- **`commons push` refuses unanchored `authored` statements.** Yukon hubs have no timestamp anchors and use plain `git push` ([`docs/03-hub-standard.md` §7.4](docs/03-hub-standard.md#74-timestamp-anchors)).
+- **Members of an older edition:** until [research-commons PR #338](https://github.com/research-common/research-commons/pull/338) is in the pinned build, `commons` lists members only for the current edition. Pin the approval ID (`--pin <approval id>`); the scripts then read the signed member list.
+- **`commons explain --since` can say `answer changed` with nothing listed** when a reader only obtained a file or a file gained a holder ([`#329`](https://github.com/research-common/research-commons/issues/329), [`#331`](https://github.com/research-common/research-commons/issues/331)). Not a hub fault.
+- **Reading without Git:** `commons pull <extracted folder>`, not the archive file. An archive is limited to 10,000 members.
+- **CI label gate:** the workflow matches the label strings `unreferenced`, `FORK` and `detached` as the pinned commit prints them. Re-check them whenever you move `TOOL_REF`.
 
 For full details, read [`docs/03-hub-standard.md`](docs/03-hub-standard.md), [`docs/04-signing-and-identities.md`](docs/04-signing-and-identities.md), and [`docs/05-translation-pipeline.md`](docs/05-translation-pipeline.md), or install [`skills/yukon-commons-hub/SKILL.md`](skills/yukon-commons-hub/SKILL.md).

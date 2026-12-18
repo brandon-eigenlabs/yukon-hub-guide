@@ -1,5 +1,7 @@
 # 02 — Comparative Audit of the Four Reference Yukon Hubs
 
+> **This is a record of the four hubs as they were on 2026-12-15, against `commons` at `60eab769`.** It is kept as the reasoning behind the standard and is not updated as the hubs change. Two things it says are no longer the guide's practice: the standard no longer prescribes `CC0-1.0` and `CC-BY-4.0` (the licence is the hub owner's decision, [`03-hub-standard.md` §6.1](03-hub-standard.md#61-mandatory-authored-disclosures-r6--r7)), and the CI pin has moved to `9acf988`. Two more hubs have been built since.
+
 Before standardizing a template, we audited the first four live Research Commons (`rc-store/1`, `v1.0.0-rc.1`) hubs built from Yukon competitions:
 
 - [`brandon-eigenlabs/consensus-fast-commons-hub`](https://github.com/brandon-eigenlabs/consensus-fast-commons-hub) — *ConsensusFast* (`eigenlabs/consensus-fast`, `Layr-Labs/consensus-fast-public`, scalar latency)

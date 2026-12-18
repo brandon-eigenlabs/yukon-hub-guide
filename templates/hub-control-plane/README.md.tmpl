@@ -23,42 +23,40 @@ A self-certifying [Research Commons](https://github.com/research-common/research
 
 ## Offline Verification
 
-Build `commons` from [`research-common/research-commons`](https://github.com/research-common/research-commons/tree/60eab7694d0139f4589a48de874fce1e8c75d974) (`v1.0.0-rc.1` `next`). Reading requires no signing key.
+Build `commons` from [`research-common/research-commons`](https://github.com/research-common/research-commons/tree/9acf9885ec22147fa160745b83bc6400daf23ac4) (`v1.0.0-rc.1` `next`). Reading requires no signing key.
+
+The IDs on this page and in the tag message tell you where to look. They are not evidence: the signed statements are. `commons verify` decides whether the edition is one the collection's controllers approved, and the inventory digest is read from that answer, not copied from here.
 
 ```sh
 git clone --branch edition-{{EDITION_NUM}} https://github.com/{{OWNER}}/{{REPO_NAME}}.git
 cd {{REPO_NAME}}
 commons fsck
-commons hub check
-commons show {{COLLECTION_ID}}
-commons verify {{EDITION_ID}}
-commons verify {{APPROVAL_ID}}
-commons verify sha256:{{INVENTORY_HEX}}
+commons verify {{APPROVAL_ID}}          # exit 0: the check passed; the output names the edition and who approved it
+commons show {{COLLECTION_ID}}          # the collection, its controllers and its current edition
 ```
 
-Verify that every file in `wiki-{{EDITION_NUM}}` matches its signed digest in `blobs/sha256/` (zero code execution):
+Check that every file in `wiki-{{EDITION_NUM}}` is the file that edition selects (no code from this repository is run):
 
 ```sh
 git fetch origin refs/tags/wiki-{{EDITION_NUM}}:refs/tags/wiki-{{EDITION_NUM}}
-python3 - <<'PY'
-import hashlib, json, pathlib, subprocess
-
-inv_hex = "{{INVENTORY_HEX}}"
-inv_bytes = pathlib.Path(f"blobs/sha256/{inv_hex}").read_bytes()
-def git_blob(path):
-    return subprocess.check_output(["git", "show", f"wiki-{{EDITION_NUM}}:{path}"])
-
-assert git_blob("inventory.json") == inv_bytes, "inventory.json mismatch"
-inv = json.loads(inv_bytes)
-for item in inv["files"]:
-    got = "sha256:" + hashlib.sha256(git_blob(item["path"])).hexdigest()
-    assert got == item["content"], f"mismatch for {item['path']}: {got} != {item['content']}"
-print(f"Verified inventory.json + {len(inv['files'])} reading files.")
-PY
+git clone https://github.com/brandon-eigenlabs/yukon-hub-guide.git ../yukon-hub-guide
+python3 ../yukon-hub-guide/scripts/verify_hub_and_wiki.py \
+  --store . --pin {{APPROVAL_ID}} --wiki-git-ref wiki-{{EDITION_NUM}}
 ```
+
+The script asks `commons` for the edition's member list, takes the one member with role `inventory`, checks that the inventory names this collection and lists exactly the edition's other files, and compares the tagged wiki tree with it in both directions.
+
+To read the hub without Git, download the tag's archive from GitHub, extract it, and pull the extracted folder (the one that holds `rc-store`) into a store of your own:
+
+```sh
+commons init reader && cd reader
+commons pull ../{{REPO_NAME}}-edition-{{EDITION_NUM}}
+```
+
+Pull the folder, not the archive file. GitHub wraps the tree in an enclosing folder, which `commons pull` refuses in an archive, and an archive is read only up to 10,000 members where a folder is not limited that way. Files that are not part of the store, such as this `README.md`, are reported as not applied; that is expected.
 
 ## Licensing & Contributing
 
-Original Markdown syntheses are licensed under **`CC-BY-4.0`**; structured datasets, inventories, BibTeX, CSL-JSON, and semantic graphs are dedicated under **`CC0-1.0`**. Cited papers, Yukon submissions, and benchmark code remain under their respective authors' terms and are never relicensed.
+Original Markdown syntheses: **`{{LICENCE_PROSE}}`**. Structured datasets, inventories, BibTeX, CSL-JSON, and semantic graphs: **`{{LICENCE_DATA}}`**. Each file's own terms are in its signed `authored` statement; `NOASSERTION` there means no licence has been granted. Cited papers, Yukon submissions, and benchmark code remain under their respective authors' terms and are never relicensed.
 
 See [`docs/ISSUE-AND-PR-PROCESS.md`](docs/ISSUE-AND-PR-PROCESS.md) before opening a pull request.

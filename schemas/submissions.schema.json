@@ -19,7 +19,7 @@
     },
     "challenge": { "type": "string", "minLength": 1 },
     "captured_at": { "type": "string", "format": "date-time" },
-    "licence": { "const": "CC0-1.0" },
+    "licence": { "type": "string", "minLength": 2, "description": "SPDX licence expression the hub owner confirmed for this file. CC0-1.0 is the usual choice for data; NOASSERTION when no licence has been granted." },
     "rights_notice": { "type": "string", "minLength": 10 },
     "nodes": {
       "type": "array",
