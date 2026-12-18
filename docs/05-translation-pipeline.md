@@ -8,7 +8,7 @@ Checked against `commons` at `9acf9885ec22147fa160745b83bc6400daf23ac4` (`next`,
 
 ## Prerequisites
 
-1. **`yukon` CLI** (authenticated if needed for private tracks; public reads work unauthenticated). Yukon has more than one environment. Before you capture anything, confirm the CLI is pointed at the one the competition runs on. One hub signed an edition whose submission statuses came from the wrong environment and had to correct it with a new edition.
+1. **`yukon` CLI** (authenticated if needed for private tracks; public reads work unauthenticated). Yukon has more than one environment. Before you capture anything, confirm the CLI is pointed at the one the competition runs on. One hub signed a whole edition with submission statuses from the wrong environment and noticed only before pushing.
 2. **`commons` CLI**, built from the same commit the hub's CI pins (`TOOL_REF` in `hub-check.yml`):
    ```bash
    git clone https://github.com/research-common/research-commons.git ~/src/research-commons
