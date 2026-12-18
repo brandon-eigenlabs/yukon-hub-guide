@@ -265,6 +265,7 @@ Keep the hub clone, the `wiki` worktree, the editable staging tree, each edition
 ### 7.2 Sign once, in the real store
 A key's statements are numbered. Signing the same number twice, in two copies of a store, forks the key's log, and a fork cannot be repaired: every reader who sees both copies is told so. Therefore:
 - Never run the publish script in a copy of the store "to try it" and then in the original. Preview with `commons publish --dry-run`.
+- Rehearsing the whole pipeline is still worth doing, with a scratch key in a scratch store made by `commons init`. What must never happen is the hub's real key signing anywhere but the hub's real store.
 - Never `git reset`, `git checkout --` or delete statement files to undo a signing run, and never restore `statements/` from a backup and continue. Correct forward with a new edition.
 - One writer per key at a time. Two agents, or two terminals, signing with the same key in different clones is the same mistake.
 - If a signing run stops, run the generated script again. It skips what the store already holds.
