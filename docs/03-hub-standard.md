@@ -267,6 +267,7 @@ A key's statements are numbered. Signing the same number twice, in two copies of
 - Never run the publish script in a copy of the store "to try it" and then in the original. Preview with `commons publish --dry-run`.
 - Rehearsing the whole pipeline is still worth doing, with a scratch key in a scratch store made by `commons init`. What must never happen is the hub's real key signing anywhere but the hub's real store.
 - Never `git reset`, `git checkout --` or delete statement files to undo a signing run, and never restore `statements/` from a backup and continue. Correct forward with a new edition.
+- `commons` does not stop you. Checked on `9acf988`: after a `git reset --hard` removes signed statements, `commons fsck` reports a clean store and the next `commons publish` signs different statements at the same sequence numbers, with exit 0 and no warning ([research-commons#340](https://github.com/research-common/research-commons/issues/340)). The removed statements also stay in the clone's reflog, so a later push of the wrong ref would publish them.
 - One writer per key at a time. Two agents, or two terminals, signing with the same key in different clones is the same mistake.
 - If a signing run stops, run the generated script again. It skips what the store already holds.
 
