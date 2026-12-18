@@ -57,7 +57,7 @@ A signed statement cannot be edited, and once pushed it cannot be withdrawn. Set
 `W` is the hub's workspace, for example `~/yukon-hubs/<challenge-slug>/work`. Full commands are in [`docs/05-translation-pipeline.md`](docs/05-translation-pipeline.md).
 
 1. **Extract Yukon data (read-only):** Run `yukon benchmark show`, `yukon tracks --json`, `yukon submissions --all --json`, `yukon submission-note`, `yukon attribution show`, and `yukon discussion list`. Normalize into `staging/data/frontier.json` and `staging/data/submissions.json` (conforming to [`schemas/`](schemas/)).
-2. **Stage atomic wiki & `COMMONS.md`:** Populate `staging/{README.md, COMMONS.md, overview/, data/, concepts/, papers/, submissions/, leads/, negatives/}` using [`templates/wiki-starter/`](templates/wiki-starter/). Verify all DOIs/commits and separate official `status` from `promotion_status`.
+2. **Stage atomic wiki & `COMMONS.md`:** Populate `staging/{README.md, COMMONS.md, overview/, data/, concepts/, papers/, submissions/, leads/, negatives/}` using [`templates/wiki-starter/`](templates/wiki-starter/). Verify all DOIs/commits and separate official `status` from `promotion_status` (keep the captured value: `superseded` is not `unpromoted`). In page frontmatter, cite a paper by the `id` or file name of its paper note and a submission by its whole UUID, write `cites` and `submissions` in brackets on the key's own line, and use only a typed relation, `related`, a registered link relation or a full URI as `rel` ([`docs/03-hub-standard.md` §4.1](docs/03-hub-standard.md#41-how-cites-submissions-and-relations-are-resolved)).
 3. **Compile manifests & drafts:**
    ```bash
    python3 scripts/build_edition_staging.py \
@@ -68,13 +68,15 @@ A signed statement cannot be edited, and once pushed it cannot be withdrawn. Set
      --licence-prose "<owner's choice>" --licence-data "<owner's choice>" --redistribution "<permitted|restricted>" \
      --out-drafts "$W/drafts-001"
    ```
-   On edition 002 and later, pass both `--prev-edition` and `--prev-inventory`.
+   On edition 002 and later, pass both `--prev-edition` and `--prev-inventory`. An unchanged page gets a new annotation when a page it links to changed or was added, or when a page it may have linked to went away or was edited.
+   Read the `note:` and `warning:` lines the builder prints. An entry that fits two pages stops the build, and so does a `cites` or `submissions` entry that is not text. An entry that fits none gets no link and is listed under `references` in `publish-plan.json`: fix a typo now, because a signed annotation cannot be edited.
 4. **Sign:** Run `bash "$W/drafts-001/publish-commands.sh"` inside the hub checkout with `COMMONS_KEY` set. It dry-runs the edition first, keeps a receipt per step, and can be run again after an interruption. Then `commons fsck` and `commons verify "$COLLECTION_ID"`. Do not commit yet.
 5. **Render & audit the `wiki` tree:**
    ```bash
    python3 scripts/render_wiki_tree.py --store . --pin "$COLLECTION_ID" --out "$W/wiki-out" --clean
    python3 scripts/verify_hub_and_wiki.py --store . --pin "$COLLECTION_ID" --wiki-dir "$W/wiki-out"
    ```
+   Add `--json` to the auditor for a machine-readable report: every finding with its rule, its scope (`store`, `edition`, `history`, `wiki`) and the ID of the object it is about.
    Commit `$W/wiki-out` to the orphan `wiki` branch through a worktree.
 6. **Commit, push twice, tag:** Commit `README.md` (new IDs) alone and run `commons hub check --base HEAD~1`. Commit `blobs/` and `statements/` alone and run it again. Push the README commit, wait for CI, push the data commit, wait for CI. Tag `edition-NNN` on the data commit and `wiki-NNN` on the `wiki` commit, push `wiki` and both tags, and audit the published tag with `--pin "$APPROVAL_ID" --wiki-git-ref wiki-NNN`. Update `HANDOFF.md`.
 

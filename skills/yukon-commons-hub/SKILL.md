@@ -45,7 +45,7 @@ A signed statement cannot be edited, and once pushed it cannot be withdrawn. Sto
    - Always pass `--licence` and `--availability` with the terms the owner confirmed (R6/R7). A later `authored` statement for the same file replaces the earlier one whole: repeat every field.
    - Never attach `authored.provenance` to non-executable prose (`commons verify` exits `3`, `#322`).
    - Normalized multi-query Yukon CLI extracts are `authored` (`type: "dataset"`, `replication: "protocol"`, `shelf_life_days: 7` while open), not `observed/exact-bytes` (R1).
-   - Serialize any metric, cycle ceiling, or rational value exceeding `2^53 - 1` (`9007199254740991`) as an **exact decimal string**. Keep Yukon `status` separate from `promotion_status`.
+   - Serialize any metric, cycle ceiling, or rational value exceeding `2^53 - 1` (`9007199254740991`) as an **exact decimal string**. Keep Yukon `status` separate from `promotion_status`, and keep the promotion value that was captured: `superseded` is its own value, not `unpromoted`.
    - Mint JSON-LD `@id`s as `urn:rc:sha256:<hex>` — never hardcode mutable `github.com/.../blob/wiki` URLs.
    - One edition statement may not exceed 65,536 signed bytes: `521 + digits(seq) + Σ(96 + len(role))` per file, about 600 files. The builder refuses an edition that cannot fit; `commons publish --dry-run --json` prints the exact `signed_bytes`.
 5. **Naming, Branches, Control Plane & Tags:**
@@ -92,12 +92,20 @@ title: "Page Title"
 role: concept
 status: verified          # verified | active-lead | proof-obligation | refuted-negative | unaccepted-lead | meta
 cites: [CiteKey2026]
-submissions: [full-or-8char-uuid]
+submissions: [whole-submission-uuid]
 relations:
   - { rel: bounds, target: overview/00-contract-and-thresholds.md }
 ---
 ```
 Typed relation namespace: `https://w3id.org/research-commons/yukon/rel/{cites,derives-from,implements,bounds,extends,refutes,motivates}`.
+
+How the builder reads these ([`docs/03-hub-standard.md` §4.1](https://github.com/brandon-eigenlabs/yukon-hub-guide/blob/main/docs/03-hub-standard.md#41-how-cites-submissions-and-relations-are-resolved) in `yukon-hub-guide`):
+- `cites` resolves only to a paper note (a page under `papers/`, or one with `role: paper-note`), by its `id` or file name. A concept with the same `id` is never the target.
+- `submissions` resolves only to a case study (a page under `submissions/`, or one with `role: submission-note`). Cite the whole UUID. It resolves to the case study whose `id` or file name is that UUID, or to one named by the beginning of it (six characters or more) that has no whole UUID of its own. If both exist the build stops: give the second its own whole UUID as `id:`. If two submissions share their first eight characters, name their case studies by a longer beginning of the UUID, declare the whole UUID as `id:`, and cite the whole UUID.
+- Write `cites` and `submissions` in brackets on the key's own line, as in `cites: [cryptoeprint:2025/055]`. An entry with a colon written one item to a line is read as a mapping, and the build stops.
+- `rel` is a typed relation, `related`, another name in the IANA Link Relations registry, or a full `http(s)` or `urn` URI. Any other word (`depends_on`, `see-also`) stops the build.
+- `target` is a staged path, the `id` or file name of exactly one staged file, or an `http(s)` URL. Percent-encode a URL that has a space of any kind.
+- An entry that fits two files stops the build. An entry that fits none is kept under a logical ID in the graph, gets no `describes` link, and is reported: read the builder's `note:` and `warning:` lines and the `references` list in `publish-plan.json` before signing.
 
 ## 6-Step Workflow
 
@@ -119,7 +127,8 @@ Typed relation namespace: `https://w3id.org/research-commons/yukon/rel/{cites,de
      --licence-prose "<owner's choice>" --licence-data "<owner's choice>" \
      --redistribution "<permitted|restricted>" \
      --out-drafts "$W/drafts-001"
-   # edition-002+: pass BOTH --prev-edition and --prev-inventory (reuses unchanged blobs, sets --supersedes)
+   # edition-002+: pass BOTH --prev-edition and --prev-inventory (reuses unchanged blobs, sets --supersedes,
+   # and drafts a new annotation for an unchanged page whose links moved or may have moved)
    COMMONS_KEY=~/.commons-keys/<slug>-hub.key bash "$W/drafts-001/publish-commands.sh"   # safe to run again
    commons fsck
    commons verify "$COLLECTION_ID" --json > "$W/drafts-001/collection-report.json"        # exit 0 required
@@ -132,6 +141,7 @@ Typed relation namespace: `https://w3id.org/research-commons/yukon/rel/{cites,de
    python3 "$G/scripts/render_wiki_tree.py" --store . --pin "$COLLECTION_ID" --out "$W/wiki-out" --clean
    python3 "$G/scripts/verify_hub_and_wiki.py" --store . --pin "$COLLECTION_ID" --wiki-dir "$W/wiki-out"
    ```
+   Add `--json` to the auditor for a machine-readable report: every finding with its rule, scope (`store`, `edition`, `history`, `wiki`) and object ID, and counts by scope and by rule.
    Commit `$W/wiki-out` to the orphan `wiki` branch through a worktree (`git worktree add --orphan -b wiki ../wiki` the first time).
 6. **Commit, push in two pushes, tag:**
    ```bash
