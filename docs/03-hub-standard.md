@@ -207,6 +207,7 @@ signed bytes = 521 + digits(seq) + Σ over content members of (96 + len(role))
 
 - `build_edition_staging.py` estimates the size, writes it to `publish-plan.json`, and refuses to generate an edition that cannot fit.
 - `commons publish --draft edition.json --dry-run --json` prints the exact `signed_bytes` and `signed_bytes_limit`. The generated publish script runs it before signing anything. On a statement that is too large, `commons` refuses with `size_bytes`, `limit_bytes` and `excess_bytes`.
+- Both checks keep 16 bytes clear of the limit. They run before the edition statement has its real sequence number, which comes after every other statement of the edition and may have one more digit.
 - A member's role is counted in every edition. Shorter roles buy room, but changing a role changes how readers find files, so do not rename roles to save bytes.
 
 When a library approaches the limit, the options are a design decision for the hub owner, and upstream has not chosen a recommended one ([`#333`](https://github.com/research-common/research-commons/issues/333)): retire pages that are superseded, merge very small pages, or split the library into more than one collection, each with its own inventory. A split changes what readers verify, so raise it with the owner well before the edition that needs it.

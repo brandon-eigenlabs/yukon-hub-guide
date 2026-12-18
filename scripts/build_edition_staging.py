@@ -78,6 +78,9 @@ GENERATED_PATHS = ("inventory.json", "data/semantic-graph.jsonld")
 EDITION_BASE_BYTES = 521
 CONTENT_MEMBER_BYTES = 96
 SIGNED_STRING_LIMIT = 65536
+# The estimate and the dry run are both taken before the edition statement gets its real
+# sequence number, which can have more digits, so neither is trusted this close to the limit.
+SIZE_MARGIN_BYTES = 16
 
 
 def estimate_edition_bytes(members: list[dict[str, Any]]) -> int:
@@ -608,7 +611,14 @@ def generate_publish_script(
         'if ! receipt_holds "$RECEIPTS/edition.json"; then',
         '  "$COMMONS" publish --key "$COMMONS_KEY" ${ACTOR_ARGS[@]+"${ACTOR_ARGS[@]}"} \\',
         '    --draft "$DRAFTS/edition.json" --dry-run --json > "$RECEIPTS/preflight-edition.json"',
-        '  echo "preflight ok: the edition statement fits"',
+        "  PRE_BYTES=$(grep -o '\"signed_bytes\":[0-9]*' \"$RECEIPTS/preflight-edition.json\" | head -1 | cut -d: -f2)",
+        "  PRE_LIMIT=$(grep -o '\"signed_bytes_limit\":[0-9]*' \"$RECEIPTS/preflight-edition.json\" | head -1 | cut -d: -f2)",
+        f'  if [ -n "$PRE_BYTES" ] && [ -n "$PRE_LIMIT" ] && [ $((PRE_BYTES + {SIZE_MARGIN_BYTES})) -gt "$PRE_LIMIT" ]; then',
+        '    echo "error: the edition statement would be $PRE_BYTES of $PRE_LIMIT signed bytes. It is signed later, at a" >&2',
+        '    echo "higher sequence number, and can be a few bytes larger: too close to the limit to start signing." >&2',
+        "    exit 1",
+        "  fi",
+        '  echo "preflight ok: the edition statement is ${PRE_BYTES:-an unreported number} of ${PRE_LIMIT:-65536} signed bytes"',
         "fi",
         "",
     ]
@@ -865,11 +875,12 @@ def main(argv: list[str] | None = None) -> int:
     }
 
     estimated_bytes = estimate_edition_bytes(all_members)
-    if estimated_bytes > SIGNED_STRING_LIMIT:
+    if estimated_bytes + SIZE_MARGIN_BYTES > SIGNED_STRING_LIMIT:
         print(
-            f"error: the edition statement would be at least {estimated_bytes} bytes with {len(all_members)} members; "
-            f"the limit is {SIGNED_STRING_LIMIT} (research-commons#333). Remove members or shorten role names "
-            "(each content member costs 96 bytes plus its role).",
+            f"error: the edition statement would be at least {estimated_bytes} bytes with {len(all_members)} members. "
+            f"The limit is {SIGNED_STRING_LIMIT} (research-commons#333) and this script keeps {SIZE_MARGIN_BYTES} bytes "
+            "clear of it, because the statement's real sequence number can add digits. Each content member costs "
+            "96 bytes plus its role: retire or merge members, or split the library (docs/03-hub-standard.md, 5.2).",
             file=sys.stderr,
         )
         return 1
