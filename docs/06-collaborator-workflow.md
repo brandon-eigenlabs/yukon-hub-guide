@@ -315,7 +315,7 @@ commons publish --key "$COMMONS_KEY" --draft ~/yukon-work/contrib/refutes.json -
    ```bash
    git push -u origin contrib/<short-topic>
    ```
-   *(Do not use `commons push`: it refuses unanchored `authored` statements, and Yukon hubs do not stamp OpenTimestamps anchors.)*
+   *(Do not use `commons push`: it refuses an `authored` statement without provenance unless an `anchors` statement by the same signer covers it, and a hub's anchors never cover your statements. You need no anchor: the hub's check does not require one ([`03-hub-standard.md` §7.4](03-hub-standard.md#74-timestamp-anchors)).)*
 4. **Open a Pull Request** against `upstream/next` using the hub's PR template (`Data surface only`), naming the suggested wiki path (e.g., `negatives/<slug>.md`), the new blob digest (`sha256:...`), and any related Yukon submission UUIDs.
 
 > **Why local `commons hub check` matters:** On public repositories GitHub does not automatically start `pull_request_target` workflows by default. Running `commons hub check --base upstream/next` yourself catches policy, size, and log-continuity errors before the maintainer reviews your PR.

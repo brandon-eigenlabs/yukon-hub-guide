@@ -281,6 +281,8 @@ WIKI_COMMIT=$(git -C ../wiki rev-parse HEAD)
 
 ## Step 6 — Commit, Push in Two Pushes, and Tag
 
+**If the hub stamps timestamp anchors** ([`03-hub-standard.md` §7.4](03-hub-standard.md#74-timestamp-anchors)), stamp now, before the commits: the stamp then covers the edition just signed, and its `anchors` statement and proof blob go in the data commit. The upgrade follows hours later, in a second sitting.
+
 The hub's check judges **a push as one change**. A push that carries data files and a control-plane file is refused, even when they are in separate commits: `README.md` is reported `refused`, reason `outside the data surface`, and the run fails. So the README commit and the data commit go up in **two pushes**.
 
 Commit the README first, then the data, so that the data commit is the branch head and the tag on it shows a README that describes the same edition:
@@ -326,7 +328,7 @@ wait_for_check "$(git rev-parse HEAD)"
 
 Between the two pushes the README names an edition the branch does not hold yet. That lasts as long as one CI run. The other order leaves the README at every `edition-NNN` tag describing the previous edition for good.
 
-Use plain `git push`. `commons push` refuses to send an `authored` statement without provenance that no timestamp anchor covers, unless you pass `--anchor-policy none`, and no Yukon hub stamps anchors today (see [`03-hub-standard.md` §7.4](03-hub-standard.md#74-timestamp-anchors)).
+Use plain `git push`. `commons push` refuses to send an `authored` statement without provenance that no timestamp anchor covers, unless you pass `--anchor-policy none` (see [`03-hub-standard.md` §7.4](03-hub-standard.md#74-timestamp-anchors)).
 
 Create the paired annotated tags (`edition-001` on `STORE_DATA_COMMIT` and `wiki-001` on `WIKI_COMMIT`) and push them with the `wiki` branch:
 

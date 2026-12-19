@@ -61,7 +61,7 @@ A signed statement cannot be edited, and once pushed it cannot be withdrawn. Sto
    - **The push check is the only automatic gate.** GitHub does not start `pull_request_target` on public repositories by default, so check a pull request by hand with `commons hub check --base origin/<store-branch>`. Never change the trigger to `pull_request`.
    - Orphan **`wiki`** branch: 100% byte-identical projection of `inventory.json` + all listed members. A generated reader site goes on `gh-pages` (tag `reader-NNN`), never on `wiki`.
    - **Paired Annotated Tags:** Tag every edition `edition-NNN` (store data commit) and `wiki-NNN` (`wiki` commit) with the tag stanza (`Collection`, `Edition`, `Approval`, `Inventory`, `Store`, `Reader`): key, one space, value, no colon. Tags are locators, not evidence.
-   - Use plain `git push`. `commons push` refuses `authored` statements that no timestamp anchor covers, and Yukon hubs do not stamp anchors.
+   - Use plain `git push`. `commons push` refuses `authored` statements that no timestamp anchor covers. Not stamping is the default, and stamping is the owner's decision. A hub that stamps does it after the edition is signed, upgrades hours later, and uses one list of calendar URLs for both commands: `anchor upgrade` asks only calendars whose URL, as written in the pending attestation, is in its list ([`docs/03-hub-standard.md` §7.4](https://github.com/brandon-eigenlabs/yukon-hub-guide/blob/main/docs/03-hub-standard.md#74-timestamp-anchors)).
 
 ## Canonical `wiki` Tree & Controlled `member.role` Vocabulary
 
