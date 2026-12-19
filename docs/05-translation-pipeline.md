@@ -85,8 +85,8 @@ Populate `staging/` using the canonical layout from [`03-hub-standard.md`](03-hu
    - Write concrete negative results (`negatives/<slug>.md`) for measured dead ends and impossibility counterexamples.
    - Write structured `staging/data/leads.json` alongside `leads/<slug>.md`.
 3. **Integration Contract (`staging/COMMONS.md`) & Wiki Front Door (`staging/README.md`):**
-   - Fill out [`templates/wiki-starter/COMMONS.md.tmpl`](../templates/wiki-starter/COMMONS.md.tmpl) completely (R1–R14 self-review, evidence boundaries, holdbacks, R13 recovery rule).
-   - Write `staging/README.md` with a 3-line headline hook, snapshot counts, and links to `overview/`, `concepts/`, `papers/`, `submissions/`, `leads/`, `negatives/`, `data/`, and `COMMONS.md`.
+   - Fill out [`templates/wiki-starter/COMMONS.md.tmpl`](../templates/wiki-starter/COMMONS.md.tmpl) completely (R1–R14 self-review, evidence boundaries, holdbacks, R13 recovery rule), including its **Cite this hub** block: this edition's number, the one you pass as `--tag` in Step 4, and the collection ID, which edition 001 gets in Step 3. If `COMMONS.md` would not otherwise change in every edition, move the block to `staging/README.md`. Check the block before you build ([`03-hub-standard.md` §4.2](03-hub-standard.md#42-the-cite-this-hub-block)).
+   - Write `staging/README.md` with a 3-line headline hook, snapshot counts, links to `overview/`, `concepts/`, `papers/`, `submissions/`, `leads/`, `negatives/`, `data/` and `COMMONS.md`, and either the **Cite this hub** block or a link to it (`[Cite this hub](COMMONS.md#cite-this-hub)`).
 
 **Budget the edition before you write hundreds of pages.** Every file is one member of the edition statement, and that statement may not exceed 65,536 signed bytes. For a bare-key hub the size is 521 bytes, plus one byte per digit of the key's sequence number, plus 96 bytes and the role's length for each file. That is about 585 files under the role `submission-note` and about 600 with the usual mix of roles. See [`03-hub-standard.md` §5.2](03-hub-standard.md#52-the-size-of-an-edition) for what to do when a library approaches it.
 
@@ -286,7 +286,7 @@ The hub's check judges **a push as one change**. A push that carries data files 
 Commit the README first, then the data, so that the data commit is the branch head and the tag on it shows a README that describes the same edition:
 
 ```bash
-# 1. Control-plane commit: README.md with the new edition's IDs and counts.
+# 1. Control-plane commit: README.md with the new edition's IDs and counts (and its Cite this hub copy, if any).
 git add README.md
 git commit -m "docs: point README to edition 001"
 commons hub check --base HEAD~1     # exit 0; README.md is `not applied`, labelled
@@ -365,7 +365,7 @@ Update `work/HANDOFF.md`: the edition's IDs, both commits, what was pushed, and 
 
 When the Yukon frontier advances or new papers/leads are added:
 
-1. Extract fresh `data/frontier.json` / `data/submissions.json` and update only the affected Markdown pages in `staging/`.
+1. Extract fresh `data/frontier.json` / `data/submissions.json` and update only the affected Markdown pages in `staging/`. Put the new edition's number in the **Cite this hub** block (`staging/COMMONS.md` or `staging/README.md`) and check it before you build.
 2. Save the previous edition's `inventory.json` (from the store, by its digest) and pass both `--prev-edition "${PREV_EDITION_ID}"` and `--prev-inventory /path/to/prev-inventory.json` to `build_edition_staging.py`, with a new `--out-drafts ../work/drafts-002`. The script refuses `--prev-inventory` without `--prev-edition`, because the new edition would then name the collection genesis as its predecessor. `--prev-edition` without `--prev-inventory` publishes every file again and supersedes none, and the builder prints a `warning:` that says so.
    - Unchanged files keep their exact `sha256` digest and are **skipped** in `publish-commands.sh` (no duplicate `authored` statements).
    - Modified paths automatically emit `--supersedes sha256:<old-digest>`.

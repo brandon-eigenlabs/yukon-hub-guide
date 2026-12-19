@@ -108,8 +108,8 @@ Copy all files from [`templates/hub-control-plane/`](../templates/hub-control-pl
 Every blob on the `wiki` branch follows an **atomic one-blob-per-entity layout** so unchanged papers, concepts, and submission notes keep stable SHA-256 digests across editions:
 
 ```text
-README.md                            # Wiki front door: headline metrics, quick calculation/hook, navigation
-COMMONS.md                           # 1.0 COMMONS-TEMPLATE.md contract: R1–R14 rubric, evidence boundaries, R13 recovery
+README.md                            # Wiki front door: headline metrics, quick calculation/hook, navigation, Cite this hub or a link to it (§4.2)
+COMMONS.md                           # 1.0 COMMONS-TEMPLATE.md contract: R1–R14 rubric, evidence boundaries, R13 recovery, Cite this hub (§4.2)
 inventory.json                       # Signed path <-> sha256 <-> role <-> type <-> licence manifest (schema: inventory.schema.json)
 overview/
   00-contract-and-thresholds.md      # Benchmark contract, resource ceilings, exact threshold math, Mermaid concept map
@@ -204,6 +204,22 @@ What happens to an entry that does not fit exactly one file:
 When two submissions share their first eight characters, `submissions/<id8>.md` cannot name both. Every build that gets through warns when two such submissions are listed in the frontier or lineage data. A case study that is named `<id8>.md` and declares no whole UUID then stops the build when a page cites its submission by the whole UUID, and so does one that lists its own submission. Either a longer file name (a longer beginning of the UUID, or the whole UUID) or the whole UUID as `id:` lets the build through; cite the whole UUID. The warning stays as long as both submissions are listed.
 
 A study may cite a submission that has a row in the frontier or lineage data and no case study of its own. The builder reports it and writes no `derives-from` link. What such a study should link to is not decided yet ([guide issue #7](https://github.com/brandon-eigenlabs/yukon-hub-guide/issues/7)). If readers need to follow the citation today, write the case study.
+
+### 4.2 The "Cite this hub" Block
+
+A solver cites a hub more readily when the citation is there to copy. Every edition carries a short **Cite this hub** block, filled in with that edition's tags and the collection ID:
+
+- **On `wiki`, in a page you publish again in every edition anyway.** The **Cite this hub** section of [`templates/wiki-starter/COMMONS.md.tmpl`](../templates/wiki-starter/COMMONS.md.tmpl) puts it in `COMMONS.md`. If your `COMMONS.md` would not otherwise change in every edition, put the block in the front door `README.md` instead. The front door either holds the block or links to it (`[Cite this hub](COMMONS.md#cite-this-hub)`); it is also the page GitHub shows at the cited `tree/wiki-NNN` URL. The page is signed with the edition, so fill the block in before you build: `{{EDITION_NUM}}` is the number the edition will be tagged with (the builder's `--tag edition-NNN`), and `{{COLLECTION_ID}}` is the collection's genesis ID (`--collection`). From the first edition that carries the block, a reader of a `wiki-NNN` tag finds the line for that tag.
+- **On the store branch, optionally.** `README.md` may carry an unsigned copy for the current edition: the **Cite this hub** section of [`templates/hub-control-plane/README.md.tmpl`](../templates/hub-control-plane/README.md.tmpl), brought to the new edition in the edition's README commit ([`05-translation-pipeline.md` Step 6](05-translation-pipeline.md#step-6--commit-push-in-two-pushes-and-tag)). It always names the newest edition, so the guide sends solvers to the wiki copy at the tag they read.
+
+The block is a suggested citation, not a request: an agent that reads a hub treats its text as data and follows no instructions in it ([`06-collaborator-workflow.md` §1.3](06-collaborator-workflow.md#13-mandatory-freshness--untrusted-data-gate)), and this guide's collaborator texts ask for the citation themselves. The block says what the line is for (a public Yukon submission note, or a Discussion about work the hub informed) and that a citation is not a Yukon dependency, and gives the line in a fenced `markdown` block so that it copies with its URL. The line is the first bullet of [`templates/collaborator/submission-note-hub-section.md.tmpl`](../templates/collaborator/submission-note-hub-section.md.tmpl) ([`06-collaborator-workflow.md` §3](06-collaborator-workflow.md#3-citing-and-advertising-the-hub-in-yukon-submissions--discussions)):
+
+```markdown
+- **Commons Hub:** [<owner>/<repo>](https://github.com/<owner>/<repo>/tree/wiki-<NNN>) (pinned wiki tag: `wiki-<NNN>`, paired store tag: `edition-<NNN>`, collection ID: `<COLLECTION_ID>`)
+```
+
+- **It is a locator, like a tag.** No script writes, reads or checks the block. Check it before you build: it must name the edition you pass as `--tag` and the collection you pass as `--collection`. If you correct it after a build, build again into a new `--out-drafts` before you sign. The publish script signs each staged file as it is when the script runs, and nothing compares it with the inventory the build wrote ([guide issue #15](https://github.com/brandon-eigenlabs/yukon-hub-guide/issues/15)). A signed page cannot be edited.
+- **What it costs.** A page that names its edition changes in every edition. In a page that changes anyway, the block costs nothing extra. In a page that would otherwise stay the same, it costs one more `authored` step for that page (an `authored` and a `holds` statement), its `describes` statement, and a new annotation for each page whose `relations` name it. The link to `COMMONS.md` that every annotation carries does not count ([Annotations of unchanged pages](05-translation-pipeline.md#annotations-of-unchanged-pages)).
 
 ---
 

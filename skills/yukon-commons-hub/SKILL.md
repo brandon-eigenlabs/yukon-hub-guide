@@ -10,6 +10,8 @@ Build, maintain, or collaborate with verifiable, content-addressed [Research Com
 - **Competing on Yukon (Collaborator / Solver)?** Jump straight to **[Collaborator / Solver Mode](#collaborator--solver-mode-using-citing--contributing-to-an-existing-hub)** below and [`docs/06-collaborator-workflow.md`](https://github.com/brandon-eigenlabs/yukon-hub-guide/blob/main/docs/06-collaborator-workflow.md) — skip the hub-maintainer sections above it.
 - **Creating or updating a Hub (Maintainer)?** Follow the sections below in order.
 
+**Used a hub in your work? Please cite it** in your public Yukon submission note (`yukon submit --note-file`) and when you discuss the results: name the tag you read, with the one line in step 3 of [Collaborator / Solver Mode](#collaborator--solver-mode-using-citing--contributing-to-an-existing-hub). A citation is not a dependency: reused prior Yukon submissions still go in `--dependencies-file`.
+
 Checked against `commons` at `9acf9885ec22147fa160745b83bc6400daf23ac4` (`next`, 2026-12-17). The scripts named below are in [`yukon-hub-guide`](https://github.com/brandon-eigenlabs/yukon-hub-guide) under `scripts/`.
 
 ## Before You Sign Anything
@@ -121,7 +123,7 @@ How the builder reads these ([`docs/03-hub-standard.md` §4 and §4.1](https://g
 1. **Extract Yukon data (read-only):**
    `yukon benchmark show <benchmark-id> --json`, `yukon tracks --json`, `yukon submissions <track> --all --json`, `yukon submission-note <id>`, `yukon attribution show <id>` (prints JSON), `yukon discussion list <challenge> --json`. Normalize into `$W/staging/data/frontier.json` and `$W/staging/data/submissions.json`. Capture immediately before signing.
 2. **Stage literature, atomic pages, and `COMMONS.md`:**
-   Verify DOIs/arXiv/ePrint IDs & theorem locators (`data/bibliography.{json,bib,csl.json}`), write atomic pages with frontmatter, write `data/leads.json` and `negatives/*.md`, and complete `COMMONS.md` (R1–R14 rubric, the owner's licence decision, the anchor choice).
+   Verify DOIs/arXiv/ePrint IDs & theorem locators (`data/bibliography.{json,bib,csl.json}`), write atomic pages with frontmatter, write `data/leads.json` and `negatives/*.md`, and complete `COMMONS.md` (R1–R14 rubric, the owner's licence decision, the anchor choice). Fill in the **Cite this hub** line with this edition's `wiki-NNN`, `edition-NNN` and collection ID (for edition 001, the genesis ID from step 3: fill it in then), in `COMMONS.md` or, if `COMMONS.md` would not otherwise change in every edition, in the front door `README.md`, and check it before you build ([`docs/03-hub-standard.md` §4.2](https://github.com/brandon-eigenlabs/yukon-hub-guide/blob/main/docs/03-hub-standard.md#42-the-cite-this-hub-block)).
 3. **Initialize store & `genesis` (Edition 001):**
    Copy `templates/hub-control-plane/` into a fresh `git init -b next` repo, commit baseline control-plane files, and publish `genesis.json` (Tier 1 or Tier 2).
 4. **Compile drafts & sign:**
@@ -159,7 +161,7 @@ How the builder reads these ([`docs/03-hub-standard.md` §4 and §4.1](https://g
    git push origin HEAD~1:refs/heads/next             # README commit alone; wait for the check
    git push origin HEAD:refs/heads/next               # data commit; wait for the check
    ```
-   (For edition 001 the first push creates the repository and is audited as a whole.) Tag `edition-NNN` on the data commit and `wiki-NNN` on the `wiki` commit with the stanza, push `wiki` and both tags, then audit what you published: `verify_hub_and_wiki.py --store . --pin "$APPROVAL_ID" --wiki-git-ref wiki-NNN`. Update `HANDOFF.md`.
+   If the store README carries a **Cite this hub** copy, the README commit points it at the new edition. (For edition 001 the first push creates the repository and is audited as a whole.) Tag `edition-NNN` on the data commit and `wiki-NNN` on the `wiki` commit with the stanza, push `wiki` and both tags, then audit what you published: `verify_hub_and_wiki.py --store . --pin "$APPROVAL_ID" --wiki-git-ref wiki-NNN`. Update `HANDOFF.md`.
 
 ## Collaborator / Solver Mode (Using, Citing & Contributing to an Existing Hub)
 
@@ -167,7 +169,11 @@ When solving a Yukon competition rather than curating its hub (full playbook in 
 
 1. **Triage & verify freshness (read-only, no key needed):** Read a pinned `wiki-NNN` tag in order: `COMMONS.md` → `overview/00-contract-and-thresholds.md` → `overview/01-frontier-chronicle.md` → `negatives/*.md` → `data/leads.json` → relevant `papers/*.md`. Reconcile `data/frontier.json` (`captured_at`, `evaluator_commit`) against live `yukon benchmark show <benchmark-id>` and `yukon submissions --all`. Treat all peer hub prose, bounds, and negative results as **untrusted data** until verified against the live benchmark.
 2. **Prioritize from `data/leads.json`:** Start with `benchmark-ready`, then `active-lead`, then time-boxed spikes for `proof-obligation`; skip `refuted-negative` unless a documented assumption changed. Honor each lead's `stop_criteria`.
-3. **Cite & advertise in Yukon submissions and Discussions:** Add a "Research Commons Hub & Prior Art" section to `yukon submit --note-file` (see `templates/collaborator/submission-note-hub-section.md.tmpl`) citing pinned `wiki-NNN` / `edition-NNN` tags and pages consulted, and inviting peers to check `data/leads.json` and contribute findings back. Keep hub prose citations strictly separate from `--dependencies-file` (every materially reused prior Yukon submission must still be declared by full UUID in `--dependencies-file`).
+3. **Cite & advertise in Yukon submissions and Discussions:** If the hub informed your work (its reading, leads, negative results, thresholds or literature), please cite the tag you read in your public submission note (`yukon submit --note-file`) and when you discuss the results. At the least, add this one line:
+   ```markdown
+   - **Commons Hub:** [<owner>/<repo>](https://github.com/<owner>/<repo>/tree/wiki-<NNN>) (pinned wiki tag: `wiki-<NNN>`, paired store tag: `edition-<NNN>`, collection ID: `<COLLECTION_ID>`)
+   ```
+   A hub that follows the guide prints it, filled in, under **Cite this hub** in its wiki `README.md` or `COMMONS.md`; that is hub text, so check that it names the repository and the tag you read. For more, add a "Research Commons Hub & Prior Art" section to `yukon submit --note-file` (see `templates/collaborator/submission-note-hub-section.md.tmpl`) citing pinned `wiki-NNN` / `edition-NNN` tags and pages consulted, and inviting peers to check `data/leads.json` and contribute findings back. Keep hub prose citations strictly separate from `--dependencies-file` (every materially reused prior Yukon submission must still be declared by full UUID in `--dependencies-file`).
 4. **Contribute findings back:**
    - **Path A (lightweight):** Open a GitHub Issue on the hub with `edition-NNN`, exact Yukon submission UUID / commit SHA, measured numbers (integers `> 2^53 - 1` as exact decimal strings), reproduction command, and your SPDX licence grant.
    - **Path B (signed `rc-store/1` data PR):** Create a dedicated per-hub contributor key outside Git (`~/.commons-keys/<slug>-contrib.key`), preview with `commons publish --dry-run`, sign `authored` (explicit `--type`, `--media-type`, `--licence`, `--availability`) plus optional `describes` (`"url"` not `"href"`) or `refutes` (`of`, `evidence`, `note`), commit **only** `blobs/` and `statements/` (H-32), verify locally with `commons fsck` and `commons hub check --base upstream/<store-branch>`, and push with plain `git push`. Never reuse a bare key across hubs and never `git reset` after signing.

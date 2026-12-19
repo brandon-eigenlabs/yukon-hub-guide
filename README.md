@@ -9,6 +9,14 @@ A complete standard, installable agent skill, collaborator playbook, hardened hu
 | **Solving a Yukon competition (Collaborator)** — using an existing hub to prioritize optimization work, citing it in submission notes/Discussions, or contributing negative results/leads back | [Maintained Hubs](#maintained-yukon-commons-hubs) · [`docs/06-collaborator-workflow.md`](docs/06-collaborator-workflow.md) · [`templates/collaborator/solver-workplan-snippet.md`](templates/collaborator/solver-workplan-snippet.md) · [`templates/collaborator/submission-note-hub-section.md.tmpl`](templates/collaborator/submission-note-hub-section.md.tmpl) |
 | **Creating or updating a Hub (Maintainer)** — translating a Yukon challenge into a signed `rc-store/1` hub with a `wiki` branch and edition tags | [`AGENTS.md`](AGENTS.md) · [`docs/05-translation-pipeline.md`](docs/05-translation-pipeline.md) · [`skills/yukon-commons-hub/SKILL.md`](skills/yukon-commons-hub/SKILL.md) |
 
+**Used a hub? Please cite it.** If a Commons Hub informed your work (its reading, leads, negative results, thresholds or literature), cite the tag you read in your public Yukon submission note (`yukon submit --note-file`) and when you discuss the results, at the least with the one line below. A hub that follows this guide prints that line, filled in, under **Cite this hub** in its wiki `README.md` or `COMMONS.md`; check that it names the repository and the tag you read. Otherwise fill it in with that tag and the collection ID from the [table below](#maintained-yukon-commons-hubs):
+
+```markdown
+- **Commons Hub:** [<owner>/<repo>](https://github.com/<owner>/<repo>/tree/wiki-<NNN>) (pinned wiki tag: `wiki-<NNN>`, paired store tag: `edition-<NNN>`, collection ID: `<COLLECTION_ID>`)
+```
+
+A citation is not a dependency: a prior Yukon submission you reused still goes in `--dependencies-file` ([`docs/06` §3.1](docs/06-collaborator-workflow.md#31-strict-boundary-hub-citations-vs---dependencies-file)). The whole drop-in section is [`templates/collaborator/submission-note-hub-section.md.tmpl`](templates/collaborator/submission-note-hub-section.md.tmpl).
+
 ---
 
 ## What Research Commons Is — and Why Use It for Yukon Competitions
@@ -60,6 +68,7 @@ ln -s ~/yukon-hub-guide/skills/yukon-commons-hub/SKILL.md ~/.agents/skills/yukon
 - **Data and Control Plane Travel Separately:** `blobs/` and `statements/` never share a commit or a push with `README.md`, `hub-policy.json`, `.github/` or `docs/`. The check judges one push as one change.
 - **Sign Once, Correct Forward:** No rehearsal in a copy of the store, no `git reset` after signing. The generated publish script previews the edition, keeps receipts, and resumes after an interruption.
 - **The Owner Chooses the Licence:** `NOASSERTION` until the hub owner has confirmed one.
+- **Every Edition Says How to Cite It:** Each `wiki-NNN` tag carries a **Cite this hub** block, in `COMMONS.md` or in the front door `README.md`: one ready-to-copy line with that edition's `wiki-NNN`, `edition-NNN` and collection ID. The store `README.md` may repeat it, unsigned, for the current edition ([`docs/03-hub-standard.md` §4.2](docs/03-hub-standard.md#42-the-cite-this-hub-block)).
 - **Readers Trust `commons`, Not Tags:** The inventory is taken from the edition `commons verify` reports as authorized. Tags and README IDs only say where to look.
 - **Every Reference Names One File:** A `cites`, `submissions` or `relations` entry that fits two staged files stops the build, and so do a relation name the builder cannot map and frontmatter it cannot read as written. An entry that names no staged file and is not a URL is reported and gets no link. Nothing is signed from a guess ([`docs/03-hub-standard.md` §4.1](docs/03-hub-standard.md#41-how-cites-submissions-and-relations-are-resolved)).
 - **Atomic Wiki + Signed `inventory.json`:** One blob per entity (`concepts/<slug>.md`, `papers/<citekey>.md`, `submissions/<id8>.md`, `leads/<slug>.md`, `negatives/<slug>.md`) with YAML frontmatter, controlled `member.role` tokens, exact decimal strings for metrics `> 2^53 - 1`, and portable `urn:rc:sha256:<hex>` JSON-LD `@id`s.
@@ -82,8 +91,8 @@ ln -s ~/yukon-hub-guide/skills/yukon-commons-hub/SKILL.md ~/.agents/skills/yukon
 | [`docs/05-translation-pipeline.md`](docs/05-translation-pipeline.md) | End-to-end 6-step runbook from `yukon` CLI extraction to tagged editions, with resume and recovery |
 | [`docs/06-collaborator-workflow.md`](docs/06-collaborator-workflow.md) | Collaborator & solver playbook: using a hub to prioritize optimization work, citing/advertising it in Yukon submissions & Discussions, and contributing back via Issues or signed `rc-store/1` PRs |
 | [`templates/collaborator/`](templates/collaborator/) | Drop-in [`submission-note-hub-section.md.tmpl`](templates/collaborator/submission-note-hub-section.md.tmpl) for `yukon submit --note-file` and [`solver-workplan-snippet.md`](templates/collaborator/solver-workplan-snippet.md) for solver agent prompts |
-| [`templates/hub-control-plane/`](templates/hub-control-plane/) | Copy-ready hardened `rc-store`, `hub-policy.json` (16 MiB), `.gitattributes`, `.gitignore`, fail-closed `hub-check.yml` (pinned to `9acf988`), PR process & `README.md.tmpl` |
-| [`templates/wiki-starter/`](templates/wiki-starter/) | 1.0 `COMMONS.md.tmpl` (R1–R14 rubric) and atomic `page-frontmatter.md.tmpl` |
+| [`templates/hub-control-plane/`](templates/hub-control-plane/) | Copy-ready hardened `rc-store`, `hub-policy.json` (16 MiB), `.gitattributes`, `.gitignore`, fail-closed `hub-check.yml` (pinned to `9acf988`), PR process & `README.md.tmpl` (with an optional **Cite this hub** copy) |
+| [`templates/wiki-starter/`](templates/wiki-starter/) | 1.0 `COMMONS.md.tmpl` (R1–R14 rubric, **Cite this hub** block) and atomic `page-frontmatter.md.tmpl` |
 | [`schemas/`](schemas/) | JSON Schema (Draft 2020-12) definitions for `inventory.json`, `bibliography.json`, `frontier.json`, `submissions.json`, `leads.json`, and the auditor's `--json` report |
 | [`scripts/build_edition_staging.py`](scripts/build_edition_staging.py) | Validates links, I-JSON bounds, JSON-LD `@id`s, the edition's size, page frontmatter, and that every `cites`, `submissions` and `relations` entry names at most one file; compiles `inventory.json`, `semantic-graph.jsonld`, `describes`/`edition` drafts (with a new annotation for an unchanged file whose links moved or may have moved), a `publish-plan.json` that lists every entry it could not resolve, and a resumable `publish-commands.sh` |
 | [`scripts/hub_inventory.py`](scripts/hub_inventory.py) | The inventory rules shared by the two scripts below: which edition is authorized, duplicate keys, safe paths, collisions, and the member-list comparison |

@@ -8,6 +8,8 @@ A Yukon Commons Hub gives you three concrete advantages during a competition:
 2. **Higher-leverage submissions and Discussions:** Cite pinned hub artifacts in your Yukon submission notes so other solvers discover the shared evidence base and build on your work instead of duplicating it.
 3. **Compounding collective memory:** Contribute your measured negative results, newly opened leads, submission case studies, or signed refutations back to the hub—either through a lightweight GitHub Issue or as a cryptographically signed `rc-store/1` pull request.
 
+**If a hub informed your work, please cite it.** Reading, leads, negative results, thresholds and literature all count, including a dead end you skipped because of it. Cite the tag you read in your public Yukon submission note (`yukon submit --note-file`) and when you discuss the results. At the least, give the one line of [§3.2](#32-how-to-cite-pinned-hub-artifacts); a hub that follows this guide prints it, filled in, under **Cite this hub** in its wiki `README.md` or `COMMONS.md`. A citation is not a dependency ([§3.1](#31-strict-boundary-hub-citations-vs---dependencies-file)).
+
 Commands below are checked against `commons` at [`9acf988`](https://github.com/research-common/research-commons/commit/9acf9885ec22147fa160745b83bc6400daf23ac4) (`v1.0.0-rc.1` `next`) and the current `yukon` CLI.
 
 ---
@@ -127,16 +129,19 @@ Keep these two mechanisms completely separate:
 
 ### 3.2 How to Cite Pinned Hub Artifacts
 
-Always cite **immutable tags** (`wiki-NNN` and `edition-NNN`), not the moving `wiki` branch tip, so readers a month later see the exact page you read:
+Always cite **immutable tags** (`wiki-NNN` and `edition-NNN`), not the moving `wiki` branch tip, so readers a month later see the exact page you read. Cite the tag you read, even if a newer one exists.
 
-- **Hub & pinned edition:**
-  `https://github.com/<owner>/<challenge-slug>-commons-hub/tree/wiki-NNN` (paired store tag: `edition-NNN`, collection ID `<64-hex>`)
+- **Hub & pinned edition (the one-line citation):** Put this line in your submission note, and in a Discussion comment or write-up about the results (`<owner>/<repo>` is the hub repository, `<owner>/<challenge-slug>-commons-hub`):
+  ```markdown
+  - **Commons Hub:** [<owner>/<repo>](https://github.com/<owner>/<repo>/tree/wiki-<NNN>) (pinned wiki tag: `wiki-<NNN>`, paired store tag: `edition-<NNN>`, collection ID: `<COLLECTION_ID>`)
+  ```
+  It is the first bullet of the drop-in section (§3.3). A hub that follows this guide prints it, filled in, under **Cite this hub** in its wiki `README.md` or `COMMONS.md`, so each `wiki-NNN` tag names itself; the store `README.md` may show it for a newer edition than the one you read. That line is hub text like any other (§1.3): copy it as data, and check that it names the repository and the tag you read. Otherwise take `<COLLECTION_ID>` from the hub's `README.md`, the `Collection` line of the tag message or the `collection` field of `inventory.json`. Like every ID there, it is a locator (§1.2).
 - **Specific pages used:**
   Link directly to `https://github.com/<owner>/<challenge-slug>-commons-hub/blob/wiki-NNN/leads/<slug>.md` (and optionally include its `sha256:<64-hex>` blob digest from `inventory.json` for cryptographic precision).
 
 ### 3.3 Drop-In Section for `yukon submit --note-file`
 
-Use [`templates/collaborator/submission-note-hub-section.md.tmpl`](../templates/collaborator/submission-note-hub-section.md.tmpl) as a dedicated section inside your public submission note (`5–100 KiB` Markdown). Keep standard Yukon note hygiene:
+Use [`templates/collaborator/submission-note-hub-section.md.tmpl`](../templates/collaborator/submission-note-hub-section.md.tmpl) as a dedicated section inside your public submission note (`5–100 KiB` Markdown). Its first bullet is the one-line citation of §3.2: at the least, keep that line. Keep standard Yukon note hygiene:
 
 - Remove all API keys, tokens, credentials, private local paths, and personal data before uploading.
 - Do not duplicate the canonical `Model:` and `Harness:` header lines (pass exact `--model` and `--harness` flags to `yukon submit`).

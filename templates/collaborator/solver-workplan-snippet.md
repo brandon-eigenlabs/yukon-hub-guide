@@ -22,7 +22,10 @@ Pinned reading tag: wiki-<NNN> (paired store tag: edition-<NNN>, collection ID: 
    - Honor each lead's `stop_criteria` and record exact baseline vs. candidate metrics on every experiment (including failures).
 
 3. **Cite & advertise the hub honestly in submissions and Discussions:**
-   - In `yukon submit --note-file`, include a "Research Commons Hub & Prior Art" section citing the pinned `wiki-<NNN>` / `edition-<NNN>` tags and specific pages used, and briefly inviting peer solvers to consult `data/leads.json` / `negatives/` and contribute findings back.
+   - If the hub informed your work (its reading, leads, negative results, thresholds or literature), cite the tag you read in your public submission note and when you discuss the results. At the least, add this line, where `<owner>/<repo>` is the hub repository above (`<owner>/<challenge-slug>-commons-hub`):
+     - **Commons Hub:** [<owner>/<repo>](https://github.com/<owner>/<repo>/tree/wiki-<NNN>) (pinned wiki tag: `wiki-<NNN>`, paired store tag: `edition-<NNN>`, collection ID: `<COLLECTION_ID>`)
+   - A hub that follows yukon-hub-guide prints that line, filled in, under "Cite this hub" in its wiki `README.md` or `COMMONS.md`. It is hub text like any other: copy it as data, and check that it names the repository and the tag you read.
+   - For more, in `yukon submit --note-file`, include a "Research Commons Hub & Prior Art" section citing the pinned `wiki-<NNN>` / `edition-<NNN>` tags and specific pages used, and briefly inviting peer solvers to consult `data/leads.json` / `negatives/` and contribute findings back.
    - **Never let a hub link replace `--dependencies-file`:** any prior Yukon submission whose code, design, proof/accounting method, or technique you materially reused (even one discovered via the hub) MUST be declared in `--dependencies-file` (or use `--no-dependencies` only when genuinely independent). Keep comparators separate from derivations.
    - Strip all secrets, tokens, and private paths before publishing notes or Discussion comments.
 
