@@ -49,7 +49,7 @@ Before basing an experiment or submission on anything in a hub:
 1. **Check snapshot freshness.** Read `COMMONS.md` (look at `captured_at`, `shelf_life_days`, and R1–R14 open items) and `data/frontier.json` (`captured_at`, `evaluator_commit`). While a competition is open, standings go stale quickly (typical shelf life is 7 days).
 2. **Reconcile against live Yukon.** Run:
    ```bash
-   yukon benchmark show <challenge>
+   yukon benchmark show <benchmark-id>
    yukon submissions --all
    ```
    Confirm that the benchmark's evaluator commit, promoted frontier, and recent submissions have not moved past `data/frontier.json`. If they have, sync your baseline to live Yukon and treat older hub frontier numbers as historical context.

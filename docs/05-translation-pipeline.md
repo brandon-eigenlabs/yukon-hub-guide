@@ -55,7 +55,7 @@ yukon submissions <setter>/<challenge> --all --json > raw/submissions.json
 
 # Milestone notes, dependency provenance, and research Discussions
 yukon submission-note <submission-id> > raw/note-<id8>.md
-yukon attribution show <submission-id> --json > raw/attr-<id8>.json
+yukon attribution show <submission-id> > raw/attr-<id8>.json   # prints JSON; --cursor <id> continues a page
 yukon discussion list <setter>/<challenge> --json > raw/discussions.json
 ```
 

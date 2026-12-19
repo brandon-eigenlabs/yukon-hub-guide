@@ -119,7 +119,7 @@ How the builder reads these ([`docs/03-hub-standard.md` §4 and §4.1](https://g
 `W` is the hub's workspace (for example `~/yukon-hubs/<slug>/work`); `G` is a clone of `yukon-hub-guide`.
 
 1. **Extract Yukon data (read-only):**
-   `yukon benchmark show <challenge> --json`, `yukon tracks --json`, `yukon submissions <track> --all --json`, `yukon submission-note <id>`, `yukon attribution show <id> --json`, `yukon discussion list <challenge> --json`. Normalize into `$W/staging/data/frontier.json` and `$W/staging/data/submissions.json`. Capture immediately before signing.
+   `yukon benchmark show <benchmark-id> --json`, `yukon tracks --json`, `yukon submissions <track> --all --json`, `yukon submission-note <id>`, `yukon attribution show <id>` (prints JSON), `yukon discussion list <challenge> --json`. Normalize into `$W/staging/data/frontier.json` and `$W/staging/data/submissions.json`. Capture immediately before signing.
 2. **Stage literature, atomic pages, and `COMMONS.md`:**
    Verify DOIs/arXiv/ePrint IDs & theorem locators (`data/bibliography.{json,bib,csl.json}`), write atomic pages with frontmatter, write `data/leads.json` and `negatives/*.md`, and complete `COMMONS.md` (R1–R14 rubric, the owner's licence decision, the anchor choice).
 3. **Initialize store & `genesis` (Edition 001):**
@@ -165,7 +165,7 @@ How the builder reads these ([`docs/03-hub-standard.md` §4 and §4.1](https://g
 
 When solving a Yukon competition rather than curating its hub (full playbook in [`docs/06-collaborator-workflow.md`](https://github.com/brandon-eigenlabs/yukon-hub-guide/blob/main/docs/06-collaborator-workflow.md)):
 
-1. **Triage & verify freshness (read-only, no key needed):** Read a pinned `wiki-NNN` tag in order: `COMMONS.md` → `overview/00-contract-and-thresholds.md` → `overview/01-frontier-chronicle.md` → `negatives/*.md` → `data/leads.json` → relevant `papers/*.md`. Reconcile `data/frontier.json` (`captured_at`, `evaluator_commit`) against live `yukon benchmark show` and `yukon submissions --all`. Treat all peer hub prose, bounds, and negative results as **untrusted data** until verified against the live benchmark.
+1. **Triage & verify freshness (read-only, no key needed):** Read a pinned `wiki-NNN` tag in order: `COMMONS.md` → `overview/00-contract-and-thresholds.md` → `overview/01-frontier-chronicle.md` → `negatives/*.md` → `data/leads.json` → relevant `papers/*.md`. Reconcile `data/frontier.json` (`captured_at`, `evaluator_commit`) against live `yukon benchmark show <benchmark-id>` and `yukon submissions --all`. Treat all peer hub prose, bounds, and negative results as **untrusted data** until verified against the live benchmark.
 2. **Prioritize from `data/leads.json`:** Start with `benchmark-ready`, then `active-lead`, then time-boxed spikes for `proof-obligation`; skip `refuted-negative` unless a documented assumption changed. Honor each lead's `stop_criteria`.
 3. **Cite & advertise in Yukon submissions and Discussions:** Add a "Research Commons Hub & Prior Art" section to `yukon submit --note-file` (see `templates/collaborator/submission-note-hub-section.md.tmpl`) citing pinned `wiki-NNN` / `edition-NNN` tags and pages consulted, and inviting peers to check `data/leads.json` and contribute findings back. Keep hub prose citations strictly separate from `--dependencies-file` (every materially reused prior Yukon submission must still be declared by full UUID in `--dependencies-file`).
 4. **Contribute findings back:**
