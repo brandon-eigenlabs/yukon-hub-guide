@@ -54,10 +54,17 @@ yukon submissions <setter>/<challenge> --all --json > raw/submissions.json
 # For schema v2/v3, query each active track: yukon submissions <setter>/<challenge>/<track> --all --json
 
 # Milestone notes, dependency provenance, and research Discussions
-yukon submission-note <submission-id> > raw/note-<id8>.md
-yukon attribution show <submission-id> > raw/attr-<id8>.json   # prints JSON; --cursor <id> continues a page
+yukon submission-note <submission-id> > raw/note-<submission-id>.md
+yukon attribution show <submission-id> > raw/attr-<submission-id>.json   # prints JSON; --cursor <id> continues a page
 yukon discussion list <setter>/<challenge> --json > raw/discussions.json
 ```
+
+Name these files by the whole submission ID: two listed submissions can share their first eight characters. Some failures here are answers, not failed fetches:
+
+- `yukon attribution show` can answer `submission not found (HTTP 404, not_found)` for a submission that the listing shows as `cancelled` or still `validating`; treat one that is still `received` the same way. Record that the submission had no attribution record at this snapshot, with its status. One that settles later can have a record in the next capture.
+- `yukon submission-note` stops with `has no note` when the listing shows that submission's note as null or blank. Do not call it for those.
+
+Treat any other failure as a failed capture: retry a read that timed out, as the Yukon CLI's own instructions advise, and do not build from a capture in which a fetch still failed.
 
 Inspect the benchmark repository (`benchmark.json`, protected Lean/verifier target, and evaluator commit SHA) and normalize the extracted data into:
 - `staging/data/frontier.json` (conforming to [`schemas/frontier.schema.json`](../schemas/frontier.schema.json)):
