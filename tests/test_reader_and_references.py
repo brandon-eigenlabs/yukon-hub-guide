@@ -1591,10 +1591,7 @@ class SubmissionIdTests(unittest.TestCase):
             staging = Path(tmp) / "staging"
             T.populate_linked_staging(staging)
             T.write_text(staging / "leads" / "other.md", f"---\nsubmissions: [{uid}]\n---\n# Other\n")
-            T.write_text(
-                staging / "data" / "submissions.json",
-                json.dumps({"schema": "yukon-commons-submissions/1", "nodes": [{"id": uid.upper()}]}) + "\n",
-            )
+            T.write_text(staging / "data" / "submissions.json", json.dumps(T.lineage(uid.upper())) + "\n")
             rc, err = T.run_builder(staging, Path(tmp) / "drafts")
             self.assertEqual(rc, 0, err)
             rows = json.loads((Path(tmp) / "drafts" / "publish-plan.json").read_text(encoding="utf-8"))["references"]["unresolved"]

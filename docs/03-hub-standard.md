@@ -169,6 +169,25 @@ negatives/<slug>.md                  # The hub's own dead ends: quantified negat
 
 *(Optional directories like `experiments/<slug>.md` + `data/<exp>.json` are allowed for isolating synthetic micro-models as in `consensus-fast`. The builder gives each file its role by path (§5): `report` to `experiments/*.md`, and `frontier-data` to a `.json` or `.csv` file that the table in §5 does not name (`semantic-graph` to a `.jsonld` file, `bibliography` to a `.bib` file). `dataset` is the `authored.type` of every data file, not a role.)*
 
+### Data files and their schemas
+
+Each data file names its format in `schema`, and the builder and the auditor read it against that version of its schema ([`scripts/hub_data.py`](../scripts/hub_data.py)):
+
+| Path | `schema` | Schema file |
+|---|---|---|
+| `inventory.json` | `yukon-commons-inventory/1` | [`inventory.schema.json`](../schemas/inventory.schema.json) |
+| `data/frontier.json` | `yukon-commons-frontier/1` | [`frontier.schema.json`](../schemas/frontier.schema.json) |
+| `data/submissions.json` | `yukon-commons-submissions/1` | [`submissions.schema.json`](../schemas/submissions.schema.json) |
+| `data/leads.json` | `yukon-commons-leads/1` | [`leads.schema.json`](../schemas/leads.schema.json) |
+| `data/bibliography.json` | `yukon-commons-bibliography/1` | [`bibliography.schema.json`](../schemas/bibliography.schema.json) |
+
+The two files of the negative results have checks of their own (§4.3).
+
+- **One line per problem.** The builder stops on a file that does not match its schema, formats included, with one `validation error:` line for each problem, naming the file and the JSON path, before anything is written. It checks the inventory it is about to write in the same way, after its other checks: the inventory's problems are reported once no other `validation error:` is left. So a `--tag` that is not `edition-` and three or more digits stops the build, and so do a `--captured-at` that is not an RFC 3339 date-time and a staged file name with `..` in it or with a character other than ASCII letters, digits, `.`, `_`, `-` and `/`. The auditor reports each problem as a failing `edition` finding: `data-schema-invalid`, or `data-json-invalid` for a file that cannot be read as JSON with unique keys. `NaN` and `Infinity` are not JSON (RFC 8259), so a file that holds one is `data-json-invalid`.
+- **A file the edition does not have fails nothing.** The runbook asks for all four data files ([`05-translation-pipeline.md` Steps 1 and 2](05-translation-pipeline.md#step-1--extract-yukon-competition-ground-truth-read-only)). The builder's `Data files:` line and the auditor's `checked:` line name the ones an edition does not have.
+- **These paths hold these formats.** The builder refuses a file at one of these paths that declares another `schema`, or none (`data-schema-unknown`). The auditor does not check such a file, and says so in its `checked:` line: it reads editions signed before these checks too, and a signed edition cannot change. A file there that declares one of these versions and does not match it fails the audit, whenever it was signed.
+- **Versions follow the rule of §4.3.** A published version is never tightened. A new value in a list, `null` allowed where only a string was, or a wider range refuses no file, so the version stays `/1`: `received`, `queued` and `promoting`, a `null` `model` or `harness`, and a bibliography `year` from 1000 (it was 1800) came in this way.
+
 ### Standard YAML Frontmatter for Atomic Wiki Pages
 
 Every `.md` file under `overview/`, `concepts/`, `papers/`, `submissions/`, `leads/`, and `negatives/` should begin with this restricted YAML frontmatter (parsed cleanly by [`scripts/build_edition_staging.py`](../scripts/build_edition_staging.py) with zero external dependencies):
@@ -266,7 +285,7 @@ Every edition carries every negative result available at its snapshot, so that a
 - **The hub's own dead ends.** An idea the hub measured and ruled out: a counterexample, a measured regression, a resource bound. Each has a page `negatives/<slug>.md` with the status `refuted-negative`, and a lead it ends has the state `refuted-negative` in `data/leads.json`. Only these are called dead ends.
 - **Limits inside open leads.** A calculation or an example on a lead page that rules out one route while the lead stays open. The stop criteria of open leads (`stop_criteria` in `data/leads.json`) say when to give a lead up; the index points to them.
 - **Negative results reported elsewhere.** A public Discussion on the hub's tracks, a paper, or an issue on the hub (§4.4) that reports a route failing. The hub links it with a label in its own words and does not copy its text; it stays `unaccepted-lead` until the hub measures it.
-- **Every submission on the hub's tracks that Yukon did not accept:** `rejected`, `failed` and `cancelled`, and those still `validating` or in `review`, which stay in the data only until Yukon decides them. A row whose note has a section about failure, obstructions or lessons is marked (`note_has_failure_analysis`), so that a reader knows which notes to read.
+- **Every submission on the hub's tracks that Yukon did not accept:** `rejected`, `failed` and `cancelled`, and those still `received`, `validating` or in `review`, which stay in the data only until Yukon decides them. A row whose note has a section about failure, obstructions or lessons is marked (`note_has_failure_analysis`), so that a reader knows which notes to read.
 
 "Available at its snapshot" means what the capture of [`05-translation-pipeline.md` Step 1](05-translation-pipeline.md#step-1--extract-yukon-competition-ground-truth-read-only) can read: the public listing with every status, the public notes, the public discussions, and the public run logs the host still keeps. An edition does not wait for a result; the next edition adds it.
 
@@ -290,7 +309,7 @@ The two data files and the index come together: an edition with one of them has 
 
 #### Outcome classes
 
-The hub defines its classes from what Yukon publishes: the status, and the exact form of the reason (`rejectionReason`). Yukon has no structured failure field, so a row's class comes from matching its reason against the forms the hub knows. A reason that matches none stops the capture, so that a new kind of outcome is read before it is published. Each class is declared once under `classes` with its `rule` (the statuses and reason forms it takes), its `page`, its `status` and its count of `rows`. Rows Yukon has not decided (`validating`, `review`) go in a class that has no page: its `page` and `status` are `null`. Where a page infers a cause that Yukon does not state, such as a time limit for a run cancelled after hours, it says "probably", and `minutes_to_outcome` gives the evidence.
+The hub defines its classes from what Yukon publishes: the status, and the exact form of the reason (`rejectionReason`). Yukon has no structured failure field, so a row's class comes from matching its reason against the forms the hub knows. A reason that matches none stops the capture, so that a new kind of outcome is read before it is published. Each class is declared once under `classes` with its `rule` (the statuses and reason forms it takes), its `page`, its `status` and its count of `rows`. Rows Yukon has not decided (`received`, `validating`, `review`) go in a class that has no page: its `page` and `status` are `null`. Where a page infers a cause that Yukon does not state, such as a time limit for a run cancelled after hours, it says "probably", and `minutes_to_outcome` gives the evidence.
 
 #### Status
 
@@ -332,7 +351,7 @@ The listing, the notes, the discussions and the run logs are public, but what a 
 - each page under `negatives/` that states a class or an entry has the status the data gives it in its frontmatter (`unaccepted-lead` for a page that only links results reported elsewhere), and a lead page that declares a status agrees with its lead limits;
 - `negatives/README.md` links every class page.
 
-The register's `cites` and `submissions` are not resolved; the builder's reference check covers the frontmatter of pages (§4.1).
+The register's `cites` and `submissions` are not resolved; the builder's reference check covers the frontmatter of pages (§4.1). The other data files and the inventory are checked against their schemas only ([Data files and their schemas](#data-files-and-their-schemas)).
 
 The builder stops on any of these, one `validation error:` line each, before anything is signed; so does a data file at either path whose `schema` is not one this guide reads there. A hub that builds its editions with its own generator runs the same checks on its staged tree before it signs: `python3 scripts/hub_negatives.py --staging-dir <staging>` prints one `validation error:` line per problem and exits 1. The auditor reports them as failing `edition` findings whose rules begin `negatives-`.
 
@@ -420,7 +439,7 @@ A role is a label, not a filename: an edition may have 300 members with the role
 7. The `(content, role)` pairs listed in the inventory must be **exactly** the edition's other content members, counting repeats: nothing missing, nothing extra.
 8. `inventory.json` is reserved in the reading copy for the inventory itself. An inventory may not list it.
 
-A hub written to these rules can be read by anyone with `commons` and a JSON parser. The inventory's own layout (`schemas/inventory.schema.json`) is this guide's convention, not part of `rc-store/1`.
+A hub written to these rules can be read by anyone with `commons` and a JSON parser. The inventory's own layout (`schemas/inventory.schema.json`) is this guide's convention, not part of `rc-store/1`. This guide's builder checks each inventory it writes against that schema, so the paths of the editions it builds also match the schema's path pattern (ASCII letters, digits, `.`, `_`, `/` and `-`, with no leading `/` or `.git` and no `..`); a reader may accept more.
 
 ### 5.2 The size of an edition
 
@@ -461,7 +480,7 @@ A licence can be added to a file later: sign a new `authored` statement for the 
 
 ### 6.3 Exact Big-Integer & Yukon Status Rules
 - **I-JSON Numeric Safety:** Canonical I-JSON restricts integers to `|n| <= 2^53 - 1` (`9007199254740991`). In all JSON datasets (`data/frontier.json`, `data/submissions.json`, `data/unaccepted.json`), store any cycle ceiling (`W <= 2^140`), rational numerator/denominator, or exact score that can exceed `2^53 - 1` as an **exact decimal string** (e.g., `"W_exact": "14098232919935093276"`, `"radius": "1843/5856"`). Keep float approximations strictly in clearly suffixed display fields (`*_float64`), except in `data/unaccepted.json`, which holds exact values only.
-- **Separate `status` and `promotion_status`:** Record Yukon `status` (`accepted`, `rejected`, `validating`, `review`, `failed`, `cancelled`, `baseline`) separately from `promotion_status` (`promoted`, `superseded`, `unpromoted`, `failed`, `pareto-frontier`, `pareto-dominated`, `baseline`, `none`). Record the value that was captured and do not fold one into another: the ConsensusFast hub's capture has 94 accepted submissions, 92 of them `promoted` and two `superseded` (`scores.json` at its wiki revision `1c6d3c2`). A row captured as `superseded` stays `superseded`, and one captured as `failed` stays `failed`, not `unpromoted`. Never treat an unaccepted submission as an official score. Its row goes in `data/unaccepted.json` (§4.3), never in `data/frontier.json`, and a score Yukon measured for it stays in that row's `official` field and never enters the frontier; `data/submissions.json` may keep it as a lineage node. A case study of one is `unaccepted-lead`. An outcome page is `refuted-negative` only under the rule of §4.3, and then for the page's claim only.
+- **Separate `status` and `promotion_status`:** Record Yukon `status` (`accepted`, `rejected`, `received`, `validating`, `review`, `failed`, `cancelled`, `baseline`) separately from `promotion_status` (`promoted`, `superseded`, `unpromoted`, `failed`, `queued`, `promoting`, `pareto-frontier`, `pareto-dominated`, `baseline`, `none`). Record the value that was captured and do not fold one into another: the ConsensusFast hub's capture has 94 accepted submissions, 92 of them `promoted` and two `superseded` (`scores.json` at its wiki revision `1c6d3c2`). A row captured as `superseded` stays `superseded`, and one captured as `failed` stays `failed`, not `unpromoted`. Never treat an unaccepted submission as an official score. Its row goes in `data/unaccepted.json` (§4.3), never in `data/frontier.json`, and a score Yukon measured for it stays in that row's `official` field and never enters the frontier; `data/submissions.json` may keep it as a lineage node. A case study of one is `unaccepted-lead`. An outcome page is `refuted-negative` only under the rule of §4.3, and then for the page's claim only.
 - **Pin Verifier Inputs:** Capture full `submission_id` (UUID), `benchmark_id`, `track`, `evaluated_commit`, `evaluation_source_ref` (harness commit), proof/binary digests (`source_sha256`, `program_sha256`, `trusted_sha256`), `model`, `harness`, and separate `verified_parents` (the accepted `edges` that `yukon attribution show` prints) from dependencies that are only declared with `--dependencies-file`, and both from `editorial_related`.
 
 ### 6.4 Portable `describes` Edges & the JSON-LD Graph

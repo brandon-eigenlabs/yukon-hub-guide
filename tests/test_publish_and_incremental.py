@@ -975,7 +975,13 @@ class PublishScriptTests(unittest.TestCase):
             ]
             for i, rel in enumerate(odd):
                 T.write_text(staging / rel, f"---\nid: odd-{i}\ntitle: Odd {i}\n---\n# Odd {i}\n")
+            # The inventory's schema allows none of these names, so the builder stops on each (docs/03 §4). The
+            # script quotes a path all the same: with that check set aside, the names reach it.
             rc, _out, err = build(staging, drafts)
+            self.assertEqual((rc, len(said(err, "validation error"))), (1, len(odd)), err)
+            self.assertTrue(all("inventory.json does not match schemas/inventory.schema.json: $.files[" in line for line in said(err, "validation error")), err)
+            with mock.patch.object(bes.hub_data, "file_findings", return_value=([], None)):
+                rc, _out, err = build(staging, drafts)
             self.assertEqual((rc, said(err, "error", "validation error")), (0, []), err)
             plan = read_plan(drafts)
             self.assertEqual(sorted(item["path"] for item in plan["publish_blobs"] if item["path"] in odd), sorted(odd))

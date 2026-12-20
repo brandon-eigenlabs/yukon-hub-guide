@@ -71,7 +71,7 @@ SCHEMAS = {
     REGISTER_PATH: {"yukon-commons-negatives/1": "negatives.schema.json"},
 }
 SCHEMA_FILES = {UNACCEPTED_PATH: "unaccepted.schema.json", REGISTER_PATH: "negatives.schema.json"}  # the current version
-UNDECIDED = ("validating", "review")
+UNDECIDED = ("received", "validating", "review")  # the statuses Yukon has not decided (schemas/unaccepted.schema.json)
 MIN_ID = 8  # the shortest beginning of a submission ID that a row may give (schemas/unaccepted.schema.json)
 MAX_SAFE_INT = 9007199254740991  # 2^53 - 1
 MAX_QUOTED = 5  # problems quoted in one message; the rest are counted
@@ -141,6 +141,9 @@ def _format_ok(name: str, value: str) -> bool:
         if m is None:
             return False
         year, month, day, hour, minute, second = (int(part) for part in m.groups()[:6])
+        offset = m.group(8)
+        if offset not in ("Z", "z") and (int(offset[1:3]) > 23 or int(offset[4:6]) > 59):
+            return False  # RFC 3339 offsets run from -23:59 to +23:59
     elif name == "date":
         m = DATE_RE.match(value)
         if m is None:
@@ -513,7 +516,7 @@ def check(paths: Iterable[str], read: Callable[[str], bytes | None], strict: boo
                 found.append((
                     "negatives-class-without-page",
                     f"{UNACCEPTED_PATH}: class {name!r} has no page and holds {len(decided)} decided row(s) (first: {decided[0]}); "
-                    "only rows that are still `validating` or in `review` may be in a class without a page",
+                    "only rows that are still `received`, `validating` or in `review` may be in a class without a page",
                     {"path": UNACCEPTED_PATH, "count": len(decided)},
                 ))
         for name, c in classes.items():
@@ -536,7 +539,7 @@ def check(paths: Iterable[str], read: Callable[[str], bytes | None], strict: boo
                     found.append((
                         "negatives-undecided-on-page",
                         f"{UNACCEPTED_PATH}: class {name!r} has a page and holds {len(pending)} row(s) Yukon has not decided "
-                        f"(first: {pending[0]}); a row that is still `validating` or in `review` is data only, in a class without a page",
+                        f"(first: {pending[0]}); a row that is still `received`, `validating` or in `review` is data only, in a class without a page",
                         {"path": UNACCEPTED_PATH, "count": len(pending)},
                     ))
                 statuses.append((c["page"], c["status"], f"class {name!r} of {UNACCEPTED_PATH}"))

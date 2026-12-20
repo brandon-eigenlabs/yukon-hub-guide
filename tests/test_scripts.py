@@ -131,6 +131,33 @@ Links to [Contract](../overview/00-contract-and-thresholds.md) and [Paper](../pa
     )
 
 
+def bibliography(*keys: str) -> dict[str, Any]:
+    """A data/bibliography.json that its schema accepts, with one entry per citation key."""
+    entry = {
+        "authors": ["A. Author"], "year": 2026, "venue": "Demo Venue", "locators": [{"location": "Theorem 1", "claim": "It applies."}],
+        "transfer_status": "foundational", "concepts": ["example-concept"], "relevance": "Bounds the demo.", "limitations": "None known.",
+    }
+    return {
+        "schema": "yukon-commons-bibliography/1", "challenge": "eigenlabs/demo", "as_of": "2026-12-15", "licence": "CC0-1.0",
+        "rights_notice": "Metadata only; each paper stays under its authors' terms.",
+        "entries": [{"id": key, "title": f"Paper {key}", "identifiers": {"url": f"https://example.org/papers/{key}"}, **entry} for key in keys],
+    }
+
+
+def lineage(*uids: str) -> dict[str, Any]:
+    """A data/submissions.json that its schema accepts, with one accepted node per submission ID."""
+    node = {
+        "track": "dim-64", "status": "accepted", "promotion_status": "promoted", "evaluated_commit": "c" * 40,
+        "created_at": "2026-12-09T00:00:00Z", "metrics_exact": {}, "verified_parents": [], "editorial_related": [],
+        "concepts": ["example-concept"], "mechanism": "m", "evidence": "e", "caveats": "c",
+    }
+    return {
+        "schema": "yukon-commons-submissions/1", "challenge": "eigenlabs/demo", "captured_at": "2026-12-15T00:00:00Z",
+        "licence": "CC0-1.0", "rights_notice": "Facts extracted from public Yukon records.",
+        "nodes": [{"id": uid, "short_id": uid[:8], **node} for uid in uids],
+    }
+
+
 def populate_linked_staging(staging: Path) -> None:
     """The minimal staging tree plus a lead and a case study that use every kind of page reference."""
     populate_minimal_staging(staging)
@@ -170,10 +197,8 @@ relations:
 # Case study
 """,
     )
-    write_text(
-        staging / "data" / "bibliography.json",
-        json.dumps({"schema": "yukon-commons-bibliography/1", "entries": [{"id": "Demo2026"}, {"id": "Knuth 1997"}]}) + "\n",
-    )
+    # `Knuth 1997` cannot be a key of the bibliography, whose schema allows no space in one: it is cited and not listed.
+    write_text(staging / "data" / "bibliography.json", json.dumps(bibliography("Demo2026", "Knuth1997")) + "\n")
 
 
 def populate_synthetic_store(store: Path, staging: Path, drafts: Path) -> str:
@@ -859,10 +884,10 @@ class YukonHubScriptsTests(unittest.TestCase):
                 0,
             )
 
-            # 2. Integer > 2^53 - 1
+            # 2. Integer > 2^53 - 1, in a file no schema covers, so that only this check refuses it
             s2 = root / "s2"
             populate_minimal_staging(s2)
-            write_text(s2 / "data" / "frontier.json", json.dumps({"W": 2**64}) + "\n")
+            write_text(s2 / "data" / "experiment.json", json.dumps({"W": 2**64}) + "\n")
             self.assertNotEqual(
                 bes.main(
                     [
@@ -1171,7 +1196,7 @@ class ReferenceTests(unittest.TestCase):
             self.assertEqual(
                 [(row["reference"], row["problem"], row.get("in_bibliography"), row.get("in_ledger")) for row in refs["unresolved"]],
                 [
-                    ("Knuth 1997", "no-paper-note", True, None),
+                    ("Knuth 1997", "no-paper-note", False, None),
                     ("NotInBib2020", "no-paper-note", False, None),
                     ("99999999-0000-0000-0000-000000000000", "no-case-study", None, []),
                     ("no-such-page", "no-such-page", None, None),
@@ -1180,7 +1205,7 @@ class ReferenceTests(unittest.TestCase):
             self.assertEqual(refs["self"], [{"page": "submissions/12345678.md", "field": "submissions", "reference": "12345678-0000-0000-0000-000000000000"}])
             # A logical ID is escaped where an IRI needs it.
             self.assertEqual(refs["unresolved"][0]["logical_id"], "urn:rc:yukon:eigenlabs/demo:paper:Knuth%201997")
-            self.assertIn("citations without a paper note: 2 (in the bibliography: 1, not in it: 1)", err)
+            self.assertIn("citations without a paper note: 2 (in the bibliography: 0, not in it: 2)", err)
             self.assertIn("warning: leads/example-lead.md: cites 'NotInBib2020' has no paper note and is not in the bibliography", err)
             self.assertIn("warning: leads/example-lead.md: relations 'no-such-page' is not a staged path, id or file name", err)
             self.assertIn("references from a page to itself: 1", err)
@@ -1201,10 +1226,7 @@ class ReferenceTests(unittest.TestCase):
             # A second listed submission with the same first eight characters makes the short case study ambiguous.
             ambiguous = root / "ambiguous"
             populate_linked_staging(ambiguous)
-            write_text(
-                ambiguous / "data" / "submissions.json",
-                json.dumps({"schema": "yukon-commons-submissions/1", "nodes": [{"id": "12345678-9999-4000-8000-000000000002"}]}) + "\n",
-            )
+            write_text(ambiguous / "data" / "submissions.json", json.dumps(lineage("12345678-9999-4000-8000-000000000002")) + "\n")
             rc, err = run_builder(ambiguous, root / "drafts-ambiguous")
             self.assertEqual(rc, 1)
             self.assertIn("matches submissions/12345678.md only by the prefix '12345678', which 2 submissions share", err)
@@ -1523,7 +1545,7 @@ class IncrementalBuildTests(unittest.TestCase):
 
             # The bibliography's formats link to each other as `alternate`, and follow the same rule.
             bib_json, bib_tex = "data/bibliography.json", "data/bibliography.bib"
-            write_text(staging / bib_json, json.dumps({"schema": "yukon-commons-bibliography/1", "entries": [{"id": "Demo2026"}]}))
+            write_text(staging / bib_json, json.dumps(bibliography("Demo2026")))
             write_text(staging / bib_tex, "@misc{Demo2026}\n")
             plan, drafts = self.next_edition(root, staging, "edition-007")
             self.assertEqual(plan["reannotated"], [])
@@ -1700,7 +1722,7 @@ class SchemaTests(unittest.TestCase):
         self.assertEqual(enum(frontier_schema, "accepted_submissions"), enum(lineage_schema, "nodes"))
         self.assertEqual(
             enum(lineage_schema, "nodes"),
-            ["promoted", "superseded", "unpromoted", "failed", "pareto-frontier", "pareto-dominated", "baseline", "none"],
+            ["promoted", "superseded", "unpromoted", "failed", "queued", "promoting", "pareto-frontier", "pareto-dominated", "baseline", "none"],
         )
         self.assertIn("superseded", enum(lineage_schema, "nodes"))
         frontier["accepted_submissions"][-1]["promotion_status"] = "withdrawn"

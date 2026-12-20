@@ -13,6 +13,9 @@ Validates:
     an http(s) or urn URI.
   - The negative results (docs/03 §4.3): when data/unaccepted.json or data/negatives.json is
     staged, both are, with negatives/README.md, and they pass the checks of hub_negatives.py.
+  - The data files (docs/03 §4): data/frontier.json, data/submissions.json, data/leads.json and
+    data/bibliography.json, when staged, and the inventory this build writes match the version of
+    their schema that they declare (hub_data.py), one `validation error:` line per problem.
 
 Generates inside --staging-dir:
   - data/semantic-graph.jsonld (with portable urn:rc:sha256:<hex> @ids)
@@ -47,6 +50,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import hub_data  # noqa: E402
 import hub_negatives  # noqa: E402
 
 MAX_SAFE_INT = 9007199254740991  # 2^53 - 1 (I-JSON / RFC 7493)
@@ -3751,6 +3755,7 @@ def main(argv: list[str] | None = None) -> int:
     bibliography_keys: set[str] | None = None
     ledger: dict[str, list[str]] | None = None
     refused: set[str] = set()  # data files this loop already reported, which the negatives check does not report again
+    unread: set[str] = set()  # those of them it could not decode or parse, which the schema check does not report again
 
     for rel in rel_paths:
         full = staging_dir / rel
@@ -3787,8 +3792,16 @@ def main(argv: list[str] | None = None) -> int:
                         ledger.setdefault(uid, []).append(rel)
             except UnicodeDecodeError as exc:
                 errors.append(not_utf8(rel, exc))
+                unread.add(rel)
             except json.JSONDecodeError as exc:
                 errors.append(f"{rel}: invalid JSON ({exc})")
+                unread.add(rel)
+            except ValueError as exc:  # such as an integer longer than Python converts (4300 digits)
+                errors.append(f"{rel}: cannot be read as JSON ({exc})")
+                unread.add(rel)
+            except RecursionError:
+                errors.append(f"{rel}: nested too deeply to be read")
+                unread.add(rel)
             if len(errors) > reported:
                 refused.add(rel)
 
@@ -3863,6 +3876,13 @@ def main(argv: list[str] | None = None) -> int:
         message for rule, message, detail in negatives
         if not (rule in ("negatives-json-invalid", "negatives-schema-invalid") and detail.get("path") in refused)
     )
+    # So are the other data files, against their schemas: one line per problem. A file the loop above could not
+    # read as JSON is reported there once; one it refused for a number is still checked here, a repeated key included.
+    data_found, data_checked = hub_data.check(rel_paths, lambda rel: (staging_dir / rel).read_bytes(), strict=True)
+    errors.extend(
+        message for rule, message, detail in data_found
+        if not (rule == "data-json-invalid" and detail.get("path") in unread)
+    )
 
     if errors:
         for err in errors:
@@ -3913,6 +3933,14 @@ def main(argv: list[str] | None = None) -> int:
     inventory_bytes = canonical_json_bytes(inventory_obj)
     inventory_path = staging_dir / "inventory.json"
     inventory_digest = sha256_bytes(inventory_bytes)
+
+    # The inventory is checked against its schema before it is written: a --tag or --captured-at it does not
+    # take, or a staged path, title or licence it does not allow, stops the build here.
+    inventory_found, _declared = hub_data.file_findings(hub_data.INVENTORY_PATH, inventory_bytes, strict=True)
+    if inventory_found:
+        for _rule, message, _detail in inventory_found:
+            print(f"validation error: {message}", file=sys.stderr)
+        return stopped(args.out_drafts)
 
     # The two files this build writes are the hub's own: no other key may have signed their bytes either.
     if view is not None:
@@ -4091,6 +4119,7 @@ def main(argv: list[str] | None = None) -> int:
             '("refresh_annotations" is true in publish-plan.json).'
         )
     print(f"Negative results: {negatives_checked}.")
+    print(f"Data files: {data_checked}.")
     for line in reference_report(references):
         print(line, file=sys.stderr)
     print(

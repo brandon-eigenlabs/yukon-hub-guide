@@ -55,23 +55,33 @@ def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return obj
 
 
+def _not_a_number(name: str) -> Any:
+    raise InventoryError(f"{name} is not a JSON number (RFC 8259)")
+
+
 def load_json_unique(data: bytes, what: str) -> Any:
-    """Parse JSON, refusing a repeated key in any object.
+    """Parse JSON, refusing a repeated key in any object, and NaN and Infinity.
 
     A JSON parser that keeps the last of two equal keys and one that keeps the
     first read the same bytes differently, so the same signed inventory could
-    name different files to different readers.
+    name different files to different readers. Python also reads `NaN`,
+    `Infinity` and `-Infinity`, which RFC 8259 does not allow and other
+    readers refuse. Whatever cannot be read, such as an integer longer than
+    Python converts (4300 digits), raises InventoryError; nesting deeper than
+    Python follows raises RecursionError.
     """
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise InventoryError(f"{what} is not UTF-8: {exc}") from exc
     try:
-        return json.loads(text, object_pairs_hook=_unique_object)
+        return json.loads(text, object_pairs_hook=_unique_object, parse_constant=_not_a_number)
     except InventoryError as exc:
         raise InventoryError(f"{what}: {exc}") from exc
     except json.JSONDecodeError as exc:
         raise InventoryError(f"{what} is not valid JSON: {exc}") from exc
+    except ValueError as exc:
+        raise InventoryError(f"{what} cannot be read as JSON: {exc}") from exc
 
 
 # -------------------------------------------------------------------------- paths

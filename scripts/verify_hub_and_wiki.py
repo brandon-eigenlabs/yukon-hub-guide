@@ -16,11 +16,16 @@ edition is authorized: `commons fsck` and `commons verify` do that. Checks:
      the edition comes from a `commons` report (--pin / --pin-report), that the
      inventory names the right collection and that its (content, role) pairs equal
      the edition's other content members.
-  5. The edition's negative results (docs/03 §4.3), when it carries data/unaccepted.json
+  5. The edition's data files (docs/03 §4): inventory.json, and data/frontier.json,
+     data/submissions.json, data/leads.json and data/bibliography.json when it carries
+     them, each against the version of its schema that it declares (hub_data.py), one
+     finding per problem. A file the edition does not carry, or one that declares a schema
+     this guide does not read, is named in a `checked:` line, and gets no finding.
+  6. The edition's negative results (docs/03 §4.3), when it carries data/unaccepted.json
      or data/negatives.json: the checks of hub_negatives.py, each file against the version
      of its schema that it declares. An edition with neither file, or whose files declare a
      schema this guide does not read, gets a `checked:` line that says so, and no finding.
-  6. Bidirectional byte-for-byte sha256 parity with --wiki-dir or --wiki-git-ref
+  7. Bidirectional byte-for-byte sha256 parity with --wiki-dir or --wiki-git-ref
      against that inventory (zero missing, mismatched, or extra unsigned files).
 
 --pin <id> takes a collection, edition or approval id and runs
@@ -50,6 +55,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import hub_data  # noqa: E402
 import hub_negatives  # noqa: E402
 from hub_inventory import (  # noqa: E402
     DIGEST_RE,
@@ -799,15 +805,18 @@ def _audit(
     else:
         notes.append(f"inventory: {len(rows)} paths checked; not compared with any edition")
 
-    # 5. The negative results the edition carries (docs/03 §4.3)
+    # 5. The data files, against their schemas, and 6. the negative results the edition carries (docs/03 §4.3)
     held_as = {path: content[len("sha256:"):] for path, content, _role in rows}
+    data_as = {**held_as, INVENTORY_PATH: m.group(1)}  # no row may be at inventory.json (hub_inventory.validate_rel_path)
+    data, data_checked = hub_data.check(data_as, lambda path: held_blobs.get(data_as[path]))
     negatives, negatives_checked = hub_negatives.check(held_as, lambda path: held_blobs.get(held_as[path]))
-    for rule, message, detail in negatives:
+    for rule, message, detail in data + negatives:
         where = detail.pop("path")
         audit.add(rule, "edition", message, "path", where, **detail)
+    notes.append(f"data files: {data_checked}")
     notes.append(f"negatives: {negatives_checked}")
 
-    # 6. Wiki parity check (optional)
+    # 7. Wiki parity check (optional)
     if not wiki_wanted:
         notes.append("no wiki given: reading copy not checked")
         return
