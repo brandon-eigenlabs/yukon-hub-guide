@@ -57,7 +57,7 @@ jq -c '.rows[] | select(.outcome_class == "{{CLASS_ID}}") | {submission_id, stat
 # Rows by status
 jq -r '.rows | group_by(.status)[] | "\(.[0].status)\t\(length)"' data/unaccepted.json
 # Failed runs by what their logs said at capture
-jq -r '.rows[] | select(.run_url != null) | .failure_label // "no verdict recorded"' data/unaccepted.json | sort | uniq -c
+jq -r '.rows[] | select(.run_url != null and .status == "failed") | .failure_label // "no verdict recorded"' data/unaccepted.json | sort | uniq -c
 # Everything the hub ruled out itself
 jq -r '.negatives[] | select(.kind != "outcome-class" and .kind != "lead-limit" and .kind != "reported") | [.id, .claim_ruled_out] | @tsv' data/negatives.json
 ```
