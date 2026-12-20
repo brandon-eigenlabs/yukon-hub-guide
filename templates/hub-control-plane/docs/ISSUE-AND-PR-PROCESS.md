@@ -36,12 +36,13 @@ Open an issue first (§0): it tells you whether a page would be taken before you
 2. Include explicit `--type`, `--media-type`, SPDX `--licence` and `--availability` on every `authored` statement. Declare a licence, never `NOASSERTION`, and the availability `{"obtainable":true,"redistribution":"permitted"}`: the hub publishes a file as you signed it only under declared terms. Use this hub's licence if its owner has confirmed one (see `README.md`); if you hold the rights to what you contribute and choose other terms, say so in the pull request.
 3. Strip secrets, private paths, and raw private traces before publishing. Cite third-party papers and Yukon submissions by identifier/commit without relicensing them.
 4. Commit **only** `blobs/` and `statements/`.
-5. Verify locally before opening a PR, against this repository's store branch (`upstream` here; in a clone of your fork, `origin` is the fork):
+5. Verify locally before opening a PR, against this repository's store branch as it is now (`upstream` here; in a clone of your fork, `origin` is the fork), with this hub's CI gate run by hand. `hub_gate` is defined in the guide's [collaborator workflow](https://github.com/brandon-eigenlabs/yukon-hub-guide/blob/main/docs/06-collaborator-workflow.md#step-4-commit-data-only-h-32-verify-locally-and-push-with-plain-git-push):
    ```bash
    commons fsck
-   commons hub check --base upstream/next
+   git fetch upstream next && hub_gate upstream/next
    ```
-6. On a public repository GitHub does not start the pull-request check unless the repository's Actions policy allows `pull_request_target`; the run then shows a startup failure and nothing has been checked. A maintainer runs the same `commons hub check --base origin/<store-branch>` on the PR head before merging, and the push check runs after the merge.
+   It returns `0` only when `commons hub check` exits `0` and no object carries an `unreferenced`, `FORK` or `detached` label or a `denied` or `unknown` `rc/2` actor.
+6. On a public repository GitHub does not start the pull-request check unless the repository's Actions policy allows `pull_request_target`; the run then shows a startup failure and nothing has been checked. A maintainer fetches the store branch and runs the same gate, `hub_gate origin/<store-branch>`, on the PR head before merging, and the push check runs after the merge.
 
 ## 3. Submitting Control-Plane Changes
 

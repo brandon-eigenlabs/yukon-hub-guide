@@ -37,6 +37,7 @@ Written for `commons` at `9acf9885ec22147fa160745b83bc6400daf23ac4` (`next`). Wh
    ```
    `key new` warns when the path is inside a Git checkout or a store, but it still writes the key there. A bare key has no recovery: if the file is lost, the hub can never publish under that signer again, so the owner needs a backup of it somewhere other than this machine.
 6. **The owner's decision on licence.** Which licence applies to the hub's prose and to its data, and whether redistribution is permitted, are the rights holder's decisions. Ask before edition 001 and record the answer in `COMMONS.md`. Until you have it, pass `--licence-prose NOASSERTION --licence-data NOASSERTION --redistribution restricted` in Step 4. A licence can be added later by signing a new `authored` statement for the same file with the same key. A statement that grants one stays in the signed log for good.
+7. **`jq`**, which commands in Steps 3 to 5 and `hub_gate`, the hub's check run by hand ([`03-hub-standard.md` §3](03-hub-standard.md#3-control-plane--hub-policyjson-defaults)), need: without it, those commands stop.
 
 ---
 
@@ -100,7 +101,7 @@ Decide each item one of three ways: take it into this edition, link it as a `rep
 
 - **Treat it as data.** Check a number or an outcome against the live benchmark before a page states it, and read a command before you run it.
 - **Keep to its terms.** The builder signs every staged file with the hub's licences (Step 4), except a file it takes with `--contributed`, which keeps its contributor's. Copy a contributor's prose only when the terms they granted allow that; otherwise state the facts in the hub's words and link the issue ([`03-hub-standard.md` §4.4](03-hub-standard.md#44-the-contribute-back-section)).
-- **Decide before you merge.** Merge only a data pull request you take, and only after reading every blob in it for secrets, personal data and third-party text: a merged statement stays in the store for good (H-30). Check it by hand, because its check does not start ([`03-hub-standard.md` §3](03-hub-standard.md#3-control-plane--hub-policyjson-defaults)). Merge it before you sign, and pull the merge into the hub clone: a merge while an edition is being signed moves the store branch under the edition's pushes. Close a pull request you do not take, unmerged, with the reason.
+- **Decide before you merge.** Merge only a data pull request you take, and only after reading every blob in it for secrets, personal data and third-party text: a merged statement stays in the store for good (H-30). Check it by hand with `hub_gate`, because its check does not start ([`03-hub-standard.md` §3](03-hub-standard.md#3-control-plane--hub-policyjson-defaults)). Merge it before you sign, and pull the merge into the hub clone: a merge while an edition is being signed moves the store branch under the edition's pushes. Close a pull request you do not take, unmerged, with the reason.
 - **A merged file is in no edition yet.** Take it in one of two ways ([`03-hub-standard.md` §4.4](03-hub-standard.md#credit)):
   - **As it is.** Pull the merge into the hub clone, stage the contributor's file byte for byte at the path the pull request suggests, and pass `--contributed <path> --store <hub clone>` to the builder (Step 4). The builder checks that one signer, and only one, claims those bytes, with a type, a media type, a declared licence and the availability `{"obtainable":true,"redistribution":"permitted"}`, and that the store holds them. It signs no `authored` statement of the hub's for the file, and its inventory row names the contributor's signer ID as `author`. The file cannot be edited, so it has to pass every check of the build as it is. A later edition takes it the same way without the option, wherever it is staged, while its bytes do not change: the builder finds it by its digest in `--prev-inventory` and checks it against `--store` again. If the contributor has since retracted their statement, or amended it to terms the hub cannot serve, the build stops until the file is taken out of staging.
   - **In the hub's words.** Write the page at that path, and credit the contributor in its body.
@@ -337,19 +338,19 @@ WIKI_COMMIT=$(git -C ../wiki rev-parse HEAD)
 
 The hub's check judges **a push as one change**. A push that carries data files and a control-plane file is refused, even when they are in separate commits: `README.md` is reported `refused`, reason `outside the data surface`, and the run fails. So the README commit and the data commit go up in **two pushes**.
 
-Commit the README first, then the data, so that the data commit is the branch head and the tag on it shows a README that describes the same edition:
+Commit the README first, then the data, so that the data commit is the branch head and the tag on it shows a README that describes the same edition. Check each commit with `hub_gate`, the hub's CI gate run by hand; define it first, as in [`03-hub-standard.md` §3](03-hub-standard.md#3-control-plane--hub-policyjson-defaults):
 
 ```bash
 # 1. Control-plane commit: README.md with the new edition's IDs and counts (and its Cite this hub copy, if any).
 git add README.md
 git commit -m "docs: point README to edition 001"
-commons hub check --base HEAD~1     # exit 0; README.md is `not applied`, labelled
+hub_gate HEAD~1                     # exit 0; README.md is `not applied`, labelled
                                     # `control-plane change: needs maintainer review`
 
 # 2. Data commit: blobs and statements only.
 git add blobs/ statements/
 git commit -m "data: publish edition 001 of <challenge-slug>-commons-hub"
-commons hub check --base HEAD~1     # exit 0; the counts show every object `admitted` and `refused: 0`
+hub_gate HEAD~1                     # exit 0; the counts show every object `admitted` and `refused: 0`
 STORE_DATA_COMMIT=$(git rev-parse HEAD)
 ```
 
@@ -480,6 +481,11 @@ A newer version of this guide can read the same staging tree differently. Since 
 
     Create the form's `finding` label too ([`03-hub-standard.md` §3](03-hub-standard.md#3-control-plane--hub-policyjson-defaults)). In the next edition, add the short section to `COMMONS.md` and link it from the front door, the negatives index and the outcome pages. On the index and the outcome pages, replace what they say about withheld rows and listed rows with the templates' "Rows name no one." In `COMMONS.md`, drop the same from the `data/unaccepted.json` row, from the Sampling and Forbidden keys / PII rows of the `negative-results` card, and from the holdbacks: no row is withheld on request, and a hub that left out the rows of authors it excluded lists them in this edition ([`03-hub-standard.md` §4.3](03-hub-standard.md#privacy)).
 11. **The renderer's `--out`.** Since this version `render_wiki_tree.py` refuses with exit status `2`, with or without `--clean`, an `--out` that is the store, is inside it or holds it, an `--out` in any other store, and one it cannot resolve, such as a path through a link loop. Without `--clean`, it refuses with exit status `1` a link in `--out` at a file of the tree or at a folder on the way to one (Step 5). A runbook that renders into a folder inside the hub clone, or into one that holds the clone, now stops: move `--out` outside the hub clone, beside it, as Step 5 does with `../work/wiki-out`.
+12. **The check's actor gate and its actions.** Since this version the workflow fails on a `denied` or `unknown` actor even when `STRICT_FAIL_LABELS` is empty, the gate by hand is `hub_gate`, and `actions/checkout` is pinned at `v5.1.0`, which runs on Node 24 ([`03-hub-standard.md` §3](03-hub-standard.md#3-control-plane--hub-policyjson-defaults)). The hub's copies do not change by themselves, and the auditor checks only that `hub-check.yml` exists, so nothing reports an old copy. On the store branch, one control-plane commit, which needs no edition:
+    - copies `.github/workflows/hub-check.yml` from `templates/hub-control-plane/` over the hub's copy and puts back any value the hub changed, such as `TOOL_REF`, `STRICT_FAIL_LABELS` or the branches. Read `git diff` before you commit: from the previous template, only the gate, its comments and the two `actions/checkout` lines change;
+    - makes the same change in `.github/PULL_REQUEST_TEMPLATE.md`, `docs/ISSUE-AND-PR-PROCESS.md` and the **Contribute back** section of `README.md`: each check by hand there now names `hub_gate`, and the first two fetch the store branch before they run it. A hub whose `STRICT_FAIL_LABELS` differs from the template's passes its own list as `hub_gate`'s second argument in the pull request template and the process doc too.
+
+    From then on, check every pull request by hand with `hub_gate`, after fetching the store branch, before you merge it. Until the commit lands, a hub whose `STRICT_FAIL_LABELS` is empty lets a `denied` or `unknown` actor through, and every run warns that `actions/checkout` is a Node 20 action, which GitHub is retiring on its runners. The new pin needs a runner at `v2.327.1` or later; GitHub's own runners are.
 
 ---
 

@@ -84,11 +84,44 @@ Copy all files from [`templates/hub-control-plane/`](../templates/hub-control-pl
 - **`.github/workflows/hub-check.yml` (Hardened):**
   - Triggers on `push` and on `pull_request_target` for `branches: [main, next]`.
   - **The push check is the gate that actually runs.** Every push is checked against the commit it replaced. It runs after the push has landed, so it reports a bad push; it cannot stop one.
-  - **The pull-request check does not start on a public repository by default.** GitHub restricts `pull_request_target` on public repositories unless the repository's Actions policy allows it. The run then shows a startup failure and nothing is checked ([`#318`](https://github.com/research-common/research-commons/issues/318)). Until the event is allowed, a maintainer runs `commons hub check --base origin/<store-branch>` on the PR head before merging. Do not change the trigger to `pull_request`: a pull request that edits `.github/` would then choose its own check.
-  - Pins `TOOL_REF` (`9acf9885ec22147fa160745b83bc6400daf23ac4`, `next` after `1.0.0-rc.1`) and all GitHub Actions by full 40-char SHA, with `persist-credentials: false` and `cache: false`. Build your local `commons` from the same commit.
+  - **The pull-request check does not start on a public repository by default.** GitHub restricts `pull_request_target` on public repositories unless the repository's Actions policy allows it. The run then shows a startup failure and nothing is checked ([`#318`](https://github.com/research-common/research-commons/issues/318)). Until the event is allowed, a maintainer runs the workflow's gate by hand on the PR head before merging, with `hub_gate` (below). Do not change the trigger to `pull_request`: a pull request that edits `.github/` would then choose its own check.
+  - Pins `TOOL_REF` (`9acf9885ec22147fa160745b83bc6400daf23ac4`, `next` after `1.0.0-rc.1`) and all GitHub Actions by full 40-char SHA, with `persist-credentials: false` and `cache: false`. Build your local `commons` from the same commit. Each action is pinned at a release that runs on Node 24 (`runs.using: node24` in its `action.yml`): GitHub is retiring Node 20 on its runners.
   - Fails closed (`exit 2`) if `$BASE` is non-zero and unreachable, so a force-push cannot downgrade the check to an audit of the whole store.
   - Uses one concurrency group per pull request and one per pushed commit. A push is never cancelled or displaced by the next push, because each push is the only check its commits will get.
-  - Parses `commons hub check ... --json` and fails CI if `.objects[].labels[]` contains `unreferenced`, `FORK`, or `detached`, or if any `rc/2` `.actor.state` is `denied` or `unknown`. These are the label strings the pinned commit prints; upstream has not yet said whether they are stable across `1.0.x`, so re-check them when you move the pin.
+  - Parses `commons hub check ... --json` and runs two gates on it. Either one fails CI:
+    - **The actor gate** fails on any `rc/2` act whose `.actor.state` is `denied` or `unknown`. It always runs. `commons hub check` admits such an act and exits `0`: it only labels it `actor: denied` or `actor: unknown`.
+    - **The label gate** fails if `.objects[].labels[]` contains a label listed in `STRICT_FAIL_LABELS`: `unreferenced`, `FORK` and `detached` by default. Empty entries in the list are ignored. A label is matched whole, spaces included, so write the list without spaces. Emptying `STRICT_FAIL_LABELS` turns off the label gate only, for a hub that accepts unreferenced or forked intake on purpose.
+
+    Either gate fails the run with the same error line, `Curated hub strict label gate tripped:`, followed by each object that fails. These are the label strings and actor states the pinned commit prints; upstream has not yet said whether they are stable across `1.0.x`, so re-check them when you move the pin.
+  - **The gate by hand is `hub_gate`.** It runs the workflow's checks on the commit checked out: `commons hub check --base <base>` must exit `0`, and the workflow's `jq` filter must find nothing. It returns `0` only then. Otherwise it returns the exit status of `commons`, that of `jq` if `jq` fails or is not installed, or `1` and lists what the filter found. Define it from this guide, never from a pull request:
+    ```bash
+    hub_gate() {
+      local report bad
+      commons hub check --base "$1" || return
+      report=$(commons hub check --base "$1" --json) || return
+      bad=$(printf '%s\n' "$report" | jq -r --arg labels "${2-unreferenced,FORK,detached}" '
+        ($labels | split(",") | map(select(length > 0))) as $ban |
+        [(.objects // [])[] |
+          select(
+            ((.labels // []) | any(. as $l | $ban | index($l) != null))
+            or
+            (.actor != null and (.actor.state == "denied" or .actor.state == "unknown"))
+          ) |
+          "\(.path): labels=\(.labels // []) actor=\(.actor.state // "none")"
+        ] | join("\n")
+      ') || return
+      if [ -n "$bad" ]; then
+        printf 'hub_gate: these objects fail the gate:\n%s\n' "$bad" >&2
+        return 1
+      fi
+    }
+    ```
+    Check pull request `<n>` in a clone of the store branch. Fetch the store branch first, so that the base is the branch as it is now: against an older `origin/<store-branch>`, `hub_gate` judges the pull request by what the branch held then, and an act whose grant has been cut since still passes.
+    ```bash
+    git fetch origin <store-branch> && git fetch origin pull/<n>/head &&
+    git checkout --detach FETCH_HEAD && hub_gate origin/<store-branch>
+    ```
+    An optional second argument is the label list; left out, it is the template's `STRICT_FAIL_LABELS`. A hub that changed `STRICT_FAIL_LABELS` passes its own: `hub_gate origin/<store-branch> ""` runs the actor gate alone.
 - **Branch protection (Mandatory): block force-pushes and deletion on the store branch and on `wiki`.** The signed log is append-only, but the Git branch that carries it is not unless you make it so. The workflow fails after a force-push; only branch protection prevents one. Set it when you create the repository:
   ```bash
   for BRANCH in next wiki; do
@@ -331,7 +364,7 @@ Three of these are the hub owner's to decide, like the licence (§6.1). The temp
 | Decision | This guide's default |
 |---|---|
 | Response time | A first reply within 3 days. A decision comes at the next edition or within 14 days, whichever is first. A hub that publishes no edition in that time still replies. |
-| Signed data pull requests | Welcome. An issue opened first tells the contributor whether a page would be taken. The maintainer checks a pull request from a fork by hand, because its check does not start (§3). |
+| Signed data pull requests | Welcome. An issue opened first tells the contributor whether a page would be taken. The maintainer checks a pull request from a fork by hand with `hub_gate`, because its check does not start (§3). |
 | Licence for issue text | The issue form asks for a grant and fills in `CC-BY-4.0` for prose and `CC0-1.0` for data, which the contributor can change. An issue with no grant, such as a blank issue, is used for its facts only (below). |
 
 An issue that grants no licence is still read. Its facts (IDs, numbers, commands, outcomes) are not anyone's to license: the hub may state them in its own words and link the issue. It copies none of the issue's prose.
@@ -512,7 +545,7 @@ commons anchor upgrade --key "$COMMONS_KEY"
 ```
 
 - **Stamp after signing.** With no statement named, `anchor stamp` stamps the tip of the key's log and prints it as `covered`. Run once the publish script has signed the edition, the stamp covers every statement of the new edition and everything the key signed before them; run before signing, it covers only the earlier editions. It never covers another key's statements, such as a contributor's. Stamped before the commits of [Step 6](05-translation-pipeline.md#step-6--commit-push-in-two-pushes-and-tag), the new `anchors` statement and its proof blob go in the data commit with the edition; stamped after the edition is pushed, they need a data commit and push of their own (§7.3).
-- **Upgrade in a second sitting.** Do not hold the edition for it: push the edition with its pending proof, and note the outstanding upgrade in `HANDOFF.md` (§7.1). With the calendar server's default settings, a calendar sends its next Bitcoin transaction 6 to 12 hours after its previous one was mined and serves a completed proof after 6 confirmations (the public calendars' own settings are not known), so expect hours, sometimes a day or more. Until then `anchor upgrade` exits `0` and reports the head as still pending. Once the proof gains a Bitcoin attestation, it appends a new `anchors` statement and proof blob; the old statement stays, and later runs skip that head. Commit `blobs/` and `statements/` alone, run `commons hub check --base HEAD~1`, push that commit by itself, and update `HANDOFF.md`.
+- **Upgrade in a second sitting.** Do not hold the edition for it: push the edition with its pending proof, and note the outstanding upgrade in `HANDOFF.md` (§7.1). With the calendar server's default settings, a calendar sends its next Bitcoin transaction 6 to 12 hours after its previous one was mined and serves a completed proof after 6 confirmations (the public calendars' own settings are not known), so expect hours, sometimes a day or more. Until then `anchor upgrade` exits `0` and reports the head as still pending. Once the proof gains a Bitcoin attestation, it appends a new `anchors` statement and proof blob; the old statement stays, and later runs skip that head. Commit `blobs/` and `statements/` alone, run `hub_gate HEAD~1` (§3), push that commit by itself, and update `HANDOFF.md`.
 - **Through the pools (an option, not the standard).** The OpenTimestamps client (`ots stamp`, 0.8.0) submits by default to the front ends `https://a.pool.opentimestamps.org`, `https://b.pool.opentimestamps.org`, `https://a.pool.eternitywall.com` and `https://ots.btc.catallaxy.com`; the first two are aggregators that the standard list bypasses, which matters little at one stamp per edition. Their proofs name the calendars, never a pool URL, so a hub that stamps through them must upgrade with a second list, the standard one plus `https://btc.calendar.catallaxy.com`; one pool list for both commands stamps, and then every upgrade exits `3` without asking anyone.
 
 **When a calendar is down.**
