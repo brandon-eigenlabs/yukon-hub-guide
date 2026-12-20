@@ -136,6 +136,7 @@ How the builder reads these ([`docs/03-hub-standard.md` §4 and §4.1](https://g
    ```bash
    python3 "$G/scripts/build_edition_staging.py" \
      --staging-dir "$W/staging" \
+     --store . \
      --collection "$COLLECTION_ID" \
      --challenge "<setter>/<challenge>" \
      --tag "edition-001" \
@@ -144,6 +145,8 @@ How the builder reads these ([`docs/03-hub-standard.md` §4 and §4.1](https://g
      --out-drafts "$W/drafts-001"
    # edition-002+: a new --out-drafts, and BOTH --prev-edition and --prev-inventory (reuses unchanged blobs,
    # sets --supersedes, and drafts a new annotation for an unchanged file whose links moved or may have moved)
+   # --store . stops the build before the hub signs bytes another key signed
+   # a file a contributor signed, taken as it is: --contributed <path> (no hub `authored`; found by its bytes later)
    COMMONS_KEY=~/.commons-keys/<slug>-hub.key bash "$W/drafts-001/publish-commands.sh"   # safe to run again
    commons fsck
    commons verify "$COLLECTION_ID" --json > "$W/drafts-001/collection-report.json"        # exit 0 required

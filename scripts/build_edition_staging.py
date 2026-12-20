@@ -169,6 +169,13 @@ GRAPH_CONTEXT: dict[str, Any] = {
 # Files this script writes into the staging directory on every run.
 GENERATED_PATHS = ("inventory.json", "data/semantic-graph.jsonld")
 
+# The `type` an inventory row can carry (schemas/inventory.schema.json, files[].type).
+AUTHORED_TYPES = ("dataset", "workflow", "skill", "synthesis", "report", "other")
+# A signer ID as `commons key show` prints it and a statement names its signer (research-commons wire
+# format §4): an ed25519 public key, or the Ethereum address of an eip191-secp256k1 key.
+SIGNER_ID_RE = re.compile(r"^(?:ed25519:[0-9a-f]{64}|0x[0-9a-f]{40})\Z")
+SIGNER_ID_FORMS = "ed25519:<64 hex digits> or 0x<40 hex digits>"
+
 # Signed size of an edition statement, measured on research-commons `next` (9acf988) for a
 # bare-key statement with one predecessor: 521 bytes, plus one byte per digit of the signer's
 # sequence number, plus 96 bytes and the role's length for each content member. The limit is
@@ -2963,6 +2970,9 @@ class PreviousInventory:
     tag: str | None
     contents: dict[str, str]  # path to content digest
     roles: dict[str, str]  # path to role, for the rows that give one
+    # path to the row of a file its contributor signed (a row with "author"): its content, author, type,
+    # media type and licence. The next edition finds the file by its content and checks it against the store.
+    contributed: dict[str, dict[str, str]] = field(default_factory=dict)
 
 
 def read_previous_inventory(path: Path, collection: str) -> PreviousInventory:
@@ -3007,6 +3017,7 @@ def read_previous_inventory(path: Path, collection: str) -> PreviousInventory:
         raise ArgumentError(f'{what} has no list of files under "files". {remedy}')
     contents: dict[str, str] = {}
     roles: dict[str, str] = {}
+    contributed: dict[str, dict[str, str]] = {}
     for idx, row in enumerate(files):
         if not isinstance(row, dict) or not isinstance(row.get("path"), str) or not row["path"]:
             raise ArgumentError(f'{what}: files[{idx}] is not an object with a text "path". {remedy}')
@@ -3023,8 +3034,264 @@ def read_previous_inventory(path: Path, collection: str) -> PreviousInventory:
         contents[row_path] = row["content"]
         if isinstance(row.get("role"), str):
             roles[row_path] = row["role"]
+        if "author" in row:
+            taken = {key: row.get(key) for key in ("author", "type", "media_type", "licence")}
+            if not (
+                isinstance(taken["author"], str)
+                and SIGNER_ID_RE.match(taken["author"])
+                and taken["type"] in AUTHORED_TYPES
+                and isinstance(taken["media_type"], str)
+                and taken["media_type"].strip()
+                and isinstance(taken["licence"], str)
+                and taken["licence"].strip()
+            ):
+                raise ArgumentError(
+                    f'{what}: files[{idx}] ({_shown(row_path)}) has an "author", but not with it a signer ID of the form '
+                    f'{SIGNER_ID_FORMS}, an inventory "type", a "media_type" and a "licence", which the row of a file '
+                    f"its contributor signed carries. {remedy}"
+                )
+            contributed[row_path] = {"content": row["content"], **taken}
     tag = obj.get("tag")
-    return PreviousInventory(sha256_bytes(raw), tag if isinstance(tag, str) else None, contents, roles)
+    return PreviousInventory(sha256_bytes(raw), tag if isinstance(tag, str) else None, contents, roles, contributed)
+
+
+@dataclass(frozen=True)
+class Contribution:
+    """A staged file its contributor signed, as an edition takes it: under their `authored` statement alone."""
+
+    author: str  # the signer ID of that statement
+    statement: str  # its ID: the signer's latest `authored` statement about these bytes
+    type: str
+    media_type: str
+    licence: str
+
+
+@dataclass
+class StoreView:
+    """What a build reads from the hub store (--store). Nothing in the store is written."""
+
+    # blob digest -> signer -> [(seq, statement ID, body)] of every `authored` statement about those bytes,
+    # whether or not it chains in its signer's log
+    claims: dict[str, dict[str, list[tuple[int, str, dict[str, Any]]]]] = field(default_factory=dict)
+    # signer -> statement ID -> (seq, prev, merges, kind) of every statement read; seq is -1 where the line
+    # cannot be placed in a log (no whole-number seq, or a prev or merges of the wrong type)
+    logs: dict[str, dict[str, tuple[int, str | None, tuple[str, ...], str]]] = field(default_factory=dict)
+    # signer -> the IDs of the statements their `retracts` statements name
+    retracted: dict[str, set[str]] = field(default_factory=dict)
+    # this hub's keys: the signer of the collection's genesis and the keys its controllers name. A key that signs
+    # an `edition` of the collection is none of them: commons reads an edition by any other key as unauthorized.
+    hub_signers: set[str] = field(default_factory=set)
+    genesis_held: bool = False
+
+
+class StoreUnreadable(Exception):
+    """A folder or a statement file under the store's statements/ that this build cannot read."""
+
+
+def read_store(store_dir: Path, collection: str) -> StoreView:
+    """Read the store's statements: who signed `authored` for which bytes, what they retracted, and this hub's keys.
+
+    A file under statements/ that is not a statement read here is passed over: `commons fsck`,
+    the hub's check and the auditor report it. A folder or file that cannot be read raises StoreUnreadable.
+    """
+    view = StoreView()
+    root = store_dir / "statements"
+    if not root.is_dir():
+        return view
+
+    def listed(folder: Path) -> list[Path]:
+        try:
+            return sorted(folder.iterdir())
+        except OSError as exc:
+            raise StoreUnreadable(f"{folder}: {exc.strerror or exc}") from exc
+
+    for signer_dir in listed(root):
+        if not signer_dir.is_dir():
+            continue
+        for sp in listed(signer_dir):
+            if not sp.is_file() or not HEX64_RE.match(sp.name):
+                continue
+            try:
+                raw = sp.read_bytes()
+            except OSError as exc:
+                raise StoreUnreadable(f"{sp}: {exc.strerror or exc}") from exc
+            try:
+                st = json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError, RecursionError):
+                continue
+            if not isinstance(st, dict) or not isinstance(st.get("signer"), str) or not isinstance(st.get("body"), dict):
+                continue
+            kind, signer, body = st.get("kind"), st["signer"], st["body"]
+            if sp.name in view.logs.get(signer, {}):
+                continue  # the same statement filed twice
+            seq, prev, merges = st.get("seq"), st.get("prev"), st.get("merges", [])
+            placeable = (
+                isinstance(seq, int) and not isinstance(seq, bool) and seq >= 0
+                and (prev is None or isinstance(prev, str))
+                and isinstance(merges, list) and all(isinstance(m, str) for m in merges)
+            )
+            view.logs.setdefault(signer, {})[sp.name] = (
+                seq if placeable else -1,
+                prev if placeable else None,
+                tuple(merges) if placeable else (),
+                kind if isinstance(kind, str) else "",
+            )
+            if kind == "authored":
+                content = body.get("content")
+                digest = content.get("digest") if isinstance(content, dict) else None
+                if isinstance(digest, str) and DIGEST_RE.match(digest):
+                    view.claims.setdefault(digest, {}).setdefault(signer, []).append(
+                        (seq if placeable else -1, sp.name, body)
+                    )
+            elif kind == "retracts" and isinstance(body.get("of"), str):
+                view.retracted.setdefault(signer, set()).add(body["of"])
+            elif kind == "genesis" and sp.name == collection:
+                view.genesis_held = True
+                view.hub_signers.add(signer)
+                # A controller is a signer ID, or an object that names one under "key" (an identity is no signer).
+                for key in body.get("controllers") if isinstance(body.get("controllers"), list) else []:
+                    key = key.get("key") if isinstance(key, dict) else key
+                    if isinstance(key, str):
+                        view.hub_signers.add(key)
+    return view
+
+
+def placed_lines(log: dict[str, tuple[int, str | None, tuple[str, ...], str]]) -> set[str]:
+    """The IDs of a signer's statements that chain to the start of their log (seq 0) through `prev` and `merges`.
+
+    Any other statement of theirs is `detached`: commons counts no licence or other default from it until the
+    lines it follows are held (research-commons wire format §7).
+    """
+    placed: set[str] = set()
+    for sid, (seq, prev, merges, _kind) in sorted(log.items(), key=lambda item: item[1][0]):
+        if seq == 0:
+            chains = prev is None and not merges
+        else:
+            chains = (
+                seq > 0 and prev in placed and log[prev][0] == seq - 1
+                and all(m in placed and log[m][0] < seq for m in merges)
+            )
+        if chains:
+            placed.add(sid)
+    return placed
+
+
+def line_history(log: dict[str, tuple[int, str | None, tuple[str, ...], str]], sid: str) -> set[str]:
+    """Every statement of the signer's log that `sid` follows through `prev` and `merges`."""
+    seen: set[str] = set()
+    todo = [sid]
+    while todo:
+        _seq, prev, merges, _kind = log[todo.pop()]
+        for nxt in ((prev,) if prev is not None else ()) + merges:
+            if nxt in log and nxt not in seen:
+                seen.add(nxt)
+                todo.append(nxt)
+    return seen
+
+
+def authored_terms(body: dict[str, Any]) -> str:
+    """What an edition takes from an `authored` statement, as one comparable string: its type, media type,
+    licence and availability, whatever JSON values they hold."""
+    content = body.get("content") if isinstance(body.get("content"), dict) else {}
+    return json.dumps(
+        [body.get("type"), content.get("media_type"), body.get("licence"), body.get("availability")],
+        sort_keys=True, default=str,
+    )
+
+
+def take_contribution(
+    head: str, digest: str, store_dir: Path, view: StoreView, credited: str | None = None
+) -> tuple[Contribution | None, str | None]:
+    """The contributor's `authored` statement for a staged file, or why an edition cannot take the file as it is.
+
+    `head` names the file in a message. `credited` is the signer an earlier edition took these bytes under.
+    """
+    signers = view.claims.get(digest, {})
+    if not signers:
+        if credited is not None:
+            return None, (
+                f"{head}: the store at {store_dir} holds no `authored` statement for its bytes ({digest}), and the "
+                f"previous edition took them under {credited}'s. Pass the hub store checkout, pulled."
+            )
+        return None, (
+            f"{head}: the store at {store_dir} holds no `authored` statement for its bytes ({digest}). Merge the "
+            "contributor's pull request and pull it into that clone, and stage the file byte for byte as they signed it."
+        )
+    if len(signers) > 1:
+        ours = ", one of them this hub's own key" if view.hub_signers & set(signers) else ""
+        return None, (
+            f"{head}: {len(signers)} signers claim its bytes ({', '.join(sorted(signers))}{ours}), so a reader shows "
+            "its authorship as `contested` (research-commons KNOWN-LIMITS L-01) and an edition cannot take it as one "
+            "contributor's. Write the page in the hub's words instead (docs/05, What Was Sent to the Hub)."
+        )
+    ((signer, statements),) = signers.items()
+    if signer in view.hub_signers:
+        return None, (
+            f"{head}: the only `authored` statement for its bytes is this hub's own ({signer}), so it is no "
+            "contribution. Build it without --contributed."
+        )
+    if credited is not None and signer != credited:
+        return None, (
+            f"{head}: the previous edition took its bytes under {credited}'s `authored` statement, and the store holds "
+            f"{signer}'s alone. Pass the hub store checkout, pulled."
+        )
+    retracted = sorted(sid for _seq, sid, _body in statements if sid in view.retracted.get(signer, set()))
+    if retracted:
+        return None, (
+            f"{head}: its contributor {signer} retracted their `authored` statement for it ({', '.join(retracted)}), "
+            "which asks that it be recalled. Leave it out of this edition."
+        )
+    log = view.logs.get(signer, {})
+    cut = sorted(sid for sid, (_seq, _prev, _merges, kind) in log.items() if kind in ("revoke_key", "rotate_key"))
+    if cut:
+        return None, (
+            f"{head}: the log of its contributor {signer} holds a `revoke_key` or `rotate_key` statement "
+            f"({', '.join(cut)}), which changes which of their statements count, and this build does not read that. "
+            "Write the page in the hub's words instead (docs/05, What Was Sent to the Hub)."
+        )
+    placed = placed_lines(log)
+    detached = sorted(sid for _seq, sid, _body in statements if sid not in placed)
+    if detached:
+        return None, (
+            f"{head}: {signer}'s `authored` statement for its bytes ({', '.join(detached)}) does not chain to the "
+            "start of their log in this store (`detached`), so a reader counts no licence from it. Their earlier "
+            "statements are missing: merge the pull request that carries them first."
+        )
+    # A statement is current unless a later `authored` statement of theirs for these bytes follows it. On a forked
+    # log each branch can hold one, and a term on which they differ reads as `contested` (claims model §5.1).
+    histories = {sid: line_history(log, sid) for _seq, sid, _body in statements}
+    current = [item for item in statements if not any(item[1] in seen for sid, seen in histories.items() if sid != item[1])]
+    if len({authored_terms(body) for _seq, _sid, body in current}) > 1:
+        return None, (
+            f"{head}: {signer}'s log forks, and its branches give these bytes different terms "
+            f"({', '.join(sorted(sid for _seq, sid, _body in current))}), so a reader shows them as `contested`. "
+            "They settle it with one more `authored` statement for the bytes that names the other branch in `merges`."
+        )
+    _seq, sid, body = max(current, key=lambda item: (item[0], item[1]))
+    content = body.get("content") if isinstance(body.get("content"), dict) else {}
+    atype, mtype, lic, avail = body.get("type"), content.get("media_type"), body.get("licence"), body.get("availability")
+    problems: list[str] = []
+    if not SIGNER_ID_RE.match(signer):
+        problems.append(f"its signer {_shown(signer)} is not a signer ID of the form {SIGNER_ID_FORMS}")
+    if atype not in AUTHORED_TYPES:
+        problems.append(f"its type is {_shown(atype)}, and an inventory row takes one of {', '.join(AUTHORED_TYPES)}")
+    if not isinstance(mtype, str) or len(mtype.strip()) < 3:
+        problems.append(f"its media type is {_shown(mtype)}")
+    if not isinstance(lic, str) or len(lic.strip()) < 2 or lic.strip() == "NOASSERTION":
+        problems.append(f"its licence is {_shown(lic)}, and a file the hub republishes needs one declared (R6)")
+    if not (isinstance(avail, dict) and avail.get("obtainable") is True and avail.get("redistribution") == "permitted"):
+        problems.append(
+            f'its availability is {_shown(avail)}, not {{"obtainable": true, "redistribution": "permitted"}}, '
+            "so the hub cannot serve it (R7)"
+        )
+    if not (store_dir / "blobs" / "sha256" / digest[len("sha256:") :]).is_file():
+        problems.append("the store does not hold its bytes under blobs/sha256/")
+    if problems or not isinstance(atype, str) or not isinstance(mtype, str) or not isinstance(lic, str):
+        return None, (
+            f"{head}: the current `authored` statement for it, {sid} by {signer}, does not let an edition take the "
+            "file as it is: " + "; ".join(problems) + "."
+        )
+    return Contribution(signer, sid, atype, mtype, lic), None
 
 
 def earlier_build_note(out_drafts: Path) -> str | None:
@@ -3256,6 +3523,11 @@ def generate_publish_script(
         lines.append(" \\\n  ".join(cmd_parts))
         lines.append("")
 
+    if plan.get("contributed"):
+        lines.append("# Taken as their contributors signed them: this hub signs no `authored` statement for these.")
+        for item in plan["contributed"]:
+            lines.append(f"#   {json.dumps(item['path'])} by {json.dumps(item['author'])}")
+        lines.append("")
     lines.append("# Describes statements are always raw-key (no --as / --grant in rc/2 fixed-root-v1).")
     for name, drel in describes:
         lines.append(
@@ -3324,6 +3596,26 @@ def main(argv: list[str] | None = None) -> int:
         "earlier editions were compiled before unchanged pages were re-annotated (one statement per file)",
     )
     parser.add_argument(
+        "--contributed",
+        action="append",
+        default=[],
+        metavar="PATH",
+        help="A staged file its contributor signed, published as it is (repeatable; its path inside --staging-dir). "
+        "This hub signs no `authored` statement for it: the edition takes it under the contributor's own, which "
+        "--store has to hold, and its inventory row names the contributor's signer ID as its author. A later "
+        "edition finds it again by its bytes in --prev-inventory, without this option (docs/03-hub-standard.md, 4.4)",
+    )
+    parser.add_argument(
+        "--store",
+        type=Path,
+        default=None,
+        help="The hub store checkout (the directory holding rc-store), with the contributors' pull requests merged "
+        "and pulled. Pass it on every build: a new or changed file whose bytes a key other than the hub's has signed "
+        "is then taken only with --contributed, and never signed by this hub. The hub's keys are the signer of the "
+        "collection's genesis and the keys its controllers name. Needed with --contributed, and when "
+        "--prev-inventory lists a file its contributor signed. Nothing in it is written",
+    )
+    parser.add_argument(
         "--out-drafts",
         required=True,
         type=Path,
@@ -3352,6 +3644,34 @@ def main(argv: list[str] | None = None) -> int:
     if not HEX64_RE.match(prev_edition):
         print(f"error: --prev-edition must be 64 lowercase hex characters: {prev_edition}", file=sys.stderr)
         return 2
+    if args.contributed and args.store is None:
+        print(
+            "error: --contributed needs --store, the hub store checkout that holds the contributors' `authored` "
+            "statements: without them this build cannot tell who signed the files, or under which licence.",
+            file=sys.stderr,
+        )
+        return 2
+    if args.store is not None and not (args.store / "rc-store").is_file():
+        print(f"error: --store {args.store} holds no rc-store file: pass the hub store checkout.", file=sys.stderr)
+        return 2
+    view: StoreView | None = None
+    if args.store is not None:
+        try:
+            view = read_store(args.store, args.collection)
+        except StoreUnreadable as exc:
+            print(
+                f"error: cannot read {exc}: every statement under --store has to be readable, or this build cannot "
+                "tell who signed which bytes.",
+                file=sys.stderr,
+            )
+            return 2
+        if not view.genesis_held:
+            print(
+                f"error: --store {args.store} does not hold the genesis statement of the collection {args.collection}, "
+                "which names this hub's keys: pass the store checkout of this hub, pulled.",
+                file=sys.stderr,
+            )
+            return 2
 
     staging_dir: Path = args.staging_dir
     if not staging_dir.is_dir():
@@ -3362,12 +3682,14 @@ def main(argv: list[str] | None = None) -> int:
     # directory and in --out-drafts.
     prev_map: dict[str, str] = {}
     prev_roles: dict[str, str] = {}
+    prev_contributed: dict[str, dict[str, str]] = {}
     prev_inv_digest: str | None = None
     try:
         check_out_drafts(args.out_drafts)
         if args.prev_inventory is not None:
             previous = read_previous_inventory(args.prev_inventory, args.collection)
             prev_map, prev_roles, prev_inv_digest = previous.contents, previous.roles, previous.digest
+            prev_contributed = previous.contributed
             if previous.tag == args.tag:
                 print(
                     f"warning: --prev-inventory {args.prev_inventory} carries the tag '{previous.tag}', which is the "
@@ -3379,13 +3701,22 @@ def main(argv: list[str] | None = None) -> int:
     except ArgumentError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+    if prev_contributed and view is None:
+        print(
+            f"error: --prev-inventory lists {len(prev_contributed)} file(s) that contributors signed (rows with an "
+            '"author"). Pass --store, the hub store checkout, so this build can find them by their bytes and check '
+            "them against the store again.",
+            file=sys.stderr,
+        )
+        return 2
     if args.prev_inventory is None and prev_edition != args.collection:
         print(
             "warning: --prev-edition is given without --prev-inventory, so this build cannot tell what that edition "
             "held: every file will be published again, and none will supersede its earlier version. If that edition "
             f"has an inventory.json with the schema {INVENTORY_SCHEMA}, save it from the store by its digest and pass "
             "it as --prev-inventory: only new and changed files are then published, each superseding the version "
-            "before it.",
+            "before it."
+            + ("" if view is not None else " Pass --store as well: without it, this build cannot tell which files contributors signed."),
             file=sys.stderr,
         )
 
@@ -3480,6 +3811,46 @@ def main(argv: list[str] | None = None) -> int:
             rec["supersedes"] = prev_map[rel]
         file_records.append(rec)
 
+    # Files a contributor signed: the edition takes them under the contributor's `authored` statement, and
+    # this hub signs none for them (docs/03 §4.4, Credit). A file an earlier edition took that way is found by
+    # its bytes, wherever it is staged now, and checked against the store again. With --store, no other new or
+    # changed file whose bytes a key other than the hub's has signed is signed by this hub.
+    contributed: dict[str, Contribution] = {}
+    by_path = {rec["path"]: rec for rec in file_records}
+    credited = {row["content"]: row["author"] for row in prev_contributed.values()}
+    for path in sorted(set(args.contributed) - set(by_path)):
+        errors.append(
+            f"--contributed {path}: no such file in the staging directory (give its path inside --staging-dir, "
+            "as the inventory lists it)"
+        )
+    if view is not None and args.store is not None:
+        for rec in file_records:
+            path, digest = rec["path"], rec["content"]
+            if path in args.contributed or digest in credited:
+                head = f"--contributed {path}" if path in args.contributed else f"{path} (a contribution in the previous edition)"
+                taken, problem = take_contribution(head, digest, args.store, view, credited.get(digest))
+                if problem:
+                    errors.append(problem)
+                elif taken is not None:
+                    contributed[path] = taken
+            elif prev_map.get(path) != digest:
+                others = sorted(set(view.claims.get(digest, {})) - view.hub_signers)
+                if others:
+                    errors.append(
+                        f"{path}: its bytes ({digest}) carry an `authored` statement by {', '.join(others)}, and this "
+                        "hub signs none for bytes another key has signed: their authorship would read as `contested`. "
+                        f"Pass --contributed {path} to take it as they signed it, or write the page in the hub's words "
+                        "(docs/05, What Was Sent to the Hub)."
+                    )
+    for path, taken in sorted(contributed.items()):
+        declared = frontmatters.get(path, {}).get("licence")
+        if isinstance(declared, str) and declared.strip() and declared.strip() != taken.licence:
+            errors.append(
+                f"{path}: its frontmatter says `licence: {declared.strip()}`, and its contributor signed it under "
+                f"{taken.licence}. A contributed file cannot be edited, so it cannot be taken as it is."
+            )
+        by_path[path].update(type=taken.type, media_type=taken.media_type, licence=taken.licence, author=taken.author)
+
     # Resolve every page's cites / submissions / relations once. The graph and the
     # annotations are both written from this, and an ambiguous reference stops the build.
     references = resolve_references(args.challenge, file_records, frontmatters, bibliography_keys, ledger)
@@ -3511,9 +3882,6 @@ def main(argv: list[str] | None = None) -> int:
     )
     graph_bytes = canonical_json_bytes(graph_obj)
     graph_path = staging_dir / "data" / "semantic-graph.jsonld"
-    graph_path.parent.mkdir(parents=True, exist_ok=True)
-    graph_path.write_bytes(graph_bytes)
-
     graph_digest = sha256_bytes(graph_bytes)
     graph_rec: dict[str, Any] = {
         "path": "data/semantic-graph.jsonld",
@@ -3544,8 +3912,26 @@ def main(argv: list[str] | None = None) -> int:
     }
     inventory_bytes = canonical_json_bytes(inventory_obj)
     inventory_path = staging_dir / "inventory.json"
-    inventory_path.write_bytes(inventory_bytes)
     inventory_digest = sha256_bytes(inventory_bytes)
+
+    # The two files this build writes are the hub's own: no other key may have signed their bytes either.
+    if view is not None:
+        claimed = [
+            f"{rel}: its bytes ({digest}) carry an `authored` statement by {', '.join(others)}, and this hub signs "
+            "none for bytes another key has signed. Change any staged file and build again."
+            for rel, digest, before in (
+                ("data/semantic-graph.jsonld", graph_digest, prev_map.get("data/semantic-graph.jsonld")),
+                ("inventory.json", inventory_digest, prev_inv_digest),
+            )
+            if digest != before and (others := sorted(set(view.claims.get(digest, {})) - view.hub_signers))
+        ]
+        if claimed:
+            for err in claimed:
+                print(f"validation error: {err}", file=sys.stderr)
+            return stopped(args.out_drafts)
+    graph_path.parent.mkdir(parents=True, exist_ok=True)
+    graph_path.write_bytes(graph_bytes)
+    inventory_path.write_bytes(inventory_bytes)
 
     inv_rec: dict[str, Any] = {
         "path": "inventory.json",
@@ -3596,18 +3982,29 @@ def main(argv: list[str] | None = None) -> int:
 
     (out_drafts / "edition.json").write_bytes(canonical_json_bytes(edition_draft))
 
-    # Determine which blobs are new or changed relative to --prev-inventory
+    # Determine which blobs are new or changed relative to --prev-inventory. A contributed file is never
+    # signed here, changed or not: its contributor's `authored` statement stands alone.
     publish_blobs: list[dict[str, Any]] = []
     skipped_unchanged: list[str] = []
+    taken_as_signed: list[dict[str, Any]] = []
+    changed_paths: set[str] = set()
     for r in file_records:
-        if prev_map.get(r["path"]) == r["content"]:
+        unchanged = prev_map.get(r["path"]) == r["content"]
+        if not unchanged:
+            changed_paths.add(r["path"])
+        if r["path"] in contributed:
+            taken = contributed[r["path"]]
+            taken_as_signed.append(
+                {"path": r["path"], "content": r["content"], "author": taken.author, "statement": taken.statement, "unchanged": unchanged}
+            )
+        elif unchanged:
             skipped_unchanged.append(r["path"])
         else:
             publish_blobs.append(r)
     if prev_inv_digest != inventory_digest:
         publish_blobs.append(inv_rec)
+        changed_paths.add(inv_rec["path"])
 
-    changed_paths = {r["path"] for r in publish_blobs}
     all_describes = build_describes_drafts(
         challenge=args.challenge,
         collection=args.collection,
@@ -3647,6 +4044,7 @@ def main(argv: list[str] | None = None) -> int:
         "signed_string_limit": SIGNED_STRING_LIMIT,
         "publish_blobs": publish_blobs,
         "skipped_unchanged": skipped_unchanged,
+        "contributed": taken_as_signed,
         "describes_drafts": emitted_describes,
         "reannotated": [{"path": path, "because": reannotated[path]} for path in sorted(reannotated)],
         "refresh_annotations": args.refresh_annotations,
@@ -3677,6 +4075,11 @@ def main(argv: list[str] | None = None) -> int:
         f"new/changed blobs={len(publish_blobs)}, unchanged reused={len(skipped_unchanged)}, "
         f"describes drafts={len(emitted_describes)})."
     )
+    if taken_as_signed:
+        print(
+            f"Taken as their contributors signed them, with no `authored` statement by this hub: {len(taken_as_signed)} "
+            'file(s) (see "contributed" in publish-plan.json).'
+        )
     if reannotated:
         print(
             f"Re-annotated {len(reannotated)} unchanged file(s) because a file they link to changed or was added, "

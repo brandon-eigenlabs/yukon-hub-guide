@@ -125,6 +125,11 @@
             "type": "string",
             "pattern": "^sha256:[0-9a-f]{64}$",
             "description": "Prior edition's content digest for this logical path when modified."
+          },
+          "author": {
+            "type": "string",
+            "pattern": "^(ed25519:[0-9a-f]{64}|0x[0-9a-f]{40})$",
+            "description": "The signer ID of the file's own `authored` statement, for a file its contributor signed: `ed25519:` and 64 hex digits, or `0x` and 40 for an eip191-secp256k1 key. The edition takes the file as it is, and the hub signs no `authored` statement for it. Absent for the hub's own files."
           }
         }
       }

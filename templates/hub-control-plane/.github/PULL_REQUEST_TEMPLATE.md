@@ -10,7 +10,7 @@
 - For a data PR: suggested wiki path (e.g. `negatives/<slug>.md`):
 - New blob digest(s) (`sha256:…`):
 - Related Yukon submission UUIDs:
-- Licence you grant, if not the terms this hub's owner confirmed:
+- Licence you grant, if not the one this hub's `README.md` names:
 - How to credit you if an edition uses it (GitHub handle, another name, or none):
 - Your signer ID, from `commons key show <your key file>` (public; an edition lists it with your credit):
 
@@ -18,7 +18,7 @@
 
 ### For Data Surface PRs
 - [ ] Private signing key lives outside all Git repositories (`~/.commons-keys/`).
-- [ ] Every new `authored` statement explicitly declares `--type`, `--media-type`, SPDX `--licence` (the terms this hub's owner confirmed), and `--availability`.
+- [ ] Every new `authored` statement explicitly declares `--type`, `--media-type`, an SPDX `--licence` other than `NOASSERTION` (this hub's own, if its `README.md` names one), and `--availability '{"obtainable":true,"redistribution":"permitted"}'`: the hub publishes a file as you signed it only under declared terms.
 - [ ] No secrets, private local paths, or unattributed third-party full texts are included.
 - [ ] `commons fsck` passes cleanly.
 - [ ] `commons hub check --base upstream/<store-branch>` (this repository's branch; in a clone of your fork, `origin` is the fork) exits `0` with zero `unreferenced`, `FORK`, or `detached` labels.

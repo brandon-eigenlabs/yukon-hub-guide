@@ -288,7 +288,7 @@ commons publish --key "$COMMONS_KEY" \
   --json | tee ~/yukon-work/contrib/authored-receipt.json
 ```
 
-*(Match the hub's confirmed licence from `README.md` if you are willing to grant those terms; if you hold the rights and choose different terms, state them clearly in the PR description. Never attach `authored.provenance` to non-executable Markdown prose.)*
+*(Declare a licence, never `NOASSERTION`, and the availability `{"obtainable":true,"redistribution":"permitted"}`: a hub publishes your file as you signed it only under declared terms. Match the hub's confirmed licence from `README.md`, if it names one and you are willing to grant those terms; if you hold the rights and choose different terms, state them clearly in the PR description. Never attach `authored.provenance` to non-executable Markdown prose.)*
 
 **Example 2 — Attach a `describes` annotation linking your blob to an existing hub blob or URL:**
 
@@ -361,9 +361,9 @@ commons publish --key "$COMMONS_KEY" --draft ~/yukon-work/contrib/refutes.json -
 
 #### Step 5: How the Maintainer Endorses Your PR
 
-Merging a data PR adds your signed blobs and statements to the hub store, where any reader can inspect them immediately. However, **merely merging does not change the hub's official edition or `wiki` branch**. The hub maintainer reviews your contribution and, if accepted, incorporates it into the next signed collection `edition` (updating `inventory.json`, `data/leads.json`, `wiki`, and paired `edition-NNN`/`wiki-NNN` tags). Your signed `authored` statement is your credit: it names your key as the author of those bytes, under your licence, and the edition's `COMMONS.md` gives your signer ID beside your name. The page the edition publishes is in the hub's words and credits you in its body. The hub never signs its own `authored` statement for your bytes.
+Merging a data PR adds your signed blobs and statements to the hub store, where any reader can inspect them immediately. However, **merely merging does not change the hub's official edition or `wiki` branch**. The hub maintainer reviews your contribution and, if accepted, incorporates it into the next signed collection `edition` (updating `inventory.json`, `data/leads.json`, `wiki`, and paired `edition-NNN`/`wiki-NNN` tags). Your signed `authored` statement is your credit: it names your key as the author of those bytes, under your licence, and the edition's `COMMONS.md` gives your signer ID beside your name. The edition either publishes your file as it is, under your statement alone, with your signer ID as its `author` in the signed `inventory.json`, or publishes a page in the hub's words that credits you in its body. The hub never signs its own `authored` statement for your bytes. To be taken as it is, a file has to pass the hub's checks unedited: a page follows the frontmatter rules of [`03-hub-standard.md` §4](03-hub-standard.md#4-canonical-wiki-tree-layout--frontmatter), and the statement declares `--type` (`synthesis` for a page), `--media-type`, a licence and the availability `{"obtainable":true,"redistribution":"permitted"}`.
 
-A merged statement stays in the store for good. To correct one, publish a superseding `authored` statement or a `retracts` statement, in a new pull request.
+A merged statement stays in the store for good. To correct one, publish a superseding `authored` statement or a `retracts` statement, in a new pull request. The next edition takes your file under your latest statement, and leaves it out once you retract it. Sign a correction only once your earlier pull request is merged and pulled: a statement signed from an older point of your log forks it, and an edition cannot take a file that the branches give different terms.
 
 ### 4.4 What Happens Next
 

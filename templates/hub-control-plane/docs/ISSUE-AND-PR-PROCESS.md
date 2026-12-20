@@ -33,7 +33,7 @@ Human-readable Markdown projections live exclusively on the separate orphan **`w
 Open an issue first (§0): it tells you whether a page would be taken before you sign anything.
 
 1. Use a dedicated operational signing key stored **outside** all Git repositories (`chmod 700 ~/.commons-keys && commons key new --out ~/.commons-keys/<name>.key`). Never commit private keys.
-2. Include explicit `--type`, `--media-type`, SPDX `--licence` and `--availability` on every `authored` statement. Use the licence and redistribution terms this hub's owner has confirmed (see `README.md`); if you hold the rights to what you contribute and choose other terms, say so in the pull request.
+2. Include explicit `--type`, `--media-type`, SPDX `--licence` and `--availability` on every `authored` statement. Declare a licence, never `NOASSERTION`, and the availability `{"obtainable":true,"redistribution":"permitted"}`: the hub publishes a file as you signed it only under declared terms. Use this hub's licence if its owner has confirmed one (see `README.md`); if you hold the rights to what you contribute and choose other terms, say so in the pull request.
 3. Strip secrets, private paths, and raw private traces before publishing. Cite third-party papers and Yukon submissions by identifier/commit without relicensing them.
 4. Commit **only** `blobs/` and `statements/`.
 5. Verify locally before opening a PR, against this repository's store branch (`upstream` here; in a clone of your fork, `origin` is the fork):
@@ -53,6 +53,6 @@ Open an issue first (§0): it tells you whether a page would be taken before you
 ## 4. After an Issue or a Merge
 
 1. The curator replies within the time that `README.md` gives. Each issue and pull request ends one of three ways: taken into an edition, linked as a reported result, or not taken, with the reason.
-2. Merging a data pull request adds your signed blobs and statements to the store, where any reader can inspect them. It does not change an edition or the `wiki` branch. Only a later edition can use them, in a page in the hub's words. The hub never signs its own `authored` statement for your bytes.
+2. Merging a data pull request adds your signed blobs and statements to the store, where any reader can inspect them. It does not change an edition or the `wiki` branch. Only a later edition can use them: as they are, under your signature alone, or in a page in the hub's words. The hub never signs its own `authored` statement for your bytes.
 3. An edition that uses your contribution names you where it uses it, as you asked, and links your issue or pull request. Its `COMMONS.md` lists it under **Contribute back**, with your signer ID if you signed it: your signed statement is the credit that stays with your bytes. A cause you report for a failed run is credited by the link alone, and rows of `data/unaccepted.json` name nobody.
 4. A merged statement cannot be removed from the store, and a signed edition cannot be edited. To correct your own contribution, sign a superseding `authored` statement or a `retracts` statement, and open a new pull request.

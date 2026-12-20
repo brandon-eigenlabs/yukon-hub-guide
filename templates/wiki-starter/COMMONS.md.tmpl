@@ -97,7 +97,7 @@ To report a dead end you measured, a lead you tested, why a run failed, or a cor
 ## Analyses (Syntheses & Reports)
 
 - `COMMONS.md` (`authored`, `type: "report"`, `{{LICENCE_PROSE}}`): integration contract and R1–R14 self-review.
-- `README.md`, `overview/*.md`, `concepts/*.md`, `papers/*.md`, `submissions/*.md`, `leads/*.md`, `negatives/*.md` (`authored`, `type: "synthesis"`, `{{LICENCE_PROSE}}`): atomic cross-linked wiki pages without fake executable `provenance`, updated via `supersedes` when revised.
+- `README.md`, `overview/*.md`, `concepts/*.md`, `papers/*.md`, `submissions/*.md`, `leads/*.md`, `negatives/*.md` (`authored`, `type: "synthesis"`, `{{LICENCE_PROSE}}`): atomic cross-linked wiki pages without fake executable `provenance`, updated via `supersedes` when revised. A file taken as its contributor signed it keeps their type and licence instead: its row in `inventory.json` gives them and its `author` (see **Taken into this edition**).
 - `inventory.json`, `data/leads.json`, `data/semantic-graph.jsonld` (`authored`, `type: "dataset"`, `{{LICENCE_DATA}}`): compiled deterministically from staged sources.
 - `negatives/README.md` and `negatives/outcome-*.md` (`authored`, `type: "synthesis"`, `{{LICENCE_PROSE}}`): the index of every negative result, and one page per outcome class with a decided row, generated from `data/unaccepted.json` in every edition.
 
@@ -131,7 +131,7 @@ To report a dead end you measured, a lead you tested, why a run failed, or a cor
 | R3 | capture evidence | n.a. | Self-asserted extraction timestamp recorded in `frontier.json` and `COMMONS.md`. |
 | R4 | finality | ok | Competition standings explicitly dated and given 7-day shelf life while open. |
 | R5 | provenance & grade | ok | No fake executable `provenance` on prose; `commons verify` exits `0`. |
-| R6 | licence | {{ok / open}} | `{{LICENCE_DATA}}` (data) and `{{LICENCE_PROSE}}` (prose) on every `authored` statement, as the owner confirmed above; third-party work never relicensed. `open` while the owner has not confirmed and statements say `NOASSERTION`. |
+| R6 | licence | {{ok / open}} | `{{LICENCE_DATA}}` (data) and `{{LICENCE_PROSE}}` (prose) on every `authored` statement this hub signs, as the owner confirmed above; a file taken as its contributor signed it keeps their licence, which its inventory row gives; third-party work never relicensed. `open` while the owner has not confirmed and statements say `NOASSERTION`. |
 | R7 | availability | ok | Explicit `{"obtainable":true,"redistribution":"{{REDISTRIBUTION}}"}` on every blob; all bytes stored in `blobs/sha256/`. |
 | R8 | forbidden keys / PII | ok | Private keys, tokens, local paths, raw traces and full run logs excluded before staging; capture and staged tree scanned for credentials on every build; note bodies never copied; no solver named on a failure row. |
 | R9 | growth & size | ok | Atomic 1-file-per-entity layout; all blobs well under `hub-policy.json` 16 MiB cap; edition statement within the 65,536-byte limit (see Collections). |
