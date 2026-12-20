@@ -401,6 +401,7 @@ signed bytes = 521 + digits(seq) + Σ over content members of (96 + len(role))
 
 - `build_edition_staging.py` estimates the size, writes it to `publish-plan.json`, and refuses to generate an edition that cannot fit.
 - `commons publish --draft edition.json --dry-run --json` prints the exact `signed_bytes` and `signed_bytes_limit`. The generated publish script runs it before signing anything. On a statement that is too large, `commons` refuses with `size_bytes`, `limit_bytes` and `excess_bytes`.
+- The same dry run is the **predecessor check**, and that is the more valuable of its two jobs. `commons` accepts a draft whose `predecessors` does not name the resource's current edition, and returns `warnings` with exit 0: the edition is signed and valid, and simply never becomes current. The generated publish script stops on a non-empty `warnings` array, before anything is signed; `COMMONS_ALLOW_WARNINGS=1` signs anyway. Read the predecessor from `commons show <collection> --json` -> `resource_view.current`.
 - Both checks keep 16 bytes clear of the limit. They run before the edition statement has its real sequence number, which comes after every other statement of the edition and may have one more digit.
 - A member's role is counted in every edition. Shorter roles buy room, but changing a role changes how readers find files, so do not rename roles to save bytes.
 
