@@ -355,13 +355,13 @@ commons publish --key "$COMMONS_KEY" --draft ~/yukon-work/contrib/refutes.json -
    git push -u origin contrib/<short-topic>
    ```
    *(Do not use `commons push`: it refuses an `authored` statement without provenance unless an `anchors` statement by the same signer covers it, and a hub's anchors never cover your statements. You need no anchor: the hub's check does not require one ([`03-hub-standard.md` §7.4](03-hub-standard.md#74-timestamp-anchors)).)*
-4. **Open a Pull Request** against `upstream/next` using the hub's PR template (`Data surface only`), naming the suggested wiki path (e.g., `negatives/<slug>.md`), the new blob digest (`sha256:...`), any related Yukon submission UUIDs, the licence if it differs from the hub's confirmed terms, and how to credit you (§4.2).
+4. **Open a Pull Request** against `upstream/next` using the hub's PR template (`Data surface only`), naming the suggested wiki path (e.g., `negatives/<slug>.md`), the new blob digest (`sha256:...`), any related Yukon submission UUIDs, the licence if it differs from the hub's confirmed terms, how to credit you (§4.2), and your signer ID. `commons key show "$COMMONS_KEY"` prints it, and it is public: it lets the hub tie your key to you.
 
 > **Why local `commons hub check` matters:** On public repositories GitHub does not automatically start `pull_request_target` workflows by default. Running `commons hub check --base upstream/next` yourself catches policy, size, and log-continuity errors before the maintainer reviews your PR. The PR's own check then shows a startup failure: that is expected, and the maintainer runs the check by hand before merging.
 
 #### Step 5: How the Maintainer Endorses Your PR
 
-Merging a data PR adds your signed blobs and statements to the hub store, where any reader can inspect them immediately. However, **merely merging does not change the hub's official edition or `wiki` branch**. The hub maintainer reviews your contribution and, if accepted, incorporates it into the next signed collection `edition` (updating `inventory.json`, `data/leads.json`, `wiki`, and paired `edition-NNN`/`wiki-NNN` tags). The maintainer either stages your file byte for byte, so that your signed `authored` statement still covers the published bytes, or rewrites it in the hub's words and credits you in its body.
+Merging a data PR adds your signed blobs and statements to the hub store, where any reader can inspect them immediately. However, **merely merging does not change the hub's official edition or `wiki` branch**. The hub maintainer reviews your contribution and, if accepted, incorporates it into the next signed collection `edition` (updating `inventory.json`, `data/leads.json`, `wiki`, and paired `edition-NNN`/`wiki-NNN` tags). Your signed `authored` statement is your credit: it names your key as the author of those bytes, under your licence, and the edition's `COMMONS.md` gives your signer ID beside your name. The page the edition publishes is in the hub's words and credits you in its body. The hub never signs its own `authored` statement for your bytes.
 
 A merged statement stays in the store for good. To correct one, publish a superseding `authored` statement or a `retracts` statement, in a new pull request.
 
@@ -369,7 +369,7 @@ A merged statement stays in the store for good. To correct one, publish a supers
 
 The hub's `README.md` says under **Contribute back** who reads contributions and how soon. This guide's default ([`03-hub-standard.md` §4.4](03-hub-standard.md#44-the-contribute-back-section)) is a first reply within 3 days, and a decision at the next edition or within 14 days, whichever comes first. Each issue or pull request ends in one of three ways:
 
-- **Taken into an edition.** The page or register entry that uses it names you as you asked and links your issue or pull request. A file taken byte for byte cannot name you: your own signed statement and the `COMMONS.md` line credit it. That edition's `COMMONS.md` lists it under **Contribute back**, and the maintainer answers with the edition's tags.
+- **Taken into an edition.** The page or register entry that uses it names you as you asked and links your issue or pull request. That edition's `COMMONS.md` lists it under **Contribute back**, with your signer ID if you signed it, and the maintainer answers with the edition's tags.
 - **Linked as a reported result.** The negatives index links your issue as a negative result reported elsewhere, with a label the hub writes.
 - **Not taken,** with the reason.
 

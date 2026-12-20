@@ -12,6 +12,7 @@
 - Related Yukon submission UUIDs:
 - Licence you grant, if not the terms this hub's owner confirmed:
 - How to credit you if an edition uses it (GitHub handle, another name, or none):
+- Your signer ID, from `commons key show <your key file>` (public; an edition lists it with your credit):
 
 ## Verification Checklist
 
