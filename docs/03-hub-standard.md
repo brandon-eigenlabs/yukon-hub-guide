@@ -100,7 +100,8 @@ Copy all files from [`templates/hub-control-plane/`](../templates/hub-control-pl
   done
   ```
   This leaves ordinary pushes by the owner as they are. `enforce_admins` makes the rule apply to the owner too.
-- **`.github/ISSUE_TEMPLATE/` (Mandatory): the issue form.** `finding.yml` is the **Report a finding** form that the hub's **Contribute back** section (§4.4) links. `config.yml` links the private channel for withholding rows and the guide's collaborator workflow. GitHub needs full URLs there, so fill in `{{OWNER}}` and `{{REPO_NAME}}` in `config.yml`, and change its first link if the owner chose another channel. Keep Issues enabled on the repository.
+- **`.github/ISSUE_TEMPLATE/` (Mandatory): the issue form.** `finding.yml` is the **Report a finding** form that the hub's **Contribute back** section (§4.4) links. `config.yml` links the private channel for withholding rows and the guide's collaborator workflow. GitHub needs full URLs there, so fill in `{{OWNER}}` and `{{REPO_NAME}}` in `config.yml`, and change its first link if the owner chose another channel. Keep Issues enabled on the repository. GitHub adds the form's `finding` label only if the repository has that label: create it with `gh label create finding --repo <owner>/<repo>`.
+- **Private vulnerability reporting, when it is the hub's channel (§4.4).** Turn it on when you create the repository, before anything links it: `gh api -X PUT repos/<owner>/<repo>/private-vulnerability-reporting` (it needs an admin of the repository). Until it is on, the link in `README.md`, `config.yml` and every `COMMONS.md` opens a page solvers cannot use, and requests to withhold rows end up in public issues.
 
 ---
 
@@ -334,7 +335,7 @@ Four of these are the hub owner's to decide, like the licence (§6.1). The templ
 | Private channel for withholding rows | GitHub's private vulnerability reporting, which the owner turns on for the hub repository. The solver opens the repository's **Security** tab, chooses **Report a vulnerability** and titles the report `Withhold rows`. Only the solver and the repository's maintainers see it. |
 | Response time | A first reply within 3 days. A decision comes at the next edition or within 14 days, whichever is first. A hub that publishes no edition in that time still replies. |
 | Signed data pull requests | Welcome. An issue opened first tells the contributor whether a page would be taken. The maintainer checks a pull request from a fork by hand, because its check does not start (§3). |
-| Licence for issue text | `CC-BY-4.0` for prose and `CC0-1.0` for data, unless the contributor states other terms. |
+| Licence for issue text | The issue form asks for a grant and fills in `CC-BY-4.0` for prose and `CC0-1.0` for data, which the contributor can change. An issue with no grant, such as a blank issue, is used for its facts only (below). |
 
 Whatever the channel, a request to withhold rows needs only the solver's Yukon login or the submission IDs, and no reason. It is never made in a public issue. The rows leave the next edition. An edition already signed cannot be changed, so its tags keep them (§4.3, Privacy).
 
@@ -344,8 +345,8 @@ An issue that grants no licence is still read. Its facts (IDs, numbers, commands
 
 When an edition takes a page or a register entry from an issue or pull request, it names the contributor where it uses the contribution, the way they asked. That is their GitHub handle, unless they gave another name or asked for none. It also links the issue or pull request. Under **Contribute back**, the edition's `COMMONS.md` lists every contribution it took in, with the same credit and link.
 
-- **Failure rows stay unnamed** (§4.3, Privacy). A reported cause of a failed run is credited on its class page by a link to the issue, with no name. The row's label and excerpt stay in the hub's words.
-- **A signed file taken as it is** keeps its contributor's signed `authored` statement in the log, beside the hub's own. When the curator rewrites a page instead, the page credits the contributor in its body.
+- **Failure rows stay unnamed** (§4.3, Privacy). A reported cause of a failed run is credited by a link to the issue alone, with no name, on its class page and in `COMMONS.md`. The row's label and excerpt stay in the hub's words.
+- **A signed file taken as it is** cannot be changed to name anyone. Its contributor's signed `authored` statement stays in the log beside the hub's own, and the `COMMONS.md` line credits it. When the curator rewrites a page instead, the page credits the contributor in its body.
 - **Submissions are credited as Yukon lists their authors.** That applies in accepted results and in case studies.
 
 ---

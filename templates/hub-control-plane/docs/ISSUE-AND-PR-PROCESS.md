@@ -12,7 +12,7 @@ Open an issue on this repository and choose **Report a finding**. Use it for a d
 2. the Yukon challenge and track, full submission UUIDs, the evaluated commit, and any paper DOI or arXiv/ePrint ID;
 3. the exact command, the baseline and the measured result, with integers above `2^53 - 1` as decimal strings;
 4. how to credit you if an edition uses it: your GitHub handle, another name, or none;
-5. the licence you grant for your text. It is `CC-BY-4.0` for prose and `CC0-1.0` for data unless you state other terms. Without a grant, the curator may state the facts in the hub's words and link your issue, but copies none of your prose.
+5. the licence you grant for your text. The form fills in `CC-BY-4.0` for prose and `CC0-1.0` for data; change it if you want other terms. Without a grant, the curator may state the facts in the hub's words and link your issue, but copies none of your prose.
 
 Never paste tokens, credentials, private paths, private logs or third-party full text. Do not ask in an issue for your rows to be withheld: use the private channel that `README.md` names.
 
@@ -29,6 +29,8 @@ Every push and every pull request to the store branch (`next` or `main`) MUST to
 Human-readable Markdown projections live exclusively on the separate orphan **`wiki`** branch, never on the store branch.
 
 ## 2. Contributing New Signed Data
+
+Open an issue first (§0): it tells you whether a page would be taken before you sign anything.
 
 1. Use a dedicated operational signing key stored **outside** all Git repositories (`chmod 700 ~/.commons-keys && commons key new --out ~/.commons-keys/<name>.key`). Never commit private keys.
 2. Include explicit `--type`, `--media-type`, SPDX `--licence` and `--availability` on every `authored` statement. Use the licence and redistribution terms this hub's owner has confirmed (see `README.md`); if you hold the rights to what you contribute and choose other terms, say so in the pull request.
@@ -52,5 +54,5 @@ Human-readable Markdown projections live exclusively on the separate orphan **`w
 
 1. The curator replies within the time that `README.md` gives. Each issue and pull request ends one of three ways: taken into an edition, linked as a reported result, or not taken, with the reason.
 2. Merging a data pull request adds your signed blobs and statements to the store, where any reader can inspect them. It does not change an edition or the `wiki` branch. Only a later edition can include them. The curator either takes a file as it is, so your signed `authored` statement stays with those bytes, or writes the page in the hub's words.
-3. An edition that uses your contribution names you where it uses it, as you asked, and links your issue or pull request. Its `COMMONS.md` lists it under **Contribute back**. Rows of `data/unaccepted.json` name nobody.
+3. An edition that uses your contribution names you where it uses it, as you asked, and links your issue or pull request. Its `COMMONS.md` lists it under **Contribute back**. A file taken as it is cannot name you: your signed statement and that line credit it. A cause you report for a failed run is credited by the link alone, and rows of `data/unaccepted.json` name nobody.
 4. A merged statement cannot be removed from the store, and a signed edition cannot be edited. To correct your own contribution, sign a superseding `authored` statement or a `retracts` statement, and open a new pull request.

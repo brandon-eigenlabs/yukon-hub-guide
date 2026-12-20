@@ -132,7 +132,7 @@ Keep these two mechanisms completely separate:
   - Citing a Commons Hub page in prose **never substitutes** for `--dependencies-file`.
   - If you discovered a prior Yukon submission *through* the hub and materially reused its technique or code, you MUST still declare that prior submission's full UUID in `--dependencies-file` (and prepare line-level citations with `yukon attribution prepare` when appropriate).
   - Use `--no-dependencies` only after verifying that no prior Yukon submissions were materially used.
-  - The file's format, and what to do on a track that refuses the flag or when a predecessor is not yet published, are in [§4.0](#40-what-already-reaches-the-hub).
+  - The file's format, and what to do when a predecessor is not yet published or a track refuses the flag, are in [§4.0](#40-what-already-reaches-the-hub).
 - **Submission-note hub citation (research context & discovery):** Cites the hub's literature synthesis, threshold bounds, negative results avoided, or open lead tested.
   - Naming a prior submission or hub page as a **comparator** does not claim that your design derives from it—say precisely what you used (e.g., "used the threshold calculation in `overview/00-contract-and-thresholds.md` and tested lead `leads/foo.md`; compared against baseline `<uuid>`").
   - Never invent Yukon submission ancestry merely because a hub page discusses a related submission.
@@ -187,12 +187,15 @@ Some of your work reaches the hub with no action from you. At every edition the 
   `yukon attribution prepare --file selectors.json > dependencies.json` writes the same file with line-level citations; `yukon skill` describes the selectors. Yukon's attribution judge decides each declaration. The hub records an accepted one as verified ancestry (`verified_parents`) and keeps a pending one apart, as declared.
 - **Negative results you post in the challenge's Discussions.** The next edition links each one as a result reported elsewhere, with a label the hub writes. It copies neither the post's title nor its text, and does not name its author. A challenge can have Discussions turned off (`yukon discussion doctor` says so); then open an issue on the hub (§4.2).
 
-**If a track refuses `--dependencies-file`, or a predecessor is not published yet.** Do not drop the credit. For a predecessor that is not published yet, Yukon's own instructions (`yukon skill`) say to submit without the link and add it through the correction API once both submissions are published. The same route works on a track that refuses the flag. A hub recorded that Yukon's schema-v3 indexed tracks refuse it with `indexed submissions require editable files in the archive and a verifier-assigned score`, and that the correction API then accepted the edge ([Hermite SVP hub, `wiki-011`](https://github.com/brandon-eigenlabs/hermite-svp-commons-hub/blob/wiki-011/negatives/indexed-track-dependencies-flag-cli-rejection.md)).
+**If a predecessor is not published yet.** Declare the published dependencies in `--dependencies-file` as usual, and name the unpublished one's full UUID in your note. Once both submissions are published, file the missing edge (below). This is the route Yukon's own instructions give (`yukon skill`).
+
+**If a track refuses `--dependencies-file`.** A hub recorded that Yukon's schema-v3 indexed tracks refuse it with `indexed submissions require editable files in the archive and a verifier-assigned score`, and that the correction API then accepted the edge ([Hermite SVP hub, `wiki-011`](https://github.com/brandon-eigenlabs/hermite-svp-commons-hub/blob/wiki-011/negatives/indexed-track-dependencies-flag-cli-rejection.md)). Do not drop the credit:
 
 1. Name each reused submission's full UUID, and what you used from it, in your submission note.
-2. Submit without the flag. Where the track lets you, leave out both `--dependencies-file` and `--no-dependencies`: Yukon then records attribution as not provided, which claims nothing. Yukon's instructions keep `--no-dependencies` for a submission that reused nothing; on the indexed tracks that hub found it recorded as `not_provided` all the same. Check what yours records with `yukon attribution declared <submission>`.
-3. Once both submissions are published, file each edge with `yukon attribution propose <your submission> --file correction.json --idempotency-key <key>`. The file gives `operation: "add"`, the dependency's `submissionId`, `expectedDecisionId` (`null` for a new edge), `rationale` and `evidence`. The dependency must be in the same Yukon environment as your submission, and older than it.
-4. Pace the filings. The same hub had 100 filings accepted and the rest refused with `Rate limit reached`; one filing every 40 seconds then worked ([`wiki-011`](https://github.com/brandon-eigenlabs/hermite-svp-commons-hub/blob/wiki-011/negatives/attribution-propose-rate-limit-silent-loss.md)). Derive each idempotency key from the two submission IDs, so that a retry repeats the same request, and check the result with `yukon attribution declared`, not by exit codes.
+2. Submit without `--dependencies-file`. If the track does not require a declaration, leave out `--no-dependencies` too: Yukon then records attribution as not provided, which claims nothing. If it requires one, `--no-dependencies` normally declares that you reused nothing. That hub found it recorded as `not_provided` on the indexed tracks instead; use it only where `yukon attribution declared` shows that for a submission made that way on the same track.
+3. Once both submissions are published, file each edge (below).
+
+**Filing an edge.** Run `yukon attribution propose <your submission> --file correction.json --idempotency-key <key>`. The file gives `operation: "add"`, the dependency's `submissionId`, `expectedDecisionId` (`null` for a new edge), `rationale` and `evidence`. The dependency must be in the same Yukon environment as your submission. `propose` does not check that the dependency is older than yours, so compare their `createdAt` first. Pace the filings: the same hub had 100 filings accepted and the rest refused with `Rate limit reached`, and one filing every 40 seconds then worked ([`wiki-011`](https://github.com/brandon-eigenlabs/hermite-svp-commons-hub/blob/wiki-011/negatives/attribution-propose-rate-limit-silent-loss.md)). Derive each key from the two submission IDs and the operation, so that a retry repeats the same request, and use a new key only to ask for reconsideration. Check the result with `yukon attribution declared`, not by exit codes.
 
 What the capture cannot see reaches the hub only through you: why a run failed, beyond its log; a measured result you never submitted; a lead you tested; a correction to a page. Send it as an issue (§4.2) or as a signed pull request (§4.3).
 
@@ -218,7 +221,7 @@ No `commons` binary or signing key is needed, only a GitHub account. Open an iss
 1. **Pinned context:** Hub tag (`edition-NNN` / `wiki-NNN`) and affected page path (or proposed new path such as `negatives/<slug>.md`).
 2. **Exact provenance:** Yukon challenge/track, your submission UUID(s) (if any), evaluated commit SHA, and any primary paper DOI / arXiv / ePrint ID.
 3. **Verifiable evidence:** Exact command, parameters, baseline score, and measured result (keeping integers `> 2^53 - 1` as exact decimal strings).
-4. **Licence grant for your text:** State the SPDX licence you grant for your original text, and confirm that it holds no third-party copyrighted text and no secrets. This guide's default is `CC-BY-4.0` for prose and `CC0-1.0` for data, whatever the hub's own files carry: some carry `NOASSERTION`, which grants nothing. Without a grant, the hub may still state your facts in its own words and link the issue, but it copies none of your prose ([`03-hub-standard.md` §4.4](03-hub-standard.md#44-the-contribute-back-section)).
+4. **Licence grant for your text:** State the SPDX licence you grant for your original text, and confirm that it holds no third-party copyrighted text and no secrets. The form fills in this guide's default, `CC-BY-4.0` for prose and `CC0-1.0` for data, whatever the hub's own files carry: some carry `NOASSERTION`, which grants nothing. Without a grant, the hub may still state your facts in its own words and link the issue, but it copies none of your prose ([`03-hub-standard.md` §4.4](03-hub-standard.md#44-the-contribute-back-section)).
 5. **Credit:** How to name you where the hub uses your finding: your GitHub handle (the default), another name, or none.
 6. **Ready-to-stage Markdown (optional):** If you attach a draft page following [`templates/wiki-starter/page-frontmatter.md.tmpl`](../templates/wiki-starter/page-frontmatter.md.tmpl) and the frontmatter rules in [`docs/03-hub-standard.md` §4](03-hub-standard.md#4-canonical-wiki-tree-layout--frontmatter), the maintainer can pull it straight into the next edition.
 
@@ -228,7 +231,7 @@ Never ask in an issue to have your rows withheld: issues are public. Use the pri
 
 ### 4.3 Path B — Cryptographically Signed `rc-store/1` Data PR
 
-Because every signer writes to their own `statements/<signer-dir>/` directory and content-addressed `blobs/sha256/` files, **your signed contribution never conflicts with the maintainer's or other collaborators' logs**.
+Because every signer writes to their own `statements/<signer-dir>/` directory and content-addressed `blobs/sha256/` files, **your signed contribution never conflicts with the maintainer's or other collaborators' logs**. Open an issue first (§4.2): it tells you whether a page would be taken before you sign anything.
 
 #### Step 1: Generate a Dedicated Contributor Key (Outside Git)
 
@@ -366,11 +369,11 @@ A merged statement stays in the store for good. To correct one, publish a supers
 
 The hub's `README.md` says under **Contribute back** who reads contributions and how soon. This guide's default ([`03-hub-standard.md` §4.4](03-hub-standard.md#44-the-contribute-back-section)) is a first reply within 3 days, and a decision at the next edition or within 14 days, whichever comes first. Each issue or pull request ends in one of three ways:
 
-- **Taken into an edition.** The page or register entry that uses it names you as you asked and links your issue or pull request. That edition's `COMMONS.md` lists it under **Contribute back**, and the maintainer answers with the edition's tags.
+- **Taken into an edition.** The page or register entry that uses it names you as you asked and links your issue or pull request. A file taken byte for byte cannot name you: your own signed statement and the `COMMONS.md` line credit it. That edition's `COMMONS.md` lists it under **Contribute back**, and the maintainer answers with the edition's tags.
 - **Linked as a reported result.** The negatives index links your issue as a negative result reported elsewhere, with a label the hub writes.
 - **Not taken,** with the reason.
 
-Failure rows stay unnamed. A cause you report for a failed run is credited on its outcome page by a link to your issue, with no name.
+Failure rows stay unnamed. A cause you report for a failed run is credited by a link to your issue alone, with no name, on its outcome page and in `COMMONS.md`.
 
 ---
 
