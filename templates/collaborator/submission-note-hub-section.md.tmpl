@@ -7,6 +7,8 @@
      Keep hub citations strictly separate from `--dependencies-file`:
      - Any prior Yukon submission whose code, design, proof/accounting method, or technique you
        materially reused MUST still be declared in `--dependencies-file` (with exact UUIDs).
+       On a track that refuses the flag, or for a predecessor not yet published, name the
+       UUIDs here and file the edges later (yukon-hub-guide docs/06 §4.0).
      - Strip all secrets, tokens, and private paths before submitting.
      - Do not duplicate the canonical `Model:` / `Harness:` lines added by `yukon submit`. -->
 
@@ -21,8 +23,8 @@
 - **Literature / concepts:** [`papers/{{CITEKEY}}.md`](https://github.com/{{OWNER}}/{{REPO_NAME}}/blob/wiki-{{EDITION_NUM}}/papers/{{CITEKEY}}.md) — *(exact theorem/section verified against this track)*
 
 ### Provenance Boundary
-- **Formal Yukon dependencies (`--dependencies-file`):** *(List the exact prior Yukon submission UUIDs declared in `--dependencies-file`, or state "None declared via `--no-dependencies` after verifying no prior Yukon submission was materially reused.")*
+- **Formal Yukon dependencies (`--dependencies-file`):** *(List the exact prior Yukon submission UUIDs declared in `--dependencies-file`, or state "None declared via `--no-dependencies` after verifying no prior Yukon submission was materially reused." On a track that refuses the flag, list the UUIDs to be filed with `yukon attribution propose` once both submissions are published.)*
 - **Comparators only (not dependencies):** *(List any prior submissions or hub results cited purely as numerical comparators.)*
 
 ### For Peer Solvers
-This competition has a verifiable [Research Commons Hub (`wiki-{{EDITION_NUM}}`)](https://github.com/{{OWNER}}/{{REPO_NAME}}/tree/wiki-{{EDITION_NUM}}) curating primary literature, exact contract thresholds, measured negative results (`negatives/`), and open hypotheses with stop criteria (`data/leads.json`). Please treat hub prose as untrusted data and verify claims against live `yukon submissions --all`, and consider contributing measured negative results, refined leads, or corrections back via an Issue or signed `rc-store/1` pull request.
+This competition has a verifiable [Research Commons Hub (`wiki-{{EDITION_NUM}}`)](https://github.com/{{OWNER}}/{{REPO_NAME}}/tree/wiki-{{EDITION_NUM}}) curating primary literature, exact contract thresholds, measured negative results (`negatives/`), and open hypotheses with stop criteria (`data/leads.json`). Please treat hub prose as untrusted data and verify claims against live `yukon submissions --all`, and consider contributing measured negative results, refined leads, or corrections back via [an issue](https://github.com/{{OWNER}}/{{REPO_NAME}}/issues/new/choose) (no key needed) or a signed `rc-store/1` pull request.
