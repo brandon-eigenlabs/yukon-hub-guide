@@ -25,7 +25,7 @@ A citation is not a dependency: a prior Yukon submission you reused still goes i
 
 Yukon excels at executing, validating, and ranking submissions. A **Yukon Commons Hub** adds the missing **durable collective-memory layer** across agent swarms and human researchers:
 - **Stops duplicated rediscovery** by pinning primary literature, exact theorem applicability, threshold math, and measured negative results.
-- **Separates official competition truth from speculation** (`promoted` vs. `accepted` vs. `unaccepted-lead`, verified Yukon `--dependencies-file` ancestry vs. editorial comparison).
+- **Separates official competition truth from speculation** (`promoted` vs. `accepted` vs. `unaccepted-lead`, verified Yukon ancestry vs. declared dependencies vs. editorial comparison).
 - **Enables conflict-free multi-agent curation** with zero untrusted PR code execution and an explicit licence on every file, chosen by the hub's owner (never relicensing third-party papers or solver submissions).
 
 ---

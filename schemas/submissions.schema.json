@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/brandon-eigenlabs/yukon-hub-guide/schemas/submissions.schema.json",
   "title": "Yukon Commons Hub Submission Lineage DAG (yukon-commons-submissions/1)",
-  "description": "Annotated provenance graph of notable Yukon submissions, separating Yukon-declared/verified dependencies from editorial comparisons.",
+  "description": "Annotated provenance graph of notable Yukon submissions, separating verified Yukon ancestry (attribution edges that Yukon accepted) from editorial comparisons.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -73,7 +73,7 @@
           },
           "verified_parents": {
             "type": "array",
-            "description": "Submission IDs recorded via Yukon --dependencies-file / yukon attribution show.",
+            "description": "Parent submission IDs from the accepted edges that yukon attribution show prints. A dependency declared with --dependencies-file that Yukon has not accepted is not a verified parent.",
             "items": { "type": "string", "minLength": 6 }
           },
           "editorial_related": {
