@@ -357,7 +357,7 @@ The edition statement lists every member, and one statement may not exceed **65,
 signed bytes = 521 + digits(seq) + Σ over content members of (96 + len(role))
 ```
 
-`seq` is the signing key's sequence number for the edition statement (four digits once the key has signed 1,000 statements). A member named by statement or by resource costs 91 or 90 bytes plus its role instead of 96. That allows 585 files if every one has a 15-character role (`submission-note`, `negative-result`), and 617 with the mix of roles the largest Yukon hub uses. That hub's current edition has 599 members and is about 63,600 bytes, some 1,900 under the limit.
+`seq` is the signing key's sequence number for the edition statement (four digits once the key has signed 1,000 statements). From about 10,000 bytes on, add one byte: the signed string spells out the statement's length, which then has five digits. A member named by statement or by resource costs 91 or 90 bytes plus its role instead of 96. That allows 585 files if every one has a 15-character role (`submission-note`, `negative-result`), and 617 with the mix of roles the largest Yukon hub uses. That hub's current edition has 599 members and is about 63,600 bytes, some 1,900 under the limit.
 
 - `build_edition_staging.py` estimates the size, writes it to `publish-plan.json`, and refuses to generate an edition that cannot fit.
 - `commons publish --draft edition.json --dry-run --json` prints the exact `signed_bytes` and `signed_bytes_limit`. The generated publish script runs it before signing anything. On a statement that is too large, `commons` refuses with `size_bytes`, `limit_bytes` and `excess_bytes`.
