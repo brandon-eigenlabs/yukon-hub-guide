@@ -30,10 +30,10 @@ DEEP = b"[" * 2_000_000  # JSON nested more deeply than the parser follows (Pyth
 
 
 def emitted_rules() -> tuple[set[str], list[str]]:
-    """Every rule name written in the two scripts, and each place that passes a rule on without naming it.
+    """Every rule name written in the auditor and its two helpers, and each place that passes a rule on without naming it.
 
     In the auditor a rule is the first argument of `audit.add`, `disclosure` and `_finding` and the second of
-    `audit.defer`. In hub_inventory.py it is the first item of a (rule, message, detail) triple.
+    `audit.defer`. In hub_inventory.py and hub_negatives.py it is the first item of a (rule, message, detail) triple.
     """
     rules: set[str] = set()
     passed_on: list[str] = []
@@ -52,12 +52,12 @@ def emitted_rules() -> tuple[set[str], list[str]]:
             rules.add(rule.value)
         else:
             passed_on.append(f"{ast.unparse(node.func)}({ast.unparse(rule)})")
-    inventory = ast.parse((T.ROOT / "scripts" / "hub_inventory.py").read_text(encoding="utf-8"))
-    for node in ast.walk(inventory):
-        if isinstance(node, ast.Tuple) and len(node.elts) == 3 and isinstance(node.elts[2], ast.Dict):
-            first = node.elts[0]
-            if isinstance(first, ast.Constant) and isinstance(first.value, str):
-                rules.add(first.value)
+    for helper in ("hub_inventory.py", "hub_negatives.py"):
+        for node in ast.walk(ast.parse((T.ROOT / "scripts" / helper).read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Tuple) and len(node.elts) == 3 and isinstance(node.elts[2], ast.Dict):
+                first = node.elts[0]
+                if isinstance(first, ast.Constant) and isinstance(first.value, str):
+                    rules.add(first.value)
     return rules, passed_on
 
 
@@ -646,11 +646,14 @@ class ReportSchemaTests(unittest.TestCase):
         self.assertEqual(listed, sorted(set(listed)), "the enum is kept sorted and without repeats")
         written, passed_on = emitted_rules()
         self.assertEqual(sorted(written), listed)
-        # A rule that reaches a finding through a variable cannot be read from the source. Four places hand
+        # A rule that reaches a finding through a variable cannot be read from the source. Five places hand
         # one on: _Audit.add and _Audit.defer (to _finding), the `disclosure` helper (to audit.defer), and the
-        # loop over the inventory rules, whose names are collected from hub_inventory.py above. A fifth
-        # place needs its rule names added to this test's reading of the source.
-        self.assertEqual(sorted(passed_on), ["_finding(rule)", "_finding(rule)", "audit.add(rule)", "audit.defer(rule)"])
+        # loops over the inventory rules and the negative-results rules, whose names are collected from
+        # hub_inventory.py and hub_negatives.py above. A sixth place needs its rule names added to this
+        # test's reading of the source.
+        self.assertEqual(
+            sorted(passed_on), ["_finding(rule)", "_finding(rule)", "audit.add(rule)", "audit.add(rule)", "audit.defer(rule)"]
+        )
 
     def test_schema_refuses_a_report_that_breaks_the_documented_meaning(self) -> None:
         one, two = "1" * 64, "2" * 64

@@ -1,0 +1,55 @@
+---
+id: outcome-{{CLASS_ID}}
+title: "{{CLASS_TITLE}}"
+role: negative-result
+# status: unaccepted-lead, unless every row carries an official value and the platform's outcome settles the
+# claim below; then refuted-negative, for that claim only (docs/03 §4.3). It is the `status` of the class in
+# data/unaccepted.json, and the checks compare the two.
+status: unaccepted-lead
+# The whole UUIDs of the case studies this page relies on, never the rows of the class.
+submissions: []
+relations:
+  - { rel: derives-from, target: data/unaccepted.json }
+---
+
+[Home](../README.md) · [All negative results](README.md) · [Every unaccepted submission](../data/unaccepted.json)
+
+# {{CLASS_TITLE}}
+
+**Claim ruled out.** {{ONE_SENTENCE: what these rows show did not happen, such as "That these runs finished". For an unaccepted-lead class, say that the approaches themselves were not tested.}}
+
+{{N_ROWS}} submissions, created {{FIRST_DATE}} to {{LAST_DATE}}. Rows can be withheld at a solver's request; the counts count the listed rows.
+
+## Evidence
+
+| What Yukon reported | Rows | First created | Last created |
+| --- | ---: | --- | --- |
+| {{REASON_FORM}} | {{ROWS}} | {{FIRST_DATE}} | {{LAST_DATE}} |
+
+{{CASE_STUDIES: links to the hub's case studies of rows in this class, if any. List their whole UUIDs under `submissions:` above.}}
+
+## What this shows
+
+{{WHAT_THE_OUTCOME_SAYS_AND_DOES_NOT: for example, a failed run says nothing about the approach until its log is read. Say "probably" where a cause is inferred, not stated.}}
+
+## When to revisit
+
+{{REVISIT_IF: what would make these approaches worth trying again. Say how many run links were older than the CI's log retention (GitHub: 90 days by default) at the snapshot.}}
+
+## What remains open
+
+{{OPEN: what nobody has tested yet.}}
+
+## Reproduce the list
+
+```bash
+jq -c '.rows[] | select(.outcome_class == "{{CLASS_ID}}")' data/unaccepted.json
+```
+
+## Every submission in this class
+
+{{ONE_ROW_EACH: the submission is a link through `submission_url_template` when the platform has submission pages, and the plain ID in backticks when it has none. The result columns hold what the track measures: one score, or one column per objective of a Pareto track. The log column holds the row's `failure_label`, or "no verdict recorded"; its excerpt is in the data. On a platform that publishes no run logs, leave the log column out.}}
+
+| Created | Submission | Claimed | Best then | Outcome detail | Run | Log at capture | Note has a failure section |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| {{CREATED}} | [`{{SUBMISSION_ID}}`]({{SUBMISSION_URL}}) | {{CLAIMED}} | {{BEST_AT_SUBMISSION}} | {{DETAIL}} | {{RUN_LINK}} | {{FAILURE_LABEL_OR_NO_VERDICT_RECORDED}} | {{YES_OR_BLANK}} |

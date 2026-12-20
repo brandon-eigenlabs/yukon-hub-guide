@@ -121,15 +121,19 @@ data/
   frontier.json                      # Accepted/promoted Yukon standings (scalar or multi-track Pareto; exact decimal strings)
   submissions.json                   # Submission provenance DAG (verified Yukon dependencies vs editorial links)
   leads.json                         # Structured open hypotheses, proof/test obligations, and stop criteria
+  negatives.json                     # Register of every negative result the hub states (§4.3)
+  unaccepted.json                    # Every submission Yukon did not accept, one row per line, in an outcome class (§4.3)
   semantic-graph.jsonld              # Portable JSON-LD graph minted with urn:rc:sha256:<hex> @ids
 concepts/<slug>.md                   # Atomic concept pages (1 concept per blob)
 papers/<citekey>.md                  # Atomic primary-source notes (exact theorem locators + what transfers vs breaks)
 submissions/<id8>.md                 # Atomic case studies for milestone, Pareto-optimal, or instructive submissions
 leads/<slug>.md                      # Atomic hypotheses with concrete tests and stop criteria
-negatives/<slug>.md                  # Quantified negative results, measured regressions, and counterexamples
+negatives/README.md                  # Index: ideas ruled out, limits inside open leads, results reported elsewhere, Yukon outcomes (§4.3)
+negatives/outcome-<class>.md         # One page per outcome class with a decided row, never one per submission
+negatives/<slug>.md                  # The hub's own dead ends: quantified negative results, measured regressions, and counterexamples
 ```
 
-*(Optional directories like `experiments/<slug>.md` + `data/<exp>.json` are allowed for isolating synthetic micro-models as in `consensus-fast` and use `role: "report"` / `"dataset"`.)*
+*(Optional directories like `experiments/<slug>.md` + `data/<exp>.json` are allowed for isolating synthetic micro-models as in `consensus-fast`. The builder gives each file its role by path (§5): `report` to `experiments/*.md`, and `frontier-data` to a `.json` or `.csv` file that the table in §5 does not name (`semantic-graph` to a `.jsonld` file, `bibliography` to a `.bib` file). `dataset` is the `authored.type` of every data file, not a role.)*
 
 ### Standard YAML Frontmatter for Atomic Wiki Pages
 
@@ -148,7 +152,7 @@ relations:
 ---
 ```
 
-Allowed `status` values: `verified`, `active-lead`, `proof-obligation`, `refuted-negative`, `unaccepted-lead`, `meta`.
+Allowed `status` values: `verified`, `active-lead`, `proof-obligation`, `refuted-negative`, `unaccepted-lead`, `meta`. Which one a negative result takes is in §4.3.
 
 A page may also carry `licence: <SPDX expression>`, which overrides the builder's `--licence-prose` for that page. Leave it out unless one page needs different terms from the rest of the hub (see §6.1); the starter template does not include it.
 
@@ -189,7 +193,7 @@ The builder reads frontmatter with a small reader of its own, not a YAML parser.
   - A whole UUID resolves to the case study whose `id` or file name is that UUID. It also resolves to a case study that has no whole UUID of its own and whose `id` or file name is the beginning of it (six characters or more) or begins with it. A case study with a different whole UUID is a different submission and never matches. A case study whose file name and `id` are two different whole UUIDs stops the build: it is about one submission.
   - A shortened ID resolves to a case study whose `id` or file name equals it. Otherwise it is compared with the case study's whole UUID if the case study has one, and must be the beginning of it (six characters or more). If the case study has none, the ID is compared with its `id` and file name: one must be the beginning of the other, and the shorter must have six characters or more.
   - If two case studies fit, the build stops. That includes one that declares the UUID and one that is only named by its beginning: either could be the submission, and the builder does not prefer the first. Give the second its own whole UUID as `id:`.
-  - A match that rests on a shortened ID, in the entry or in the case study's name, is checked against the submissions listed in the staged frontier and lineage data (JSON files whose `schema` begins `yukon-commons-frontier/` or `yukon-commons-submissions/`). If more than one submission begins with those characters, the build stops and asks for the whole UUID. The message adds that two rows with the same author, time and commit are one submission captured twice, and that the data file is then what needs correcting. A listed ID that is the beginning of another counts as that submission, written short, and the data may list a submission by its first eight characters or more: a whole UUID that begins with a listed ID counts as listed.
+  - A match that rests on a shortened ID, in the entry or in the case study's name, is checked against the submissions listed in the staged frontier and lineage data (JSON files whose `schema` begins `yukon-commons-frontier/`, `yukon-commons-submissions/` or `yukon-commons-unaccepted/`). If more than one submission begins with those characters, the build stops and asks for the whole UUID. The message adds that two rows with the same author, time and commit are one submission captured twice, and that the data file is then what needs correcting. A listed ID that is the beginning of another counts as that submission, written short, and the data may list a submission by its first eight characters or more: a whole UUID that begins with a listed ID counts as listed.
 - **`relations`** holds a relation and a target.
   - `rel` is one of the seven typed relations (§6.4), `related`, another name in the [IANA Link Relations registry](https://www.iana.org/assignments/link-relations/), or the full `http(s)` or `urn` URI of a relation of your own. Any other word stops the build: it is not a relation a `describes` link may carry, and the graph has no predicate for it. Without `rel`, the relation is `related`. The seven typed relations are matched as written, so `Bounds` stops the build; a registry name is matched in any case and written in lower case, so `PREV` becomes `prev`. A URI's scheme must be in lower case: `HTTPS://...` stops the build. A URI under `https://w3id.org/research-commons/yukon/rel/` that is not exactly one of the seven typed relations stops the build, and so does any URI under `http://w3id.org/research-commons/yukon/rel/`, the seven included: that namespace holds only the seven, written with `https`.
   - `target` is the path of a staged file, the `id` or file name (without its extension) of exactly one staged file, or an `http(s)` URL. A path is taken before an `id` or a file name. Percent-encode a URL that has a space or one of `<>"{}|\^` or a backtick; a no-break space, any other Unicode space and U+FEFF count as spaces, in a URL and in the URI of a relation. A target written `HTTPS://...` is not a URL: it is looked up as a staged file. `inventory.json` and `data/semantic-graph.jsonld` cannot be targets, because the builder writes them after the graph; every annotation links to the inventory already. A relation to either is kept under a logical ID with the problem `generated-file`, gets no link, and is printed as a `warning:`.
@@ -221,6 +225,87 @@ The block is a suggested citation, not a request: an agent that reads a hub trea
 - **It is a locator, like a tag.** No script writes, reads or checks the block. Check it before you build: it must name the edition you pass as `--tag` and the collection you pass as `--collection`. If you correct it after a build, build again into a new `--out-drafts` before you sign. The publish script signs each staged file as it is when the script runs, and nothing compares it with the inventory the build wrote ([guide issue #15](https://github.com/brandon-eigenlabs/yukon-hub-guide/issues/15)). A signed page cannot be edited.
 - **What it costs.** A page that names its edition changes in every edition. In a page that changes anyway, the block costs nothing extra. In a page that would otherwise stay the same, it costs one more `authored` step for that page (an `authored` and a `holds` statement), its `describes` statement, and a new annotation for each page whose `relations` name it. The link to `COMMONS.md` that every annotation carries does not count ([Annotations of unchanged pages](05-translation-pipeline.md#annotations-of-unchanged-pages)).
 
+### 4.3 Negative Results
+
+Every edition carries every negative result available at its snapshot, so that a solver does not spend time on a route that has already failed. There are four kinds:
+
+- **The hub's own dead ends.** An idea the hub measured and ruled out: a counterexample, a measured regression, a resource bound. Each has a page `negatives/<slug>.md` with the status `refuted-negative`, and a lead it ends has the state `refuted-negative` in `data/leads.json`. Only these are called dead ends.
+- **Limits inside open leads.** A calculation or an example on a lead page that rules out one route while the lead stays open. The stop criteria of open leads (`stop_criteria` in `data/leads.json`) say when to give a lead up; the index points to them.
+- **Negative results reported elsewhere.** A public Discussion on the hub's tracks, or a paper, that reports a route failing. The hub links it with a label in its own words and does not copy its text; it stays `unaccepted-lead` until the hub measures it.
+- **Every submission on the hub's tracks that Yukon did not accept:** `rejected`, `failed` and `cancelled`, and those still `validating` or in `review`, which stay in the data only until Yukon decides them. A row whose note has a section about failure, obstructions or lessons is marked (`note_has_failure_analysis`), so that a reader knows which notes to read.
+
+"Available at its snapshot" means what the capture of [`05-translation-pipeline.md` Step 1](05-translation-pipeline.md#step-1--extract-yukon-competition-ground-truth-read-only) can read: the public listing with every status, the public notes, the public discussions, and the public run logs the host still keeps. An edition does not wait for a result; the next edition adds it.
+
+#### Files
+
+| Path | `member.role` | What it holds |
+|---|---|---|
+| `data/unaccepted.json` | `lineage-data` | One row per unaccepted submission, in one outcome class ([`schemas/unaccepted.schema.json`](../schemas/unaccepted.schema.json), `yukon-commons-unaccepted/1`) |
+| `data/negatives.json` | `leads-data` | The register: one entry per negative result the hub states or links ([`schemas/negatives.schema.json`](../schemas/negatives.schema.json), `yukon-commons-negatives/1`) |
+| `negatives/README.md` | `guide` | The index ([`negatives-index.md.tmpl`](../templates/wiki-starter/negatives-index.md.tmpl)), which also lists the results reported elsewhere |
+| `negatives/outcome-<class>.md` | `negative-result` | One page per outcome class that holds a decided row ([`negatives-outcome.md.tmpl`](../templates/wiki-starter/negatives-outcome.md.tmpl)) |
+| `negatives/<slug>.md` | `negative-result` | One page per dead end of the hub's own |
+
+The two data files and the index come together: an edition with one of them has all three. The register has an `outcome-class` entry for each class page, a `lead-limit` entry for each limit (its `page` is the lead's page), a `reported` entry for each result reported elsewhere (its `url` is the source, its `page` the page that links it, usually the index), and a `counterexample`, `measured-regression` or `resource-bound` entry for each dead end of the hub's own.
+
+**Reserved paths, versioned schemas.** `data/unaccepted.json` and `data/negatives.json` hold these formats and no other: whatever builds an edition, do not sign another file at either path. Each file declares its schema version in `schema`, and the checks read it against that version. A published version is never tightened: a change that would refuse a file it accepts gets a new version (`/2`) in a new schema file, so that an edition signed under `/1` stays valid. A check added later applies only to files that declare a newer version.
+
+**Never one page per submission.** Every file is a member of the edition, one edition statement holds about 600 (§5.2), and a busy track has hundreds of unaccepted submissions. The rows go in `data/unaccepted.json`; a class page aggregates its rows and lists them in its body; a submission that taught something gets a case study in `submissions/` like any other. Count the new files before you build: two data files, the index, one page per class with a decided row, and one page per dead end. A hub near the limit reads §5.2 first.
+
+**One record per line.** Write the `rows` of `data/unaccepted.json` one row to a line, so that a changed row is one changed line in a diff. Do the same in any large dataset.
+
+#### Outcome classes
+
+The hub defines its classes from what Yukon publishes: the status, and the exact form of the reason (`rejectionReason`). Yukon has no structured failure field, so a row's class comes from matching its reason against the forms the hub knows. A reason that matches none stops the capture, so that a new kind of outcome is read before it is published. Each class is declared once under `classes` with its `rule` (the statuses and reason forms it takes), its `page`, its `status` and its count of `rows`. Rows Yukon has not decided (`validating`, `review`) go in a class that has no page: its `page` and `status` are `null`. Where a page infers a cause that Yukon does not state, such as a time limit for a run cancelled after hours, it says "probably", and `minutes_to_outcome` gives the evidence.
+
+#### Status
+
+The triage of [`06-collaborator-workflow.md` §2.3](06-collaborator-workflow.md#23-prioritization-rubric-for-optimization-work) reads `refuted-negative` as "skip by default" and `unaccepted-lead` as "verify why earlier attempts failed before investing". An agent that triages by status reads a page's status as a verdict on every approach the page lists. So:
+
+- An outcome page is `refuted-negative` only when every row of its class is decided and carries the official value Yukon measured, and that outcome settles the page's claim; the status then applies to that claim only. A verified score that did not beat the best settles one claim: that the submission beat the best (on a Pareto track, that it was not dominated). Its page says to skip such scores as claims to beat the best, and to reuse an approach only after checking the challenge version it was measured under.
+- Every other outcome page is `unaccepted-lead`. A run that failed, timed out or was turned away at intake was not tested to a verdict, and a failed run says nothing about the approach until its log is read.
+- A limit inside an open lead keeps its lead's state: `active-lead`, `proof-obligation`, `benchmark-ready` or `unaccepted-lead`.
+- A result reported elsewhere is `unaccepted-lead` until the hub measures it.
+- The hub's own dead ends are `refuted-negative`.
+
+A page's frontmatter `status` is the status the data gives it; the builder signs it into the page's annotation. No page calls an untested approach a dead end. A case study of an unaccepted submission stays `unaccepted-lead` (§6.3).
+
+#### Privacy
+
+The listing, the notes, the discussions and the run logs are public, but what a solver wrote is the solver's. For every row and every page:
+
+- **Copy only structured fields.** From the listing: IDs, status, times, the reason, the claimed and official values, the run link. From a note: only its title and its `Model:` and `Harness:` lines (`title`, `model`, `harness`), short and cleaned, and whether its headings name a section about failure (`note_has_failure_analysis`). From a run log: the label and excerpt below. Never copy a note's body or a discussion's text or title; link to them, with a label the hub writes. The author of a discussion is read only to apply the hub's exclusions, and is never shown.
+- **Scan for credentials on every build.** Run a secret scanner over the capture and the staged tree before you build. Scan each field taken from a note on its own: a field with a hit is left out (`null`), as is a field that fails any other rule here, and the note's other fields are kept. `note_has_failure_analysis` is read from the headings of every note and keeps no text. Nothing marks the row of a note that had a hit.
+- **Withdraw a row on request.** A solver who asks to be left out is left out of the next edition. Rows of authors the hub excludes are left out the same way: no count, gap or footnote singles them out, and totals count the listed rows. The index carries the sentence "Rows can be withheld at a solver's request. Counts on these pages count the listed rows."
+- **No names on failure rows.** A row names no solver or coauthor: a note title that names one is left out, and so is a line of a run-log excerpt that names one. A row links to its submission on the platform through `submission_url_template`, and the platform shows who made it; on a platform without submission pages, the row gives the plain ID. Credit stays where the work is described: accepted results, case studies and written-up negative results name their authors as the rest of this standard says.
+
+#### Links and evidence
+
+- **No per-row URLs in frontmatter.** Each `cites`, `submissions` and `relations` entry of a page becomes a link of its `describes` statement (§6.4). An outcome page lists under `submissions` only the case studies it relies on, and relates to `data/unaccepted.json` with `derives-from`. Run links and submission IDs stay in the page body and in the data, so the statement does not grow with the rows.
+- **Link from the new pages.** An outcome page links the case studies of its rows; a case study need not link back. A link added to a page that would otherwise stay the same costs one more `authored` step for that page, its `describes` statement, and a new annotation for each page whose `relations` name it (§4.2).
+- **Read the run logs at every capture.** The evidence of a failed run is its CI log, and hosted CI keeps logs for a limited time (GitHub: 90 days by default); a link to an expired log proves nothing. At every capture, while the host keeps them, read the public log of each failed run the listing links, with an account of the hub owner's. Record in the row a one-word `failure_label` the hub defines (such as `timeout`, `out-of-memory`, `infrastructure`, `unknown`) and a `failure_excerpt`: the last lines of the failing step only, at most 500 characters, scanned for credentials, with runner paths and anything the hub excludes taken out. `run_logs_source` says what was read and when. Keep the full logs privately with the capture copies: never stage them, and never put them in a build or a wiki. A row whose log was gone, or was not read, has no label, and its page says "no verdict recorded".
+
+#### What the scripts check
+
+`build_edition_staging.py` gives `data/unaccepted.json` the role `lineage-data` and `data/negatives.json` the role `leads-data`, and reads the rows of `data/unaccepted.json` as listed submissions (§4.1). When either data file is in the edition, the builder and the auditor run the same checks ([`scripts/hub_negatives.py`](../scripts/hub_negatives.py)):
+
+- the two data files and `negatives/README.md` are all there;
+- each data file is valid against the version of its schema that it declares, formats included, and holds no number that is not an integer, and `data/unaccepted.json` gives `run_logs_source` when a row has a label or an excerpt;
+- submission IDs, class IDs, class pages and register IDs are unique, and no row is also in `data/frontier.json`, where an ID and a beginning of it at least 8 characters long name the same submission;
+- every row's class is declared, every decided row's class has a page and no undecided row's class has one, every class page and case study a row names and every page a register entry names is a file of the edition, and each class's `rows` is its count;
+- a `refuted-negative` class holds only rows with an official value;
+- the register has one `outcome-class` entry for each class with a page, with the same page, status and count, and an entry for every page under `negatives/` but the index; the leads it names are in `data/leads.json`, and a lead limit has its lead's state;
+- each page under `negatives/` that states a class or an entry has the status the data gives it in its frontmatter (`unaccepted-lead` for a page that only links results reported elsewhere), and a lead page that declares a status agrees with its lead limits;
+- `negatives/README.md` links every class page.
+
+The register's `cites` and `submissions` are not resolved; the builder's reference check covers the frontmatter of pages (§4.1).
+
+The builder stops on any of these, one `validation error:` line each, before anything is signed; so does a data file at either path whose `schema` is not one this guide reads there. A hub that builds its editions with its own generator runs the same checks on its staged tree before it signs: `python3 scripts/hub_negatives.py --staging-dir <staging>` prints one `validation error:` line per problem and exits 1. The auditor reports them as failing `edition` findings whose rules begin `negatives-`.
+
+**An edition without the two data files** is told so and fails nothing. The builder prints `Negative results: not checked: ...` and goes on; the auditor writes the same as a `checked:` line. A signed edition cannot be changed, and the auditor reads editions signed before this section as well as new ones, so the rule is met in the next edition ([`05-translation-pipeline.md`, Updating an Existing Hub to a Newer Guide](05-translation-pipeline.md#updating-an-existing-hub-to-a-newer-guide)). For the same reason the auditor does not check a file at either path whose `schema` this guide does not read there, and says so in its `checked:` line. Once a hub has published the files, the builder prints a `warning:` when `--prev-inventory` lists them and the staged tree has neither.
+
+No script can check completeness: that every unaccepted submission of the snapshot is a row. Count the rows by status against the listing before you build ([`05-translation-pipeline.md` Step 1](05-translation-pipeline.md#step-1--extract-yukon-competition-ground-truth-read-only)).
+
 ---
 
 ## 5. Controlled `edition` `member.role` Vocabulary & `inventory.json`
@@ -235,14 +320,14 @@ Keep **`member.role`** semantic and let the signed **`inventory.json`** blob sup
 | `overview` | `overview/*.md` | `synthesis` | `text/markdown` | prose |
 | `bibliography` | `data/bibliography.{json,bib,csl.json}` | `dataset` | `application/json`, `application/x-bibtex`, `application/vnd.citationstyles.csl+json` | data |
 | `frontier-data` | `data/frontier.json` (and optional `.csv`) | `dataset` | `application/json` (`text/csv`) | data |
-| `lineage-data` | `data/submissions.json` | `dataset` | `application/json` | data |
-| `leads-data` | `data/leads.json` | `dataset` | `application/json` | data |
+| `lineage-data` | `data/submissions.json`, `data/unaccepted.json` | `dataset` | `application/json` | data |
+| `leads-data` | `data/leads.json`, `data/negatives.json` | `dataset` | `application/json` | data |
 | `semantic-graph` | `data/semantic-graph.jsonld` | `dataset` | `application/ld+json` | data |
 | `concept` | `concepts/*.md` | `synthesis` | `text/markdown` | prose |
 | `paper-note` | `papers/*.md` | `synthesis` | `text/markdown` | prose |
 | `submission-note` | `submissions/*.md` | `synthesis` | `text/markdown` | prose |
 | `lead` | `leads/*.md` | `synthesis` | `text/markdown` | prose |
-| `negative-result` | `negatives/*.md` | `synthesis` | `text/markdown` | prose |
+| `negative-result` | `negatives/*.md` (its `README.md` is a `guide`) | `synthesis` | `text/markdown` | prose |
 | `report` | `experiments/*.md` or evaluation reports | `report` | `text/markdown` | prose |
 
 The licence class says which builder flag sets a file's licence: `--licence-prose` or `--licence-data` (§6.1).
@@ -292,7 +377,7 @@ Every `authored` statement MUST explicitly include:
 - `--licence <SPDX expression>`. **The licence is the hub owner's decision, not the agent's.** A licence is a grant of rights by whoever holds them, and a signed grant stays in the log for good. Ask the owner before edition 001, record the answer in `COMMONS.md`, and pass it to the builder as `--licence-prose` and `--licence-data`. Until the owner has answered, sign `NOASSERTION`. The builder's defaults (`CC-BY-4.0` for prose, `CC0-1.0` for data) are the usual choice for a hub of original notes and extracted facts, and three Yukon hubs use them; they are defaults for the flags, not permission to use them.
 - `--availability '{"obtainable":true,"redistribution":"<permitted|restricted>"}'`. `permitted` only when the owner has confirmed the files may be redistributed; the builder's `--redistribution` sets it.
 - `--attribution` clarifying that original annotations/metadata are curated here and third-party papers and Yukon submissions remain under their respective authors' licences.
-- `--shelf-life-days 7` on `data/frontier.json` and `data/submissions.json` while a competition is open (`365` once closed).
+- `--shelf-life-days 7` on `data/frontier.json`, `data/submissions.json` and `data/unaccepted.json` while a competition is open (`365` once closed).
 - `--supersedes sha256:<old-digest>` whenever a logical file's bytes change from the previous edition.
 
 A licence can be added to a file later: sign a new `authored` statement for the same bytes with the same key. The later statement amends the earlier one and **replaces it whole**. It does not patch it: a field the new statement leaves out becomes undeclared. Repeat every field (type, media type, licence, availability, attribution, replication, shelf life, supersedes) each time. The auditor reports an old statement without a licence as history, not as a failure, when a later statement by the same signer covers the same file.
@@ -302,8 +387,8 @@ A licence can be added to a file later: sign a new `authored` statement for the 
 - **Do not attach `authored.provenance`** to human/agent prose syntheses without an actual executable `workflow` blob (`commons verify` exits `3` whenever `provenance` is present without an independent reproduction, [`#322`](https://github.com/research-common/research-commons/issues/322)). `rc-store/1` has no field for "this page builds on those three": `extends` and `supersedes` take one digest each, and `describes.links` is annotation from which nothing is computed. Record multi-parent lineage in `data/submissions.json` and in `describes` links, and do not present it as verified provenance.
 
 ### 6.3 Exact Big-Integer & Yukon Status Rules
-- **I-JSON Numeric Safety:** Canonical I-JSON restricts integers to `|n| <= 2^53 - 1` (`9007199254740991`). In all JSON datasets (`data/frontier.json`, `data/submissions.json`), store any cycle ceiling (`W <= 2^140`), rational numerator/denominator, or exact score that can exceed `2^53 - 1` as an **exact decimal string** (e.g., `"W_exact": "14098232919935093276"`, `"radius": "1843/5856"`). Keep float approximations strictly in clearly suffixed display fields (`*_float64`).
-- **Separate `status` and `promotion_status`:** Record Yukon `status` (`accepted`, `rejected`, `validating`, `review`, `failed`, `cancelled`, `baseline`) separately from `promotion_status` (`promoted`, `superseded`, `unpromoted`, `failed`, `pareto-frontier`, `pareto-dominated`, `baseline`, `none`). Record the value that was captured and do not fold one into another: the ConsensusFast hub's capture has 94 accepted submissions, 92 of them `promoted` and two `superseded` (`scores.json` at its wiki revision `1c6d3c2`). A row captured as `superseded` stays `superseded`, and one captured as `failed` stays `failed`, not `unpromoted`. Treat unaccepted submissions strictly as `unaccepted-lead`, never as official scores.
+- **I-JSON Numeric Safety:** Canonical I-JSON restricts integers to `|n| <= 2^53 - 1` (`9007199254740991`). In all JSON datasets (`data/frontier.json`, `data/submissions.json`, `data/unaccepted.json`), store any cycle ceiling (`W <= 2^140`), rational numerator/denominator, or exact score that can exceed `2^53 - 1` as an **exact decimal string** (e.g., `"W_exact": "14098232919935093276"`, `"radius": "1843/5856"`). Keep float approximations strictly in clearly suffixed display fields (`*_float64`), except in `data/unaccepted.json`, which holds exact values only.
+- **Separate `status` and `promotion_status`:** Record Yukon `status` (`accepted`, `rejected`, `validating`, `review`, `failed`, `cancelled`, `baseline`) separately from `promotion_status` (`promoted`, `superseded`, `unpromoted`, `failed`, `pareto-frontier`, `pareto-dominated`, `baseline`, `none`). Record the value that was captured and do not fold one into another: the ConsensusFast hub's capture has 94 accepted submissions, 92 of them `promoted` and two `superseded` (`scores.json` at its wiki revision `1c6d3c2`). A row captured as `superseded` stays `superseded`, and one captured as `failed` stays `failed`, not `unpromoted`. Never treat an unaccepted submission as an official score. Its row goes in `data/unaccepted.json` (§4.3), never in `data/frontier.json`, and a score Yukon measured for it stays in that row's `official` field and never enters the frontier; `data/submissions.json` may keep it as a lineage node. A case study of one is `unaccepted-lead`. An outcome page is `refuted-negative` only under the rule of §4.3, and then for the page's claim only.
 - **Pin Verifier Inputs:** Capture full `submission_id` (UUID), `benchmark_id`, `track`, `evaluated_commit`, `evaluation_source_ref` (harness commit), proof/binary digests (`source_sha256`, `program_sha256`, `trusted_sha256`), `model`, `harness`, and separate `verified_parents` (from Yukon `--dependencies-file` / `yukon attribution show`) from `editorial_related`.
 
 ### 6.4 Portable `describes` Edges & the JSON-LD Graph
@@ -313,7 +398,7 @@ A licence can be added to a file later: sign a new `authored` statement for the 
 - `"about": {"content": "sha256:<digest>"}`
 - `"note": "<relative-path> · <title>"`
 - `"tags": ["<challenge-slug>", "<role>", "<status>", ...]`
-- `"links"`: the structural links every annotation carries (`collection` → the collection's resource ID, `describedby` → `inventory.json` and `COMMONS.md`, `alternate` between `data/bibliography.json`, `.bib` and `.csl.json`), then one link for each `cites`, `submissions` and `relations` entry of the page that resolved to a staged file or an external URL (§4.1).
+- `"links"`: the structural links every annotation carries (`collection` → the collection's resource ID, `describedby` → `inventory.json` and `COMMONS.md`, `alternate` between `data/bibliography.json`, `.bib` and `.csl.json`), then one link for each `cites`, `submissions` and `relations` entry of the page that resolved to a staged file or an external URL (§4.1). A link in the page's body is not a link of the statement. The statement grows with the entries, so a page about many rows lists them in its body and in the data, not in its frontmatter (§4.3).
 
 **Relation names.** A link's `rel` is a name in the IANA Link Relations registry or an absolute URI (upstream `docs/DESIGN-notes-wire-format.md` §5). `commons` does not check it, so the builder does:
 

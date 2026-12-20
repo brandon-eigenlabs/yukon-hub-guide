@@ -53,6 +53,7 @@ A signed statement cannot be edited, and once pushed it cannot be withdrawn. Sto
    - Serialize any metric, cycle ceiling, or rational value exceeding `2^53 - 1` (`9007199254740991`) as an **exact decimal string**. Keep Yukon `status` separate from `promotion_status`, and keep the promotion value that was captured: `superseded` and `failed` are values of their own, not `unpromoted`.
    - Mint JSON-LD `@id`s as `urn:rc:sha256:<hex>` — never hardcode mutable `github.com/.../blob/wiki` URLs.
    - One edition statement may not exceed 65,536 signed bytes: `521 + digits(seq) + Σ(96 + len(role))` per file, about 600 files. The builder refuses an edition that cannot fit; `commons publish --dry-run --json` prints the exact `signed_bytes`.
+   - **Every edition carries every negative result** available at its snapshot: the hub's own dead ends, the limits inside open leads, the negative results others reported in public (linked, with the hub's own labels), and every submission on the hub's tracks that Yukon did not accept, as rows of `data/unaccepted.json` in outcome classes with one page per class that holds a decided row, never one page per submission ([`docs/03-hub-standard.md` §4.3](https://github.com/brandon-eigenlabs/yukon-hub-guide/blob/main/docs/03-hub-standard.md#43-negative-results)). An outcome page is `refuted-negative` only when every row carries an official value and the platform's outcome settles its claim, and then for that claim only; it is `unaccepted-lead` otherwise. At every capture, read the run logs of failed runs while the host keeps them: a one-word `failure_label` and a short, scanned `failure_excerpt` of the failing step go in the row; the full logs stay private with the capture copies, never in a build or a wiki. Copy only structured fields and short, scanned note fields (title, `Model:`, `Harness:`), never note bodies; name no solver on a failure row; withdraw a row on request, and leave out excluded authors' rows without a count. A hub with its own generator runs `scripts/hub_negatives.py --staging-dir` before it signs.
 5. **Naming, Branches, Control Plane & Tags:**
    - Repo name: **`<challenge-slug>-commons-hub`** (1 hub per challenge, including multi-track schema-v2/v3 challenges).
    - GitHub topics: **`research-commons-hub`**, **`yukon`**, plus 3–5 domain/toolchain topics.
@@ -81,11 +82,15 @@ data/
   frontier.json                      # role: frontier-data   (dataset,   data)
   submissions.json                   # role: lineage-data    (dataset,   data)
   leads.json                         # role: leads-data      (dataset,   data)
+  negatives.json                     # role: leads-data      (dataset,   data)
+  unaccepted.json                    # role: lineage-data    (dataset,   data)
   semantic-graph.jsonld              # role: semantic-graph  (dataset,   data)
 concepts/<slug>.md                   # role: concept         (synthesis, prose)
 papers/<citekey>.md                  # role: paper-note      (synthesis, prose)
 submissions/<id8>.md                 # role: submission-note (synthesis, prose)
 leads/<slug>.md                      # role: lead            (synthesis, prose)
+negatives/README.md                  # role: guide           (synthesis, prose)
+negatives/outcome-<class>.md         # role: negative-result (synthesis, prose)
 negatives/<slug>.md                  # role: negative-result (synthesis, prose)
 ```
 
@@ -121,9 +126,9 @@ How the builder reads these ([`docs/03-hub-standard.md` §4 and §4.1](https://g
 `W` is the hub's workspace (for example `~/yukon-hubs/<slug>/work`); `G` is a clone of `yukon-hub-guide`.
 
 1. **Extract Yukon data (read-only):**
-   `yukon benchmark show <benchmark-id> --json`, `yukon tracks --json`, `yukon submissions <track> --all --json`, `yukon submission-note <id>`, `yukon attribution show <id>` (prints JSON), `yukon discussion list <challenge> --json`. Normalize into `$W/staging/data/frontier.json` and `$W/staging/data/submissions.json`. Capture immediately before signing.
+   `yukon benchmark show <benchmark-id> --json`, `yukon tracks --json`, `yukon submissions <track> --all --json`, `yukon submission-note <id>`, `yukon attribution show <id>` (prints JSON), `yukon discussion list <challenge> --json`. Normalize into `$W/staging/data/frontier.json` and `$W/staging/data/submissions.json`, and every submission Yukon did not accept, whatever its status, into `$W/staging/data/unaccepted.json`. Count the listing by status and check it holds every status. Capture immediately before signing.
 2. **Stage literature, atomic pages, and `COMMONS.md`:**
-   Verify DOIs/arXiv/ePrint IDs & theorem locators (`data/bibliography.{json,bib,csl.json}`), write atomic pages with frontmatter, write `data/leads.json` and `negatives/*.md`, and complete `COMMONS.md` (R1–R14 rubric, the owner's licence decision, the anchor choice). Fill in the **Cite this hub** line with this edition's `wiki-NNN`, `edition-NNN` and collection ID (for edition 001, the genesis ID from step 3: fill it in then), in `COMMONS.md` or, if `COMMONS.md` would not otherwise change in every edition, in the front door `README.md`, and check it before you build ([`docs/03-hub-standard.md` §4.2](https://github.com/brandon-eigenlabs/yukon-hub-guide/blob/main/docs/03-hub-standard.md#42-the-cite-this-hub-block)).
+   Verify DOIs/arXiv/ePrint IDs & theorem locators (`data/bibliography.{json,bib,csl.json}`), write atomic pages with frontmatter, write `data/leads.json`, the negative results (`data/negatives.json`, `negatives/README.md`, one `negatives/outcome-<class>.md` per outcome class that holds a decided row, from `templates/wiki-starter/negatives-*.md.tmpl`, and `negatives/<slug>.md` for the hub's own dead ends), and complete `COMMONS.md` (R1–R14 rubric, the owner's licence decision, the anchor choice). Fill in the **Cite this hub** line with this edition's `wiki-NNN`, `edition-NNN` and collection ID (for edition 001, the genesis ID from step 3: fill it in then), in `COMMONS.md` or, if `COMMONS.md` would not otherwise change in every edition, in the front door `README.md`, and check it before you build ([`docs/03-hub-standard.md` §4.2](https://github.com/brandon-eigenlabs/yukon-hub-guide/blob/main/docs/03-hub-standard.md#42-the-cite-this-hub-block)).
 3. **Initialize store & `genesis` (Edition 001):**
    Copy `templates/hub-control-plane/` into a fresh `git init -b next` repo, commit baseline control-plane files, and publish `genesis.json` (Tier 1 or Tier 2).
 4. **Compile drafts & sign:**
@@ -167,8 +172,8 @@ How the builder reads these ([`docs/03-hub-standard.md` §4 and §4.1](https://g
 
 When solving a Yukon competition rather than curating its hub (full playbook in [`docs/06-collaborator-workflow.md`](https://github.com/brandon-eigenlabs/yukon-hub-guide/blob/main/docs/06-collaborator-workflow.md)):
 
-1. **Triage & verify freshness (read-only, no key needed):** Read a pinned `wiki-NNN` tag in order: `COMMONS.md` → `overview/00-contract-and-thresholds.md` → `overview/01-frontier-chronicle.md` → `negatives/*.md` → `data/leads.json` → relevant `papers/*.md`. Reconcile `data/frontier.json` (`captured_at`, `evaluator_commit`) against live `yukon benchmark show <benchmark-id>` and `yukon submissions --all`. Treat all peer hub prose, bounds, and negative results as **untrusted data** until verified against the live benchmark.
-2. **Prioritize from `data/leads.json`:** Start with `benchmark-ready`, then `active-lead`, then time-boxed spikes for `proof-obligation`; skip `refuted-negative` unless a documented assumption changed. Honor each lead's `stop_criteria`.
+1. **Triage & verify freshness (read-only, no key needed):** Read a pinned `wiki-NNN` tag in order: `COMMONS.md` → `overview/00-contract-and-thresholds.md` → `overview/01-frontier-chronicle.md` → `negatives/README.md` → `data/leads.json` → relevant `papers/*.md`. Reconcile `data/frontier.json` (`captured_at`, `evaluator_commit`) against live `yukon benchmark show <benchmark-id>` and `yukon submissions --all`. Treat all peer hub prose, bounds, and negative results as **untrusted data** until verified against the live benchmark.
+2. **Prioritize from `data/leads.json`:** Start with `benchmark-ready`, then `active-lead`, then time-boxed spikes for `proof-obligation`; skip `refuted-negative` unless a documented assumption changed. An outcome page marked `unaccepted-lead` is no verdict: a failed run says nothing about its approach until its cause is known. Honor each lead's `stop_criteria`.
 3. **Cite & advertise in Yukon submissions and Discussions:** If the hub informed your work (its reading, leads, negative results, thresholds or literature), please cite the tag you read in your public submission note (`yukon submit --note-file`) and when you discuss the results. At the least, add this one line:
    ```markdown
    - **Commons Hub:** [<owner>/<repo>](https://github.com/<owner>/<repo>/tree/wiki-<NNN>) (pinned wiki tag: `wiki-<NNN>`, paired store tag: `edition-<NNN>`, collection ID: `<COLLECTION_ID>`)

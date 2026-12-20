@@ -16,7 +16,11 @@ edition is authorized: `commons fsck` and `commons verify` do that. Checks:
      the edition comes from a `commons` report (--pin / --pin-report), that the
      inventory names the right collection and that its (content, role) pairs equal
      the edition's other content members.
-  5. Bidirectional byte-for-byte sha256 parity with --wiki-dir or --wiki-git-ref
+  5. The edition's negative results (docs/03 §4.3), when it carries data/unaccepted.json
+     or data/negatives.json: the checks of hub_negatives.py, each file against the version
+     of its schema that it declares. An edition with neither file, or whose files declare a
+     schema this guide does not read, gets a `checked:` line that says so, and no finding.
+  6. Bidirectional byte-for-byte sha256 parity with --wiki-dir or --wiki-git-ref
      against that inventory (zero missing, mismatched, or extra unsigned files).
 
 --pin <id> takes a collection, edition or approval id and runs
@@ -46,6 +50,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import hub_negatives  # noqa: E402
 from hub_inventory import (  # noqa: E402
     DIGEST_RE,
     HEX64_RE,
@@ -794,7 +799,15 @@ def _audit(
     else:
         notes.append(f"inventory: {len(rows)} paths checked; not compared with any edition")
 
-    # 5. Wiki parity check (optional)
+    # 5. The negative results the edition carries (docs/03 §4.3)
+    held_as = {path: content[len("sha256:"):] for path, content, _role in rows}
+    negatives, negatives_checked = hub_negatives.check(held_as, lambda path: held_blobs.get(held_as[path]))
+    for rule, message, detail in negatives:
+        where = detail.pop("path")
+        audit.add(rule, "edition", message, "path", where, **detail)
+    notes.append(f"negatives: {negatives_checked}")
+
+    # 6. Wiki parity check (optional)
     if not wiki_wanted:
         notes.append("no wiki given: reading copy not checked")
         return

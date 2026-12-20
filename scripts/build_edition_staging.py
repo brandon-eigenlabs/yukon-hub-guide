@@ -11,6 +11,8 @@ Validates:
     staged file. A reference that fits two files is refused; one that fits none is reported.
   - Every relation is a typed Yukon relation, a name in the IANA Link Relations registry, or
     an http(s) or urn URI.
+  - The negative results (docs/03 §4.3): when data/unaccepted.json or data/negatives.json is
+    staged, both are, with negatives/README.md, and they pass the checks of hub_negatives.py.
 
 Generates inside --staging-dir:
   - data/semantic-graph.jsonld (with portable urn:rc:sha256:<hex> @ids)
@@ -42,6 +44,10 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import hub_negatives  # noqa: E402
 
 MAX_SAFE_INT = 9007199254740991  # 2^53 - 1 (I-JSON / RFC 7493)
 HEX64_RE = re.compile(r"^[0-9a-f]{64}\Z")
@@ -1854,6 +1860,12 @@ def classify_path(rel_path: str, meta: dict[str, Any]) -> tuple[str, str, str, s
         role, atype, mtype, lic = "lineage-data", "dataset", "application/json", "CC0-1.0"
     elif p == "data/leads.json":
         role, atype, mtype, lic = "leads-data", "dataset", "application/json", "CC0-1.0"
+    elif p == hub_negatives.UNACCEPTED_PATH:
+        # Per-submission rows captured from Yukon, like data/submissions.json (docs/03 §4.3).
+        role, atype, mtype, lic = "lineage-data", "dataset", "application/json", "CC0-1.0"
+    elif p == hub_negatives.REGISTER_PATH:
+        # The hub's register of what it rules out, a companion of data/leads.json.
+        role, atype, mtype, lic = "leads-data", "dataset", "application/json", "CC0-1.0"
     elif p == "data/semantic-graph.jsonld":
         role, atype, mtype, lic = "semantic-graph", "dataset", "application/ld+json", "CC0-1.0"
     elif p.startswith("concepts/") and p.endswith(".md"):
@@ -2750,7 +2762,10 @@ def citation_keys(parsed: Any) -> set[str] | None:
 
 
 def listed_submissions(parsed: Any) -> set[str] | None:
-    """The submission IDs a frontier or lineage file lists (lower case), or None for any other file."""
+    """The submission IDs a frontier or lineage file lists (lower case), or None for any other file.
+
+    The rows of data/unaccepted.json are lineage data too: a page may cite a failed submission.
+    """
     if not isinstance(parsed, dict):
         return None
     schema = str(parsed.get("schema", ""))
@@ -2758,6 +2773,8 @@ def listed_submissions(parsed: Any) -> set[str] | None:
         rows, key = parsed.get("nodes"), "id"
     elif schema.startswith("yukon-commons-frontier/"):
         rows, key = parsed.get("accepted_submissions"), "submission_id"
+    elif schema.startswith("yukon-commons-unaccepted/"):
+        rows, key = parsed.get("rows"), "submission_id"
     else:
         return None
     if not isinstance(rows, list):
@@ -3389,10 +3406,20 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: no files found in staging directory {staging_dir}", file=sys.stderr)
         return stopped(args.out_drafts)
 
+    if any(p in prev_map for p in hub_negatives.DATA_PATHS) and not any(p in rel_paths for p in hub_negatives.DATA_PATHS):
+        print(
+            f"warning: --prev-inventory {args.prev_inventory} lists the negative results "
+            f"({', '.join(p for p in hub_negatives.DATA_PATHS if p in prev_map)}), and the staging directory has neither "
+            f"{' nor '.join(hub_negatives.DATA_PATHS)}: this edition stops publishing them. docs/03 §4.3 asks every "
+            "edition to carry them; the builder of the hub's own data has to write them again.",
+            file=sys.stderr,
+        )
+
     frontmatters: dict[str, dict[str, Any]] = {}
     file_records: list[dict[str, Any]] = []
     bibliography_keys: set[str] | None = None
     ledger: dict[str, list[str]] | None = None
+    refused: set[str] = set()  # data files this loop already reported, which the negatives check does not report again
 
     for rel in rel_paths:
         full = staging_dir / rel
@@ -3415,6 +3442,7 @@ def main(argv: list[str] | None = None) -> int:
                 )
             validate_markdown_links(staging_dir, rel, body, errors)
         elif rel.endswith((".json", ".jsonld")):
+            reported = len(errors)
             try:
                 parsed = json.loads(raw.decode("utf-8"))
                 check_ijson_bounds(parsed, rel, errors)
@@ -3430,6 +3458,8 @@ def main(argv: list[str] | None = None) -> int:
                 errors.append(not_utf8(rel, exc))
             except json.JSONDecodeError as exc:
                 errors.append(f"{rel}: invalid JSON ({exc})")
+            if len(errors) > reported:
+                refused.add(rel)
 
         role, atype, mtype, lic = classify_path(rel, fm)
         if not (isinstance(fm.get("licence"), str) and fm["licence"].strip()):
@@ -3454,6 +3484,14 @@ def main(argv: list[str] | None = None) -> int:
     # annotations are both written from this, and an ambiguous reference stops the build.
     references = resolve_references(args.challenge, file_records, frontmatters, bibliography_keys, ledger)
     errors.extend(references.errors)
+
+    # The negative results are checked before anything is signed; the auditor runs the same checks. A data file
+    # this build already refused (not UTF-8, not JSON, an integer past 2^53 - 1) is reported once, above.
+    negatives, negatives_checked = hub_negatives.check(rel_paths, lambda rel: (staging_dir / rel).read_bytes(), strict=True)
+    errors.extend(
+        message for rule, message, detail in negatives
+        if not (rule in ("negatives-json-invalid", "negatives-schema-invalid") and detail.get("path") in refused)
+    )
 
     if errors:
         for err in errors:
@@ -3649,6 +3687,7 @@ def main(argv: list[str] | None = None) -> int:
             f"--refresh-annotations: {len(refreshed)} unchanged file(s) are annotated again only because of this flag "
             '("refresh_annotations" is true in publish-plan.json).'
         )
+    print(f"Negative results: {negatives_checked}.")
     for line in reference_report(references):
         print(line, file=sys.stderr)
     print(

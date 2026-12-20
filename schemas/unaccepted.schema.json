@@ -1,0 +1,204 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/brandon-eigenlabs/yukon-hub-guide/schemas/unaccepted.schema.json",
+  "title": "Yukon Commons Hub Unaccepted Submissions (yukon-commons-unaccepted/1)",
+  "description": "Every submission on the hub's tracks that Yukon did not accept at the snapshot, one row each, in an outcome class the hub defines (docs/03 §4.3). Accepted submissions are in data/frontier.json; a submission is in one of the two files. Rows name no solver. Every number is an integer; an exact value that is not a safe integer is a decimal string. Write `rows` one row per line. A published version of this schema is never tightened: a change that would refuse a file it accepts gets a new version in a new file.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "challenge",
+    "captured_at",
+    "licence",
+    "rights_notice",
+    "source",
+    "classes",
+    "rows"
+  ],
+  "properties": {
+    "schema": {
+      "const": "yukon-commons-unaccepted/1"
+    },
+    "challenge": { "type": "string", "minLength": 1 },
+    "captured_at": { "type": "string", "format": "date-time", "description": "The snapshot the rows were read at. A submission created later is in the next edition." },
+    "licence": { "type": "string", "minLength": 2, "description": "SPDX licence expression the hub owner confirmed for this file. CC0-1.0 is the usual choice for data; NOASSERTION when no licence has been granted." },
+    "rights_notice": { "type": "string", "minLength": 10 },
+    "source": { "type": "string", "minLength": 1, "description": "Where the facts come from, in one sentence: the Yukon listing and commands, and any other public source." },
+    "run_logs_source": { "type": ["string", "null"], "minLength": 1, "description": "What `failure_label` and `failure_excerpt` were read from, and when: the public run logs, read at capture while the host kept them. Null, or left out, when no row has either." },
+    "source_url_template": { "type": ["string", "null"], "format": "uri-template", "pattern": "\\{source_commit\\}", "description": "A URL with `{source_commit}` in it that opens a row's submitted files. Null, or left out, when the hub links none." },
+    "submission_url_template": { "type": ["string", "null"], "format": "uri-template", "pattern": "\\{submission_id\\}", "description": "A URL with `{submission_id}` in it that opens a row's submission on the platform, which shows who made it. Rows name no solver (docs/03 §4.3). Null, or left out, when the platform has no such page: rows then give the plain ID." },
+    "classes": {
+      "type": "array",
+      "description": "One entry per outcome class that at least one row holds. The hub defines its classes from fields Yukon publishes.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "title", "rule", "page", "status", "rows"],
+        "allOf": [
+          {
+            "description": "A class without a page has no status.",
+            "if": { "required": ["page"], "properties": { "page": { "type": "null" } } },
+            "then": { "properties": { "status": { "type": "null" } } }
+          },
+          {
+            "description": "A class with a page has a status.",
+            "if": { "required": ["page"], "properties": { "page": { "type": "string" } } },
+            "then": { "properties": { "status": { "type": "string" } } }
+          }
+        ],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+          "title": { "type": "string", "minLength": 1 },
+          "rule": { "type": "string", "minLength": 1, "description": "Which rows the class holds, in the platform's terms: the statuses and the exact forms of the reason it matches." },
+          "page": { "type": ["string", "null"], "pattern": "^negatives/[a-z0-9][a-z0-9-]*\\.md$", "description": "The class's outcome page, `negatives/outcome-<id>.md` by convention. Null only for a class that holds no decided row (status `validating` or `review`)." },
+          "status": { "type": ["string", "null"], "enum": ["refuted-negative", "unaccepted-lead", null], "description": "The page's status (docs/03 §4.3). `refuted-negative` only for a class whose rows are all decided and carry an official value, so that the platform's outcome settles the page's claim, and then for that claim only. The checks refuse it otherwise." },
+          "rows": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
+        }
+      }
+    },
+    "rows": {
+      "type": "array",
+      "description": "One row per unaccepted submission, written one row per line.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "submission_id",
+          "track",
+          "status",
+          "outcome_class",
+          "reason",
+          "created_at",
+          "outcome_at"
+        ],
+        "allOf": [
+          {
+            "description": "A row Yukon has not decided has no outcome time.",
+            "if": { "required": ["status"], "properties": { "status": { "enum": ["validating", "review"] } } },
+            "then": { "properties": { "outcome_at": { "type": "null" }, "minutes_to_outcome": { "type": "null" } } }
+          },
+          {
+            "description": "A decided row has one.",
+            "if": { "required": ["status"], "properties": { "status": { "enum": ["rejected", "failed", "cancelled"] } } },
+            "then": { "properties": { "outcome_at": { "type": "string" } } }
+          },
+          {
+            "description": "`sibling_relation` is set exactly when `accepted_sibling` is.",
+            "if": { "required": ["accepted_sibling"], "properties": { "accepted_sibling": { "type": "string" } } },
+            "then": { "required": ["sibling_relation"], "properties": { "sibling_relation": { "type": "string" } } }
+          },
+          {
+            "if": { "required": ["sibling_relation"], "properties": { "sibling_relation": { "type": "string" } } },
+            "then": { "required": ["accepted_sibling"], "properties": { "accepted_sibling": { "type": "string" } } }
+          },
+          {
+            "description": "A failure label names the run it was read from.",
+            "if": { "required": ["failure_label"], "properties": { "failure_label": { "type": "string" } } },
+            "then": { "required": ["run_url"], "properties": { "run_url": { "type": "string" } } }
+          },
+          {
+            "description": "An excerpt comes with the run it was read from and the label read with it.",
+            "if": { "required": ["failure_excerpt"], "properties": { "failure_excerpt": { "type": "string" } } },
+            "then": { "required": ["run_url", "failure_label"], "properties": { "run_url": { "type": "string" }, "failure_label": { "type": "string" } } }
+          }
+        ],
+        "properties": {
+          "submission_id": { "type": "string", "minLength": 8, "description": "The whole Yukon submission ID." },
+          "short_id": { "type": "string", "minLength": 6, "maxLength": 16 },
+          "track": { "type": "string", "minLength": 1, "description": "The track's `name`, as in data/frontier.json." },
+          "benchmark_id": { "type": "string", "minLength": 8 },
+          "status": {
+            "type": "string",
+            "enum": ["rejected", "failed", "cancelled", "validating", "review"],
+            "description": "Yukon's status, as captured. `validating` and `review` are undecided: their rows are data only, in a class without a page."
+          },
+          "outcome_class": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$", "description": "The `id` of one entry of `classes`." },
+          "reason": { "type": ["string", "null"], "description": "Yukon's reason for the outcome (`rejectionReason`) as published, or null when it gave none." },
+          "stage": { "type": ["string", "null"], "description": "The rule or workflow step the outcome names." },
+          "run_url": { "type": ["string", "null"], "format": "uri", "description": "The public run the outcome names. Hosted run logs expire." },
+          "failure_label": { "type": ["string", "null"], "pattern": "^[a-z0-9][a-z0-9-]*$", "description": "One word for what the hub read in the failing step's log at capture time (a hub-defined label such as `timeout`), or null for no verdict recorded. See `run_logs_source`." },
+          "failure_excerpt": { "type": ["string", "null"], "minLength": 1, "maxLength": 500, "description": "A short excerpt of the failing step's log, read at capture time: its last lines, scanned for credentials, with paths and anything the hub excludes taken out (docs/03 §4.3). Never the whole log. Null when none is recorded." },
+          "created_at": { "type": "string", "format": "date-time" },
+          "outcome_at": { "type": ["string", "null"], "format": "date-time", "description": "When Yukon decided the row (its last update). Null while undecided." },
+          "minutes_to_outcome": { "type": ["integer", "null"], "minimum": 0, "maximum": 9007199254740991, "description": "Whole minutes from `created_at` to `outcome_at`: the evidence for a cause such as a time limit. Null while undecided." },
+          "evaluated_commit": { "type": ["string", "null"], "pattern": "^[0-9a-f]{40}$" },
+          "source_commit": { "type": ["string", "null"], "pattern": "^[0-9a-f]{40}$", "description": "The commit that holds the submitted files, when it is public. A candidate, not an evaluated commit." },
+          "challenge_version": { "type": ["string", "null"] },
+          "claimed": {
+            "type": ["object", "null"],
+            "description": "What the submission claimed, keyed like `metrics_exact` in data/frontier.json. A claim is never an official score.",
+            "additionalProperties": {
+              "oneOf": [
+                { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+                { "type": "string", "pattern": "^-?[0-9]+(\\.[0-9]+|/[1-9][0-9]*)?$" },
+                { "type": "null" }
+              ]
+            }
+          },
+          "official": {
+            "type": ["object", "null"],
+            "description": "What Yukon measured, when it published a score for the row (for example a verified score that did not beat the best). Null otherwise.",
+            "additionalProperties": {
+              "oneOf": [
+                { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+                { "type": "string", "pattern": "^-?[0-9]+(\\.[0-9]+|/[1-9][0-9]*)?$" },
+                { "type": "null" }
+              ]
+            }
+          },
+          "best_at_submission": {
+            "type": ["object", "null"],
+            "description": "The best accepted value on the track when the submission was created, keyed like `claimed`. Null for a Pareto track.",
+            "additionalProperties": {
+              "oneOf": [
+                { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+                { "type": "string", "pattern": "^-?[0-9]+(\\.[0-9]+|/[1-9][0-9]*)?$" },
+                { "type": "null" }
+              ]
+            }
+          },
+          "best_at_outcome": {
+            "type": ["object", "null"],
+            "description": "The same when Yukon decided the row.",
+            "additionalProperties": {
+              "oneOf": [
+                { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+                { "type": "string", "pattern": "^-?[0-9]+(\\.[0-9]+|/[1-9][0-9]*)?$" },
+                { "type": "null" }
+              ]
+            }
+          },
+          "claim_beats_best": { "type": ["boolean", "null"], "description": "Whether the claim beat `best_at_submission`. Null when either is missing." },
+          "title": { "type": ["string", "null"], "minLength": 1, "maxLength": 100, "description": "The note's title, only when it passes the credential scan and names no solver or coauthor. Never text from the note's body." },
+          "model": { "type": ["string", "null"], "minLength": 1, "maxLength": 50, "description": "The note's `Model:` line, with the same filters." },
+          "harness": { "type": ["string", "null"], "minLength": 1, "maxLength": 50, "description": "The note's `Harness:` line, with the same filters." },
+          "note_has_failure_analysis": { "type": ["boolean", "null"], "description": "Whether the note has a section about failure, obstructions, blockers or lessons, read from its headings alone; no text of the note is kept. Null only when there is no note." },
+          "family": { "type": ["string", "null"], "minLength": 1, "description": "Rows the hub reads as one attempt submitted more than once share a family name. The hub writes the name; it never names a solver or coauthor." },
+          "accepted_sibling": { "type": ["string", "null"], "minLength": 8, "description": "An accepted submission of the same family." },
+          "sibling_relation": {
+            "type": ["string", "null"],
+            "enum": ["accepted-on-another-run", "lower-score-accepted", "accepted-earlier", null],
+            "description": "`accepted-on-another-run`: created before the accepted run, claiming at most its score or nothing. `lower-score-accepted`: claimed more than the accepted score. `accepted-earlier`: created after the accepted run, claiming at most its score or nothing."
+          },
+          "case_study": { "type": ["string", "null"], "pattern": "^submissions/[^/]+\\.md$", "description": "The hub's case study of the submission, a path in the edition." },
+          "hub_finding": {
+            "oneOf": [
+              { "type": "null" },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["kind", "text", "source"],
+                "description": "What the hub established about this row itself, from its log or its files.",
+                "properties": {
+                  "kind": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+                  "text": { "type": "string", "minLength": 1 },
+                  "source": { "type": "string", "minLength": 1 }
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

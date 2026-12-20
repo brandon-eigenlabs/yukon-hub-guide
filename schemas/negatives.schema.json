@@ -1,0 +1,122 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/brandon-eigenlabs/yukon-hub-guide/schemas/negatives.schema.json",
+  "title": "Yukon Commons Hub Negative Results Register (yukon-commons-negatives/1)",
+  "description": "One entry per negative result the hub states (docs/03 §4.3): its own measured dead ends, the limits it measured inside open leads, the negative results others reported in public that it links, and one entry per outcome class of data/unaccepted.json that has a page. A published version of this schema is never tightened: a change that would refuse a file it accepts gets a new version in a new file.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "challenge",
+    "as_of",
+    "licence",
+    "negatives"
+  ],
+  "properties": {
+    "schema": {
+      "const": "yukon-commons-negatives/1"
+    },
+    "challenge": { "type": "string", "minLength": 1 },
+    "as_of": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}:[0-9]{2}Z)?$"
+    },
+    "licence": { "type": "string", "minLength": 2, "description": "SPDX licence expression the hub owner confirmed for this file. CC0-1.0 is the usual choice for data; NOASSERTION when no licence has been granted." },
+    "rights_notice": { "type": "string", "minLength": 10 },
+    "negatives": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "title",
+          "kind",
+          "page",
+          "status",
+          "claim_ruled_out",
+          "revisit_if",
+          "leads",
+          "cites",
+          "submissions"
+        ],
+        "allOf": [
+          {
+            "description": "The hub's own dead end has its page under negatives/ and is refuted.",
+            "if": { "required": ["kind"], "properties": { "kind": { "enum": ["counterexample", "measured-regression", "resource-bound"] } } },
+            "then": { "properties": { "page": { "pattern": "^negatives/" }, "status": { "const": "refuted-negative" } } }
+          },
+          {
+            "description": "A limit inside an open lead is stated on the lead's page and keeps the lead's state.",
+            "if": { "required": ["kind"], "properties": { "kind": { "const": "lead-limit" } } },
+            "then": {
+              "properties": {
+                "page": { "pattern": "^leads/" },
+                "status": { "enum": ["active-lead", "proof-obligation", "benchmark-ready", "unaccepted-lead"] },
+                "leads": { "minItems": 1 }
+              }
+            }
+          },
+          {
+            "description": "An outcome class names its class in data/unaccepted.json and the number of rows in it.",
+            "if": { "required": ["kind"], "properties": { "kind": { "const": "outcome-class" } } },
+            "then": {
+              "required": ["outcome_class", "rows"],
+              "properties": {
+                "page": { "pattern": "^negatives/" },
+                "status": { "enum": ["refuted-negative", "unaccepted-lead"] },
+                "outcome_class": { "type": "string" },
+                "rows": { "type": "integer" }
+              }
+            }
+          },
+          {
+            "description": "A negative result reported elsewhere is linked, not copied, and stays an unaccepted lead until the hub measures it.",
+            "if": { "required": ["kind"], "properties": { "kind": { "const": "reported" } } },
+            "then": {
+              "required": ["url"],
+              "properties": {
+                "page": { "pattern": "^negatives/" },
+                "status": { "const": "unaccepted-lead" },
+                "url": { "type": "string" }
+              }
+            }
+          }
+        ],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+          "title": { "type": "string", "minLength": 1, "description": "In the hub's words. For a reported result, a label the hub wrote, never the source's own title or text." },
+          "kind": {
+            "type": "string",
+            "enum": ["counterexample", "measured-regression", "resource-bound", "lead-limit", "outcome-class", "reported"],
+            "description": "`counterexample`, `measured-regression` and `resource-bound`: a dead end the hub measured itself. `lead-limit`: a route ruled out inside a lead that stays open. `outcome-class`: a class of submissions Yukon did not accept. `reported`: a negative result someone reported in public (a Discussion, a paper), which the hub links and has not measured."
+          },
+          "page": { "type": "string", "pattern": "^(negatives|leads)/([^/]+/)*[^/]+\\.md$", "description": "The page that states it, or for a reported result the page that links it: a path in the edition." },
+          "status": {
+            "type": "string",
+            "enum": ["refuted-negative", "unaccepted-lead", "active-lead", "proof-obligation", "benchmark-ready"]
+          },
+          "claim_ruled_out": { "type": "string", "minLength": 1, "description": "The claim the evidence rules out, in one sentence, in the hub's words. For a reported result, what the report says, which the hub has not tested." },
+          "revisit_if": { "type": ["string", "null"], "description": "What would make it worth trying again." },
+          "leads": {
+            "type": "array",
+            "description": "The `id`s in data/leads.json that it narrows or refutes.",
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "cites": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "submissions": {
+            "type": "array",
+            "description": "Whole submission IDs of the case studies it relies on. The rows of an outcome class are in data/unaccepted.json, not here.",
+            "items": { "type": "string", "minLength": 8 }
+          },
+          "outcome_class": { "type": ["string", "null"], "pattern": "^[a-z0-9][a-z0-9-]*$", "description": "For an outcome class: the `id` of its entry in data/unaccepted.json." },
+          "rows": { "type": ["integer", "null"], "minimum": 1, "maximum": 9007199254740991, "description": "For an outcome class: how many rows it holds." },
+          "url": { "type": ["string", "null"], "format": "uri", "description": "For a reported result: where it was reported, such as a Discussion." }
+        }
+      }
+    }
+  }
+}

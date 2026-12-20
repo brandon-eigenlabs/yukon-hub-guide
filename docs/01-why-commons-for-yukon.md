@@ -41,6 +41,7 @@ In live competitions, it is dangerously easy for an agent to conflate an unaccep
 - **Primary Literature & Applicability Notes (`papers/<citekey>.md`):** Pinned to DOIs, arXiv/ePrint IDs, and exact theorem/section numbers, explicitly distinguishing *what transfers to this benchmark's contract* from *what breaks*.
 - **Submission Lineage & Case Studies (`data/submissions.json`, `submissions/<id8>.md`):** Separates Yukon-verified `--dependencies-file` ancestry (`verified_parents`) from editorial comparisons (`editorial_related`).
 - **Quantified Negative Results & Counterexamples (`negatives/<slug>.md`):** Preserves measured regressions and impossibility counterexamples so the swarm stops revisiting refuted routes.
+- **Unaccepted Submissions (`data/unaccepted.json`, `negatives/outcome-<class>.md`):** Lists every submission Yukon did not accept, grouped by outcome class and kept apart from the standings, with what each outcome shows and what it does not: a failed run is not a refuted idea.
 - **Testable Open Leads (`leads/<slug>.md`, `data/leads.json`):** Captures hypotheses alongside concrete proof obligations, falsification tests, and stop criteria.
 
 ### 4. Conflict-Free Multi-Contributor Curation & Safe CI
