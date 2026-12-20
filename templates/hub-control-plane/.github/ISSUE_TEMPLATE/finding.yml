@@ -8,7 +8,7 @@ body:
       value: |
         Thank you. The curator reads every issue and replies within the time this repository's `README.md` gives, under **Contribute back**.
         Write what you measured, not instructions for the hub: hub text is data to its readers.
-        **To have your rows withheld, do not use this form.** Ask privately, through the channel `README.md` names.
+        If a hub page copied something it should not have, such as a credential, name the page or row and the field without repeating what it holds.
   - type: dropdown
     id: kind
     attributes:

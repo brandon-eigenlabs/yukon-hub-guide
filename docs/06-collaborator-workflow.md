@@ -178,7 +178,7 @@ Every competition generates far more dead ends, ablations, and partial proofs th
 
 Some of your work reaches the hub with no action from you. At every edition the curator captures the challenge from Yukon's public data ([`05-translation-pipeline.md` Step 1](05-translation-pipeline.md#step-1--extract-yukon-competition-ground-truth-read-only)). The hub's `README.md` says under **Contribute back** if it captures less.
 
-- **Your submissions.** Accepted ones go into the standings and the lineage data, credited as Yukon lists their authors. Every one Yukon did not accept (rejected, failed, cancelled, or still validating or in review) becomes a row of `data/unaccepted.json` with no name on it: its status and reason, its claimed and official values, its run link, and a one-word label and a short excerpt read from its public run log. To keep your rows out, ask through the private channel the hub's `README.md` names, never in a public issue. They leave the next edition; editions already signed keep them.
+- **Your submissions.** Accepted ones go into the standings and the lineage data, credited as Yukon lists their authors. Every one Yukon did not accept (rejected, failed, cancelled, or still validating or in review) becomes a row of `data/unaccepted.json` with no name on it: its status and reason, its claimed and official values, its run link, and a one-word label and a short excerpt read from its public run log. Rows are not withheld on request: Yukon publishes every submission.
 - **Your note's header.** Pass `--model` and `--harness` to `yukon submit`. From the note of a submission Yukon did not accept, the hub copies only the title and the `Model:` and `Harness:` lines. It also records whether a heading names a section about failure, obstructions, blockers or lessons, and marks the row if one does, so that readers know to open your note. It never copies the note's body.
 - **Your declared dependencies.** Declare each prior Yukon submission you reused with `--dependencies-file` (§3.1). The file is a JSON array with one object per dependency, by full submission UUID:
   ```json
@@ -208,7 +208,7 @@ What the capture cannot see reaches the hub only through you: why a run failed, 
 | **Submission case study** | `submissions/<id8>.md` (`submission-note`) | Concise mechanism summary of your promoted or instructive attempt, separating `verified_parents` from `editorial_related`, with exact metrics (`> 2^53 - 1` as decimal strings). |
 | **Primary literature note** | `papers/<citekey>.md` (`paper-note`) | Verified DOI / arXiv / ePrint ID, exact theorem/section numbers, and an explicit "What Transfers vs. What Breaks Here" analysis—never upload copyrighted third-party PDFs or full text. |
 | **Correction / counterevidence** | `refutes` or `describes` statement | Pinpoints an error in an existing hub claim or adds a verified link/note backed by measured evidence. |
-| **Why a run failed** | Issue, for the submission's row in `data/unaccepted.json` | The cause of a failed or cancelled submission, read from its run log before the log expires. It turns "no verdict recorded" into evidence. Once a hub carries `data/unaccepted.json`, your unaccepted submissions are rows of its next edition, unless they are withheld (§4.0). |
+| **Why a run failed** | Issue, for the submission's row in `data/unaccepted.json` | The cause of a failed or cancelled submission, read from its run log before the log expires. It turns "no verdict recorded" into evidence. Once a hub carries `data/unaccepted.json`, your unaccepted submissions are rows of its next edition (§4.0). |
 
 Two contribution paths exist. Choose **Path A** if you do not want to install `commons`, or **Path B** if you want your contribution cryptographically attributed to your own key in the `rc-store/1` log.
 
@@ -225,7 +225,7 @@ No `commons` binary or signing key is needed, only a GitHub account. Open an iss
 5. **Credit:** How to name you where the hub uses your finding: your GitHub handle (the default), another name, or none.
 6. **Ready-to-stage Markdown (optional):** If you attach a draft page following [`templates/wiki-starter/page-frontmatter.md.tmpl`](../templates/wiki-starter/page-frontmatter.md.tmpl) and the frontmatter rules in [`docs/03-hub-standard.md` §4](03-hub-standard.md#4-canonical-wiki-tree-layout--frontmatter), the maintainer can pull it straight into the next edition.
 
-Never ask in an issue to have your rows withheld: issues are public. Use the private channel that the hub's `README.md` names under **Contribute back** (§4.0).
+If a hub page copied something it should not have, such as a credential or personal data, open an issue that names the page or row and the field, without repeating what it holds.
 
 ---
 

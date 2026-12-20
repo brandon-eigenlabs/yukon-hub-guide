@@ -1,8 +1,5 @@
 blank_issues_enabled: true
 contact_links:
-  - name: Ask privately to have your rows withheld
-    url: https://github.com/{{OWNER}}/{{REPO_NAME}}/security/advisories/new
-    about: Private to you and the maintainers. Title it "Withhold rows" and give your Yukon login or the submission IDs. No reason is needed.
   - name: How to use and contribute to a Yukon Commons hub
     url: https://github.com/brandon-eigenlabs/yukon-hub-guide/blob/main/docs/06-collaborator-workflow.md#4-contributing-back-to-the-hub
     about: What already reaches the hub at each capture, the issue route, and signed data pull requests.

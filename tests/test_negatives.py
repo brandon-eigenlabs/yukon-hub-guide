@@ -138,7 +138,7 @@ INDEX = """[Home](../README.md) · [Evidence](../COMMONS.md)
 
 # Negative results and unaccepted submissions
 
-Rows can be withheld at a solver's request. Counts on these pages count the listed rows.
+Rows name no one.
 
 | Class | Rows | Status |
 | --- | ---: | --- |
@@ -983,7 +983,7 @@ class TemplateTests(unittest.TestCase):
             "negatives-index.md.tmpl",
             {"CLASS_ID": "packaging", "SLUG": "example-dead-end", "LEAD_ID": "example-lead", "URL": "https://example.org/discussions/1"},
         )
-        self.assertIn("Rows can be withheld at a solver's request. Counts on these pages count the listed rows.", index)
+        self.assertIn("Rows name no one.", index)
         self.assertIn("negatives/outcome-packaging.md", hn.markdown_links(index, hn.INDEX_PATH))
         # The template has one row of each table; the fixture has a second class with a page.
         index = index.replace("| x | `x` |\n", "| x | `x` |\n| [Verified, and not better than the best](outcome-below-best.md) | 1 | x | `refuted-negative` |\n", 1)

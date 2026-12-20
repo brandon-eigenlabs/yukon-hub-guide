@@ -117,7 +117,7 @@
           "stage": { "type": ["string", "null"], "description": "The rule or workflow step the outcome names." },
           "run_url": { "type": ["string", "null"], "format": "uri", "description": "The public run the outcome names. Hosted run logs expire." },
           "failure_label": { "type": ["string", "null"], "pattern": "^[a-z0-9][a-z0-9-]*$", "description": "One word for what the hub read in the failing step's log at capture time (a hub-defined label such as `timeout`), or null for no verdict recorded. See `run_logs_source`." },
-          "failure_excerpt": { "type": ["string", "null"], "minLength": 1, "maxLength": 500, "description": "A short excerpt of the failing step's log, read at capture time: its last lines, scanned for credentials, with paths and anything the hub excludes taken out (docs/03 §4.3). Never the whole log. Null when none is recorded." },
+          "failure_excerpt": { "type": ["string", "null"], "minLength": 1, "maxLength": 500, "description": "A short excerpt of the failing step's log, read at capture time: its last lines, scanned for credentials, with paths and any person's name or handle taken out (docs/03 §4.3). Never the whole log. Null when none is recorded." },
           "created_at": { "type": "string", "format": "date-time" },
           "outcome_at": { "type": ["string", "null"], "format": "date-time", "description": "When Yukon decided the row (its last update). Null while undecided." },
           "minutes_to_outcome": { "type": ["integer", "null"], "minimum": 0, "maximum": 9007199254740991, "description": "Whole minutes from `created_at` to `outcome_at`: the evidence for a cause such as a time limit. Null while undecided." },

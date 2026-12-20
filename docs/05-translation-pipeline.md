@@ -78,24 +78,23 @@ Inspect the benchmark repository (`benchmark.json`, protected Lean/verifier targ
   - Strip secrets, local paths, and private traces.
 - `staging/data/unaccepted.json` (conforming to [`schemas/unaccepted.schema.json`](../schemas/unaccepted.schema.json)): every submission on the hub's tracks whose status is not `accepted` or `baseline`, one row per line, each in an outcome class ([`03-hub-standard.md` §4.3](03-hub-standard.md#43-negative-results)).
   - Capture every status. Count the listing's rows by status, and check the counts against what Yukon shows: a hub has reported a challenge where `yukon submissions --all` did not list `failed` submissions. Say in `COMMONS.md` which statuses the capture holds.
-  - Leave out the rows of authors the hub excludes, including solvers who asked since the last edition ([What Was Sent to the Hub](#what-was-sent-to-the-hub)), before anything is derived from them. From a note take only `title`, `model` and `harness`, each scanned for credentials on its own, and whether its headings name a section about failure (`note_has_failure_analysis`). From a discussion take its number and URL, and its starter only to apply the exclusions: the starter is never shown, and the discussion's title and text are never copied. A discussion that reports a negative result gets a `reported` register entry with a label the hub writes.
+  - Keep every row, whoever made it. From a note take only `title`, `model` and `harness`, each scanned for credentials on its own, and whether its headings name a section about failure (`note_has_failure_analysis`). From a discussion take only its number and URL: its title, text and author are never copied. A discussion that reports a negative result gets a `reported` register entry with a label the hub writes.
   - Read the public run log of every failed run the listing links, while the host keeps it, with an account of the hub owner's. Keep a one-word `failure_label` and a short `failure_excerpt` of the failing step in the row, and say in `run_logs_source` what was read and when. Keep the full logs privately with the capture copies, never in `staging/` ([`03-hub-standard.md` §4.3](03-hub-standard.md#links-and-evidence)).
 
 Capture immediately before you sign. A submission's status can change between capture and signing, and a signed status cannot be edited, only superseded by the next edition.
 
 ### What Was Sent to the Hub
 
-Each edition also reads what was sent to the hub itself since the last edition ([`03-hub-standard.md` §4.4](03-hub-standard.md#44-the-contribute-back-section)). Read it before you derive anything from the capture: a request to withhold rows changes which rows the edition carries.
+Each edition also reads what was sent to the hub itself since the last edition ([`03-hub-standard.md` §4.4](03-hub-standard.md#44-the-contribute-back-section)). Read it before you derive anything from the capture: a report that a page copied something it should not have changes what the edition carries.
 
-1. **Requests to withhold rows, first.** They come through the private channel that the hub's `README.md` names, which only the repository's maintainers can read. With GitHub's private vulnerability reporting, list them with `gh api --paginate 'repos/<owner>/<repo>/security-advisories?state=triage'`; an agent that cannot read them asks the owner. Add each solver or submission to the hub's exclusions, which stay with the private capture copies and are never staged. Reply within the hub's response time, and close the report once an edition without the rows is published. No page, count, commit message or tag mentions the request ([`03-hub-standard.md` §4.3](03-hub-standard.md#privacy)).
-2. **Issues, pull requests and signed files.**
+1. **Issues, pull requests and signed files.**
    ```bash
    gh issue list --repo <owner>/<repo> --state open --limit 500
    gh pr list --repo <owner>/<repo> --state all --limit 500 --search "updated:>=<date of the last edition>"
    git fetch origin --tags
    git log --stat edition-<prev>..origin/<store-branch> -- statements/   # merged since, by any signer
    ```
-3. **Discussions that cite the hub.** List every thread updated since the last edition: `yukon discussion list <setter>/<challenge> --json` gives 10 threads a page, most recently updated first, and `--cursor <cursor>` gives the next page. Read each thread that names the hub with `yukon discussion show --thread <node-id>`, for leads and corrections as well as negative results.
+2. **Discussions that cite the hub.** List every thread updated since the last edition: `yukon discussion list <setter>/<challenge> --json` gives 10 threads a page, most recently updated first, and `--cursor <cursor>` gives the next page. Read each thread that names the hub with `yukon discussion show --thread <node-id>`, for leads and corrections as well as negative results.
 
 Decide each item one of three ways: take it into this edition, link it as a `reported` result, or answer why it is not taken.
 
@@ -104,7 +103,7 @@ Decide each item one of three ways: take it into this edition, link it as a `rep
 - **Decide before you merge.** Merge only a data pull request you take, and only after reading every blob in it for secrets, personal data and third-party text: a merged statement stays in the store for good (H-30). Check it by hand, because its check does not start ([`03-hub-standard.md` §3](03-hub-standard.md#3-control-plane--hub-policyjson-defaults)). Merge it before you sign, and pull the merge into the hub clone: a merge while an edition is being signed moves the store branch under the edition's pushes. Close a pull request you do not take, unmerged, with the reason.
 - **A merged file is in no edition yet.** Either copy it into `staging/` byte for byte, at the path the pull request suggests, so that its contributor's `authored` statement still covers the published bytes; or rewrite it in the hub's words and credit the contributor in its body.
 - **Credit what you take** as §4.4 says, and list it under **Taken into this edition** in `COMMONS.md` (Step 2). A cause of a failed run is listed by its issue link alone, with no name.
-- **Record each decision in `HANDOFF.md`.** After Step 6, answer each issue and pull request with the tags that took it in, or with the reason it was not taken, and close it. Reply within the hub's response time even when no edition is due: between editions, the owner, or an agent the owner names, reads new issues and private reports at least that often.
+- **Record each decision in `HANDOFF.md`.** After Step 6, answer each issue and pull request with the tags that took it in, or with the reason it was not taken, and close it. Reply within the hub's response time even when no edition is due: between editions, the owner, or an agent the owner names, reads new issues and pull requests at least that often.
 
 ---
 
@@ -141,7 +140,7 @@ git init -b next   # Use 'next' during 1.0.0-rc.x (or 'main' once commons v1.0.0
 cp -R /path/to/yukon-hub-guide/templates/hub-control-plane/. .
 mv README.md.tmpl README.md
 # Edit README.md with challenge name and placeholder metadata for the baseline commit,
-# and fill {{OWNER}} and {{REPO_NAME}} in .github/ISSUE_TEMPLATE/config.yml (03 §3)
+# and fill {{OWNER}} and {{REPO_NAME}} in its Contribute back section (03 §4.4)
 
 git add -A
 git commit -m "chore: initialize <challenge-slug> Research Commons hub (rc-store/1)"
@@ -349,7 +348,7 @@ gh repo create <owner>/<challenge-slug>-commons-hub --public --source . --remote
 gh repo edit <owner>/<challenge-slug>-commons-hub --add-topic research-commons-hub --add-topic yukon
 ```
 
-Then block force-pushes and deletion on the store branch, turn on private vulnerability reporting if it is the hub's channel, and create the `finding` label ([`03-hub-standard.md` §3](03-hub-standard.md#3-control-plane--hub-policyjson-defaults)). For every later edition, push the two commits one at a time and wait for each check:
+Then block force-pushes and deletion on the store branch and create the `finding` label ([`03-hub-standard.md` §3](03-hub-standard.md#3-control-plane--hub-policyjson-defaults)). For every later edition, push the two commits one at a time and wait for each check:
 
 ```bash
 wait_for_check() {      # wait_for_check <commit>: follow the hub-check run for that commit
@@ -415,7 +414,7 @@ Update `work/HANDOFF.md`: the edition's IDs, both commits, what was pushed, and 
 
 When the Yukon frontier advances or new papers/leads are added:
 
-1. Read what was sent to the hub since the last edition, requests to withhold rows first ([Step 1](#what-was-sent-to-the-hub)). Extract fresh `data/frontier.json`, `data/submissions.json` and `data/unaccepted.json`, build `data/negatives.json`, the outcome pages and `negatives/README.md` again from them, and update only the affected Markdown pages in `staging/`. A submission Yukon decided since the last edition moves from its undecided class to its outcome class, or to `data/frontier.json` if Yukon accepted it. Add the hub's new dead ends and lead limits to the register, and the contributions you decided to take. Put the new edition's number in the **Cite this hub** block (`staging/COMMONS.md` or `staging/README.md`) and check it before you build.
+1. Read what was sent to the hub since the last edition ([Step 1](#what-was-sent-to-the-hub)). Extract fresh `data/frontier.json`, `data/submissions.json` and `data/unaccepted.json`, build `data/negatives.json`, the outcome pages and `negatives/README.md` again from them, and update only the affected Markdown pages in `staging/`. A submission Yukon decided since the last edition moves from its undecided class to its outcome class, or to `data/frontier.json` if Yukon accepted it. Add the hub's new dead ends and lead limits to the register, and the contributions you decided to take. Put the new edition's number in the **Cite this hub** block (`staging/COMMONS.md` or `staging/README.md`) and check it before you build.
 2. Save the previous edition's `inventory.json` (from the store, by its digest) and pass both `--prev-edition "${PREV_EDITION_ID}"` and `--prev-inventory /path/to/prev-inventory.json` to `build_edition_staging.py`, with a new `--out-drafts ../work/drafts-002`. The script refuses `--prev-inventory` without `--prev-edition`, because the new edition would then name the collection genesis as its predecessor. `--prev-edition` without `--prev-inventory` publishes every file again and supersedes none, and the builder prints a `warning:` that says so.
    - Unchanged files keep their exact `sha256` digest and are **skipped** in `publish-commands.sh` (no duplicate `authored` statements).
    - Modified paths automatically emit `--supersedes sha256:<old-digest>`.
@@ -464,10 +463,10 @@ A newer version of this guide can read the same staging tree differently. Since 
 9. **Carry template changes over by hand.** The hub's `COMMONS.md`, its store `README.md` and the other files it copied from `templates/` are its own copies: a newer guide does not change them. List what changed with `git diff <old guide commit> <new guide commit> -- templates/` in a clone of the guide, and make each change in the hub's copy: in the next edition's pages for wiki files, and in a control-plane commit for files on the store branch (Step 6). A hub that signs with its own scripts makes the same changes in its generators, and runs the trial build of item 2 all the same: it signs nothing and shows what this guide's rules make of the tree.
 10. **Contribute back.** Since [`03-hub-standard.md` §4.4](03-hub-standard.md#44-the-contribute-back-section), every hub says how to contribute back. On the store branch, one control-plane commit adds three things, and it needs no edition:
     - the **Contribute back** section of `README.md`;
-    - the issue form (`.github/ISSUE_TEMPLATE/`, with `config.yml` filled in);
+    - the issue form (`.github/ISSUE_TEMPLATE/`);
     - the new sections of `docs/ISSUE-AND-PR-PROCESS.md`.
 
-    If the section names GitHub's private vulnerability reporting, the owner turns it on for the repository: it is a repository setting. In the next edition, add the short section to `COMMONS.md`, and link it from the front door, the negatives index and the outcome pages.
+    Create the form's `finding` label too ([`03-hub-standard.md` §3](03-hub-standard.md#3-control-plane--hub-policyjson-defaults)). In the next edition, add the short section to `COMMONS.md` and link it from the front door, the negatives index and the outcome pages. On the index and the outcome pages, replace what they say about withheld rows and listed rows with the templates' "Rows name no one." In `COMMONS.md`, drop the same from the `data/unaccepted.json` row, from the Sampling and Forbidden keys / PII rows of the `negative-results` card, and from the holdbacks: no row is withheld on request, and a hub that left out the rows of authors it excluded lists them in this edition ([`03-hub-standard.md` §4.3](03-hub-standard.md#privacy)).
 
 ---
 

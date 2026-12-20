@@ -2,7 +2,7 @@
 
 This hub enforces Research Commons's append-only content-addressed contract (`rc-store/1`) alongside strict separation between **data commits** and **control-plane commits**.
 
-Most contributions need no key: open an issue (§0). Signed data pull requests (§2) are the advanced route. The **Contribute back** section of this repository's `README.md` says what already reaches the hub at each capture, how to keep your rows out, and how soon the curator replies.
+Most contributions need no key: open an issue (§0). Signed data pull requests (§2) are the advanced route. The **Contribute back** section of this repository's `README.md` says what already reaches the hub at each capture, how contributions are credited, and how soon the curator replies.
 
 ## 0. Issues (No Key Needed)
 
@@ -14,7 +14,7 @@ Open an issue on this repository and choose **Report a finding**. Use it for a d
 4. how to credit you if an edition uses it: your GitHub handle, another name, or none;
 5. the licence you grant for your text. The form fills in `CC-BY-4.0` for prose and `CC0-1.0` for data; change it if you want other terms. Without a grant, the curator may state the facts in the hub's words and link your issue, but copies none of your prose.
 
-Never paste tokens, credentials, private paths, private logs or third-party full text. Do not ask in an issue for your rows to be withheld: use the private channel that `README.md` names.
+Never paste tokens, credentials, private paths, private logs or third-party full text. If a hub page copied something it should not have, such as a credential, say which page or row and which field, without repeating what it holds.
 
 ## 1. Data Surface vs. Control Plane (H-31 / H-32 / H-33)
 
