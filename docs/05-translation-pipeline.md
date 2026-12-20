@@ -286,6 +286,8 @@ python3 /path/to/yukon-hub-guide/scripts/verify_hub_and_wiki.py \
   --store . --pin "${COLLECTION_ID}" --wiki-dir ../work/wiki-out
 ```
 
+The renderer writes only into `--out`, a folder of its own outside the hub clone ([Prerequisite 4](#prerequisites)). Before it reads the inventory, it refuses with exit status `2`, with or without `--clean`, an `--out` that is the store, is inside it or holds it, and an `--out` in any other store: one where `--out` or a folder above it holds an `rc-store` file. It compares the folders on disk, so a link, `..` or letter case does not get past the check. A `--store` or `--out` that it cannot resolve, such as a path through a link loop, is refused with exit status `2` as well. `--clean` empties `--out` first, except `.git`, and removes a link there without following it. Without `--clean`, a link in `--out` at a file of the tree, or at a folder on the way to one, is refused with exit status `1` before anything is written. Each file is written to a new file and then moved into place, so a file already at its name is replaced, not written through, even when it is a hard link to a store blob.
+
 `--pin` takes a collection, edition or approval ID. The scripts run `commons verify <id> --json` in the store and take the inventory from the edition that report shows as authorized. With a collection ID that is the current edition. The auditor then checks that:
 
 - the inventory is a JSON object with no repeated keys, and names this collection;
@@ -477,6 +479,7 @@ A newer version of this guide can read the same staging tree differently. Since 
     - the new sections of `docs/ISSUE-AND-PR-PROCESS.md`.
 
     Create the form's `finding` label too ([`03-hub-standard.md` §3](03-hub-standard.md#3-control-plane--hub-policyjson-defaults)). In the next edition, add the short section to `COMMONS.md` and link it from the front door, the negatives index and the outcome pages. On the index and the outcome pages, replace what they say about withheld rows and listed rows with the templates' "Rows name no one." In `COMMONS.md`, drop the same from the `data/unaccepted.json` row, from the Sampling and Forbidden keys / PII rows of the `negative-results` card, and from the holdbacks: no row is withheld on request, and a hub that left out the rows of authors it excluded lists them in this edition ([`03-hub-standard.md` §4.3](03-hub-standard.md#privacy)).
+11. **The renderer's `--out`.** Since this version `render_wiki_tree.py` refuses with exit status `2`, with or without `--clean`, an `--out` that is the store, is inside it or holds it, an `--out` in any other store, and one it cannot resolve, such as a path through a link loop. Without `--clean`, it refuses with exit status `1` a link in `--out` at a file of the tree or at a folder on the way to one (Step 5). A runbook that renders into a folder inside the hub clone, or into one that holds the clone, now stops: move `--out` outside the hub clone, beside it, as Step 5 does with `../work/wiki-out`.
 
 ---
 

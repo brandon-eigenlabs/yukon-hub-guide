@@ -19,7 +19,7 @@ A signed statement cannot be edited, and once pushed it cannot be withdrawn. Set
 2. **Yukon environment.** Confirm the `yukon` CLI points at the environment the competition runs on before you capture standings.
 3. **Existing state.** Read the hub's `HANDOFF.md` if there is one. In the hub clone, run `git status` and `git log origin/<store-branch>..HEAD`. Untracked files under `statements/`, or commits that are not pushed, mean an edition is in progress. Resume it ([`docs/05-translation-pipeline.md` Step 4](docs/05-translation-pipeline.md#step-4--compile-staging-manifests--sign-the-edition)). Do not start over, and do not reset. Finish it with the drafts it has: do not run the builder again for that edition, and do not update this guide until it is published. The builder refuses, with exit status `2`, to build into a drafts directory whose receipts show a signed step.
 4. **One writer.** Make sure no other agent or terminal is signing with this hub's key.
-5. **Workspace.** Work in a durable directory outside `/tmp` and outside every Git repository other than the hub clone itself ([`docs/05-translation-pipeline.md` Prerequisite 4](docs/05-translation-pipeline.md#prerequisites)).
+5. **Workspace.** Work in a durable directory outside `/tmp` and outside every Git repository, the hub clone included: the hub clone, the `wiki` worktree and `work/` (`W` in §3) sit side by side in it, so `work/` and the renderer's `--out` are never inside the hub clone ([`docs/05-translation-pipeline.md` Prerequisite 4](docs/05-translation-pipeline.md#prerequisites)).
 
 ---
 
