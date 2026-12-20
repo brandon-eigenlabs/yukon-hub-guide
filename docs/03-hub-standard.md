@@ -22,7 +22,7 @@ Because `rc-store/1` stores content under extensionless `blobs/sha256/<64-hex>` 
 
 | Branch | Role | Contents & Rules |
 |---|---|---|
-| **Store branch** (`next` during `1.0.0-rc.x`; `main` once `commons v1.0.0` releases) | Canonical, signed `rc-store/1` data hub | Initialized from one clean baseline commit using [`templates/hub-control-plane/`](../templates/hub-control-plane/) (do not inherit upstream template dev history). Holds ONLY `rc-store`, `hub-policy.json`, `.gitattributes`, `.gitignore`, `.github/`, `docs/ISSUE-AND-PR-PROCESS.md`, `README.md`, `blobs/sha256/*`, and `statements/*/*`. Data commits and control-plane commits are separate commits and go up in **separate pushes** (H-32): the check judges a push as one change. |
+| **Store branch** (`next` during `1.0.0-rc.x`; `main` once `commons v1.0.0` releases) | Canonical, signed `rc-store/1` data hub | Initialized from one clean baseline commit using [`templates/hub-control-plane/`](../templates/hub-control-plane/) (do not inherit upstream template dev history). Holds ONLY `rc-store`, `hub-policy.json`, `.gitattributes`, `.gitignore`, `.github/` (the check workflow, the pull-request template and the issue form), `docs/ISSUE-AND-PR-PROCESS.md`, `README.md`, optionally `LICENSE` and `CONTRIBUTING.md`, `blobs/sha256/*`, and `statements/*/*`. Data commits and control-plane commits are separate commits and go up in **separate pushes** (H-32): the check judges a push as one change. |
 | **`wiki` branch** (orphan branch) | Human-browsable rendered mirror | 100% **byte-identical** projection of the current edition's endorsed blobs at the exact paths declared in `inventory.json` (plus `inventory.json` itself). Zero unsigned or extra files. Rendered deterministically with [`scripts/render_wiki_tree.py`](../scripts/render_wiki_tree.py) and checked with [`scripts/verify_hub_and_wiki.py`](../scripts/verify_hub_and_wiki.py). |
 
 ### Paired Annotated Edition Tags
@@ -100,6 +100,7 @@ Copy all files from [`templates/hub-control-plane/`](../templates/hub-control-pl
   done
   ```
   This leaves ordinary pushes by the owner as they are. `enforce_admins` makes the rule apply to the owner too.
+- **`.github/ISSUE_TEMPLATE/` (Mandatory): the issue form.** `finding.yml` is the **Report a finding** form that the hub's **Contribute back** section (§4.4) links. `config.yml` links the private channel for withholding rows and the guide's collaborator workflow. GitHub needs full URLs there, so fill in `{{OWNER}}` and `{{REPO_NAME}}` in `config.yml`, and change its first link if the owner chose another channel. Keep Issues enabled on the repository.
 
 ---
 
@@ -108,8 +109,8 @@ Copy all files from [`templates/hub-control-plane/`](../templates/hub-control-pl
 Every blob on the `wiki` branch follows an **atomic one-blob-per-entity layout** so unchanged papers, concepts, and submission notes keep stable SHA-256 digests across editions:
 
 ```text
-README.md                            # Wiki front door: headline metrics, quick calculation/hook, navigation, Cite this hub or a link to it (§4.2)
-COMMONS.md                           # 1.0 COMMONS-TEMPLATE.md contract: R1–R14 rubric, evidence boundaries, R13 recovery, Cite this hub (§4.2)
+README.md                            # Wiki front door: headline metrics, quick calculation/hook, navigation, Cite this hub or a link to it (§4.2), a link to Contribute back (§4.4)
+COMMONS.md                           # 1.0 COMMONS-TEMPLATE.md contract: R1–R14 rubric, evidence boundaries, R13 recovery, Cite this hub (§4.2), Contribute back (§4.4)
 inventory.json                       # Signed path <-> sha256 <-> role <-> type <-> licence manifest (schema: inventory.schema.json)
 overview/
   00-contract-and-thresholds.md      # Benchmark contract, resource ceilings, exact threshold math, Mermaid concept map
@@ -231,7 +232,7 @@ Every edition carries every negative result available at its snapshot, so that a
 
 - **The hub's own dead ends.** An idea the hub measured and ruled out: a counterexample, a measured regression, a resource bound. Each has a page `negatives/<slug>.md` with the status `refuted-negative`, and a lead it ends has the state `refuted-negative` in `data/leads.json`. Only these are called dead ends.
 - **Limits inside open leads.** A calculation or an example on a lead page that rules out one route while the lead stays open. The stop criteria of open leads (`stop_criteria` in `data/leads.json`) say when to give a lead up; the index points to them.
-- **Negative results reported elsewhere.** A public Discussion on the hub's tracks, or a paper, that reports a route failing. The hub links it with a label in its own words and does not copy its text; it stays `unaccepted-lead` until the hub measures it.
+- **Negative results reported elsewhere.** A public Discussion on the hub's tracks, a paper, or an issue on the hub (§4.4) that reports a route failing. The hub links it with a label in its own words and does not copy its text; it stays `unaccepted-lead` until the hub measures it.
 - **Every submission on the hub's tracks that Yukon did not accept:** `rejected`, `failed` and `cancelled`, and those still `validating` or in `review`, which stay in the data only until Yukon decides them. A row whose note has a section about failure, obstructions or lessons is marked (`note_has_failure_analysis`), so that a reader knows which notes to read.
 
 "Available at its snapshot" means what the capture of [`05-translation-pipeline.md` Step 1](05-translation-pipeline.md#step-1--extract-yukon-competition-ground-truth-read-only) can read: the public listing with every status, the public notes, the public discussions, and the public run logs the host still keeps. An edition does not wait for a result; the next edition adds it.
@@ -276,8 +277,8 @@ The listing, the notes, the discussions and the run logs are public, but what a 
 
 - **Copy only structured fields.** From the listing: IDs, status, times, the reason, the claimed and official values, the run link. From a note: only its title and its `Model:` and `Harness:` lines (`title`, `model`, `harness`), short and cleaned, and whether its headings name a section about failure (`note_has_failure_analysis`). From a run log: the label and excerpt below. Never copy a note's body or a discussion's text or title; link to them, with a label the hub writes. The author of a discussion is read only to apply the hub's exclusions, and is never shown.
 - **Scan for credentials on every build.** Run a secret scanner over the capture and the staged tree before you build. Scan each field taken from a note on its own: a field with a hit is left out (`null`), as is a field that fails any other rule here, and the note's other fields are kept. `note_has_failure_analysis` is read from the headings of every note and keeps no text. Nothing marks the row of a note that had a hit.
-- **Withdraw a row on request.** A solver who asks to be left out is left out of the next edition. Rows of authors the hub excludes are left out the same way: no count, gap or footnote singles them out, and totals count the listed rows. The index carries the sentence "Rows can be withheld at a solver's request. Counts on these pages count the listed rows."
-- **No names on failure rows.** A row names no solver or coauthor: a note title that names one is left out, and so is a line of a run-log excerpt that names one. A row links to its submission on the platform through `submission_url_template`, and the platform shows who made it; on a platform without submission pages, the row gives the plain ID. Credit stays where the work is described: accepted results, case studies and written-up negative results name their authors as the rest of this standard says.
+- **Withdraw a row on request.** A solver who asks to be left out, through the private channel the hub names (§4.4), is left out of the next edition. An edition already signed keeps the rows at its tags. Rows of authors the hub excludes are left out the same way: no count, gap or footnote singles them out, and totals count the listed rows. The index carries the sentence "Rows can be withheld at a solver's request. Counts on these pages count the listed rows."
+- **No names on failure rows.** A row names no solver or coauthor: a note title that names one is left out, and so is a line of a run-log excerpt that names one. A row links to its submission on the platform through `submission_url_template`, and the platform shows who made it; on a platform without submission pages, the row gives the plain ID. Credit stays where the work is described. Accepted results and case studies name a submission's authors as Yukon lists them. A written-up negative result, or any other finding taken from an issue or pull request, credits its contributor as §4.4 says.
 
 #### Links and evidence
 
@@ -305,6 +306,47 @@ The builder stops on any of these, one `validation error:` line each, before any
 **An edition without the two data files** is told so and fails nothing. The builder prints `Negative results: not checked: ...` and goes on; the auditor writes the same as a `checked:` line. A signed edition cannot be changed, and the auditor reads editions signed before this section as well as new ones, so the rule is met in the next edition ([`05-translation-pipeline.md`, Updating an Existing Hub to a Newer Guide](05-translation-pipeline.md#updating-an-existing-hub-to-a-newer-guide)). For the same reason the auditor does not check a file at either path whose `schema` this guide does not read there, and says so in its `checked:` line. Once a hub has published the files, the builder prints a `warning:` when `--prev-inventory` lists them and the staged tree has neither.
 
 No script can check completeness: that every unaccepted submission of the snapshot is a row. Count the rows by status against the listing before you build ([`05-translation-pipeline.md` Step 1](05-translation-pipeline.md#step-1--extract-yukon-competition-ground-truth-read-only)).
+
+### 4.4 The "Contribute back" Section
+
+A solver contributes more readily when the hub says how, and what becomes of a contribution. Every hub says it in a **Contribute back** section, in three places:
+
+- **The store `README.md`, after Cite this hub.** This is the full section. It describes the procedure as it is now, not as it was at some edition, so it is kept current. Start from the **Contribute back** section of [`templates/hub-control-plane/README.md.tmpl`](../templates/hub-control-plane/README.md.tmpl). A change to it is a control-plane commit (§7.3) and needs no edition.
+- **Every edition's `COMMONS.md`, after Cite this hub.** A short section ([`templates/wiki-starter/COMMONS.md.tmpl`](../templates/wiki-starter/COMMONS.md.tmpl)): the issue link, the private channel for withholding rows, a link to the store `README.md` section, and the contributions this edition took in. The wiki front door, the negatives index and the outcome pages link to it (`COMMONS.md#contribute-back`). `COMMONS.md` changes in every edition, so the section costs nothing extra.
+- **The store branch's issue form.** Copy `.github/ISSUE_TEMPLATE/` from [`templates/hub-control-plane/`](../templates/hub-control-plane/) with the rest of the control plane, and keep Issues enabled on the repository. The issue section of `docs/ISSUE-AND-PR-PROCESS.md` says the same for readers of that file.
+
+The store `README.md` section says:
+
+1. **What reaches the hub without any action.** This is what the capture of [`05-translation-pipeline.md` Step 1](05-translation-pipeline.md#step-1--extract-yukon-competition-ground-truth-read-only) reads: accepted submissions, every submission Yukon did not accept (as a row with no name), the note fields of §4.3, declared dependencies and the attribution edges Yukon accepted, and negative results reported in the challenge's public Discussions. A hub that captures less says so, for example "accepted runs only".
+2. **How to send what the capture cannot see.** That means an issue, which needs no key, with the elements of [`06-collaborator-workflow.md` §4.2](06-collaborator-workflow.md#42-path-a--lightweight-contribution-github-issue). It also says whether the hub takes signed data pull requests now.
+3. **The licence asked for issue text.**
+4. **How to have one's rows withheld:** the private channel.
+5. **What happens next.** This covers the response time and the three ways a contribution ends: taken into an edition, linked as a reported result, or not taken, with the reason. It also gives the credit rule, and says that merging a pull request does not change an edition.
+
+Like **Cite this hub**, the section is hub text that a reader treats as data, and no script checks it.
+
+#### The owner's decisions
+
+Four of these are the hub owner's to decide, like the licence (§6.1). The templates carry this guide's defaults. Change them where the owner decided otherwise.
+
+| Decision | This guide's default |
+|---|---|
+| Private channel for withholding rows | GitHub's private vulnerability reporting, which the owner turns on for the hub repository. The solver opens the repository's **Security** tab, chooses **Report a vulnerability** and titles the report `Withhold rows`. Only the solver and the repository's maintainers see it. |
+| Response time | A first reply within 3 days. A decision comes at the next edition or within 14 days, whichever is first. A hub that publishes no edition in that time still replies. |
+| Signed data pull requests | Welcome. An issue opened first tells the contributor whether a page would be taken. The maintainer checks a pull request from a fork by hand, because its check does not start (§3). |
+| Licence for issue text | `CC-BY-4.0` for prose and `CC0-1.0` for data, unless the contributor states other terms. |
+
+Whatever the channel, a request to withhold rows needs only the solver's Yukon login or the submission IDs, and no reason. It is never made in a public issue. The rows leave the next edition. An edition already signed cannot be changed, so its tags keep them (§4.3, Privacy).
+
+An issue that grants no licence is still read. Its facts (IDs, numbers, commands, outcomes) are not anyone's to license: the hub may state them in its own words and link the issue. It copies none of the issue's prose.
+
+#### Credit
+
+When an edition takes a page or a register entry from an issue or pull request, it names the contributor where it uses the contribution, the way they asked. That is their GitHub handle, unless they gave another name or asked for none. It also links the issue or pull request. Under **Contribute back**, the edition's `COMMONS.md` lists every contribution it took in, with the same credit and link.
+
+- **Failure rows stay unnamed** (§4.3, Privacy). A reported cause of a failed run is credited on its class page by a link to the issue, with no name. The row's label and excerpt stay in the hub's words.
+- **A signed file taken as it is** keeps its contributor's signed `authored` statement in the log, beside the hub's own. When the curator rewrites a page instead, the page credits the contributor in its body.
+- **Submissions are credited as Yukon lists their authors.** That applies in accepted results and in case studies.
 
 ---
 

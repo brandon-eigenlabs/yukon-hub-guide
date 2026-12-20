@@ -89,7 +89,7 @@
           "kind": {
             "type": "string",
             "enum": ["counterexample", "measured-regression", "resource-bound", "lead-limit", "outcome-class", "reported"],
-            "description": "`counterexample`, `measured-regression` and `resource-bound`: a dead end the hub measured itself. `lead-limit`: a route ruled out inside a lead that stays open. `outcome-class`: a class of submissions Yukon did not accept. `reported`: a negative result someone reported in public (a Discussion, a paper), which the hub links and has not measured."
+            "description": "`counterexample`, `measured-regression` and `resource-bound`: a dead end the hub measured itself. `lead-limit`: a route ruled out inside a lead that stays open. `outcome-class`: a class of submissions Yukon did not accept. `reported`: a negative result someone reported in public (a Discussion, a paper, an issue on the hub), which the hub links and has not measured."
           },
           "page": { "type": "string", "pattern": "^(negatives|leads)/([^/]+/)*[^/]+\\.md$", "description": "The page that states it, or for a reported result the page that links it: a path in the edition." },
           "status": {

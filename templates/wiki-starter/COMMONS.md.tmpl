@@ -18,7 +18,13 @@ Suggested citation for this edition, for a public Yukon submission note (`yukon 
 - **Commons Hub:** [{{OWNER}}/{{REPO_NAME}}](https://github.com/{{OWNER}}/{{REPO_NAME}}/tree/wiki-{{EDITION_NUM}}) (pinned wiki tag: `wiki-{{EDITION_NUM}}`, paired store tag: `edition-{{EDITION_NUM}}`, collection ID: `{{COLLECTION_ID}}`)
 ```
 
-A citation is not a Yukon dependency: prior Yukon submissions that a submission reuses are declared in its `--dependencies-file`. The Yukon hub guide has a fuller [collaborator template](https://github.com/brandon-eigenlabs/yukon-hub-guide/blob/main/templates/collaborator/submission-note-hub-section.md.tmpl).
+A citation is not a Yukon dependency: prior Yukon submissions that a submission reuses are declared in its `--dependencies-file`. The Yukon hub guide has a fuller [collaborator template](https://github.com/brandon-eigenlabs/yukon-hub-guide/blob/main/templates/collaborator/submission-note-hub-section.md.tmpl), and explains [how to use a hub and contribute back](https://github.com/brandon-eigenlabs/yukon-hub-guide/blob/main/docs/06-collaborator-workflow.md).
+
+## Contribute back
+
+To report a dead end you measured, a lead you tested, why a run failed, or a correction, [open an issue](https://github.com/{{OWNER}}/{{REPO_NAME}}/issues/new/choose). No key is needed. To have your rows left out of the next edition, ask privately with [Report a vulnerability](https://github.com/{{OWNER}}/{{REPO_NAME}}/security/advisories/new), titled `Withhold rows`. The [**Contribute back** section of the hub's `README.md`](https://github.com/{{OWNER}}/{{REPO_NAME}}/blob/{{STORE_BRANCH}}/README.md#contribute-back) is kept current. It covers what already reaches the hub at each capture, the licence asked for issue text, signed data pull requests, how soon the curator replies, and how a contribution is credited.
+
+**Taken into this edition:** {{CONTRIBUTIONS_TAKEN: one line each, giving the linked issue or pull request, what this edition took from it, and the credit its contributor asked for; or "none"}}
 
 ---
 
@@ -112,7 +118,7 @@ A citation is not a Yukon dependency: prior Yukon submissions that a submission 
 
 - Private solver traces, API credentials, unpublished work-in-progress ideas, and private/hidden evaluation workloads are deliberately excluded.
 - Full third-party paper PDFs and solver submission archives are never mirrored here; link to canonical DOIs, commits, and Yukon submission UUIDs instead.
-- Submission notes and discussions are linked, never copied: from a note only its title, `Model:` and `Harness:` lines, short and scanned for credentials on every build, and whether it has a section about failure; a field with a credential hit is left out. A discussion that reports a negative result is linked with a label the hub wrote. A solver who asks is left out of the next edition. Rows of authors the hub excludes are left out without a count.
+- Submission notes and discussions are linked, never copied: from a note only its title, `Model:` and `Harness:` lines, short and scanned for credentials on every build, and whether it has a section about failure; a field with a credential hit is left out. A discussion that reports a negative result is linked with a label the hub wrote. A solver who asks (see [Contribute back](#contribute-back)) is left out of the next edition; earlier editions keep their rows. Rows of authors the hub excludes are left out without a count.
 
 ---
 

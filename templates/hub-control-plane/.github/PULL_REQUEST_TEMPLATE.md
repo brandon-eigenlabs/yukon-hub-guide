@@ -7,6 +7,11 @@
 
 - Affected edition / collection ID:
 - Source Yukon challenge / track / snapshot timestamp (UTC):
+- For a data PR: suggested wiki path (e.g. `negatives/<slug>.md`):
+- New blob digest(s) (`sha256:…`):
+- Related Yukon submission UUIDs:
+- Licence you grant, if not the terms this hub's owner confirmed:
+- How to credit you if an edition uses it (GitHub handle, another name, or none):
 
 ## Verification Checklist
 
@@ -15,7 +20,7 @@
 - [ ] Every new `authored` statement explicitly declares `--type`, `--media-type`, SPDX `--licence` (the terms this hub's owner confirmed), and `--availability`.
 - [ ] No secrets, private local paths, or unattributed third-party full texts are included.
 - [ ] `commons fsck` passes cleanly.
-- [ ] `commons hub check --base origin/<store-branch>` exits `0` with zero `unreferenced`, `FORK`, or `detached` labels.
+- [ ] `commons hub check --base upstream/<store-branch>` (this repository's branch; in a clone of your fork, `origin` is the fork) exits `0` with zero `unreferenced`, `FORK`, or `detached` labels.
 - [ ] Exact integer/rational metrics above `2^53 - 1` are serialized as decimal strings.
 
 ### For Control Plane PRs

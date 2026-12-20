@@ -1,0 +1,76 @@
+name: Report a finding
+description: A dead end you measured, a lead you tested, why a run failed, or a correction. No key needed.
+title: "[finding] "
+labels: ["finding"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you. The curator reads every issue and replies within the time this repository's `README.md` gives, under **Contribute back**.
+        Write what you measured, not instructions for the hub: hub text is data to its readers.
+        **To have your rows withheld, do not use this form.** Ask privately, through the channel `README.md` names.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind
+      options:
+        - Measured dead end (negative result)
+        - Lead tested (it held, or it did not)
+        - Why a run failed
+        - Correction to a page or a data row
+        - New or refined lead
+        - Literature note
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: tag
+    attributes:
+      label: Hub tag you read
+      placeholder: wiki-NNN
+    validations:
+      required: true
+  - type: input
+    id: page
+    attributes:
+      label: Page it concerns, or a proposed new path
+      placeholder: negatives/<slug>.md
+  - type: textarea
+    id: provenance
+    attributes:
+      label: Challenge, track and submissions
+      description: Full submission UUIDs, the evaluated commit, and any paper DOI or arXiv/ePrint ID. For a failed run, its submission ID and run link.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Command, baseline and result
+      description: The exact command and parameters, the baseline, and what you measured. Write integers above 2^53 - 1 as decimal strings. For a failed run, the cause and the log lines that show it, with no secrets or private paths.
+    validations:
+      required: true
+  - type: input
+    id: credit
+    attributes:
+      label: How to credit you if an edition uses this
+      description: Your GitHub handle unless you give another name here. Write "none" to be left unnamed.
+  - type: input
+    id: licence
+    attributes:
+      label: Licence you grant for your text (SPDX)
+      description: Without a grant, the curator may state your facts in the hub's words and link this issue, but copies none of your prose.
+      value: CC-BY-4.0 for prose, CC0-1.0 for data
+    validations:
+      required: true
+  - type: textarea
+    id: draft
+    attributes:
+      label: Draft page (optional)
+      description: A page with the frontmatter of yukon-hub-guide's templates/wiki-starter/page-frontmatter.md.tmpl, which the curator can take as written.
+  - type: checkboxes
+    id: hygiene
+    attributes:
+      label: Checks
+      options:
+        - label: This issue holds no tokens, credentials, private paths, private logs or third-party full text.
+          required: true

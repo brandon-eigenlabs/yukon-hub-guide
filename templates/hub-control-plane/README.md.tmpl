@@ -1,6 +1,6 @@
 # {{CHALLENGE_TITLE}} — Research Commons Hub
 
-[**Read the wiki**](https://github.com/{{OWNER}}/{{REPO_NAME}}/tree/wiki) · [Contract & Thresholds](https://github.com/{{OWNER}}/{{REPO_NAME}}/blob/wiki/overview/00-contract-and-thresholds.md) · [Bibliography](https://github.com/{{OWNER}}/{{REPO_NAME}}/blob/wiki/data/bibliography.json) · [Frontier](https://github.com/{{OWNER}}/{{REPO_NAME}}/blob/wiki/data/frontier.json) · [Leads](https://github.com/{{OWNER}}/{{REPO_NAME}}/blob/wiki/data/leads.json) · [Evidence (`COMMONS.md`)](https://github.com/{{OWNER}}/{{REPO_NAME}}/blob/wiki/COMMONS.md) · [Editions](https://github.com/{{OWNER}}/{{REPO_NAME}}/tags)
+[**Read the wiki**](https://github.com/{{OWNER}}/{{REPO_NAME}}/tree/wiki) · [Contract & Thresholds](https://github.com/{{OWNER}}/{{REPO_NAME}}/blob/wiki/overview/00-contract-and-thresholds.md) · [Bibliography](https://github.com/{{OWNER}}/{{REPO_NAME}}/blob/wiki/data/bibliography.json) · [Frontier](https://github.com/{{OWNER}}/{{REPO_NAME}}/blob/wiki/data/frontier.json) · [Leads](https://github.com/{{OWNER}}/{{REPO_NAME}}/blob/wiki/data/leads.json) · [Negative results](https://github.com/{{OWNER}}/{{REPO_NAME}}/blob/wiki/negatives/README.md) · [Evidence (`COMMONS.md`)](https://github.com/{{OWNER}}/{{REPO_NAME}}/blob/wiki/COMMONS.md) · [Editions](https://github.com/{{OWNER}}/{{REPO_NAME}}/tags) · [Contribute back](#contribute-back)
 
 A self-certifying [Research Commons](https://github.com/research-common/research-commons/tree/next) (`rc-store/1`, `v1.0.0-rc.1`) hub curating primary literature, Yukon standings, submission provenance, benchmarked negative results, and testable research leads for **`{{YUKON_SLUG}}`** ([source repository]({{BENCHMARK_REPO_URL}})).
 
@@ -24,6 +24,25 @@ Suggested citation for the current edition, for a public Yukon submission note (
 ```
 
 This copy is not signed and names the newest edition. From the first edition that carries it, each `wiki-NNN` tag has the line for its own edition under **Cite this hub** in its `README.md` or `COMMONS.md`; for an earlier edition, use its number from [Editions](https://github.com/{{OWNER}}/{{REPO_NAME}}/tags). A citation is not a Yukon dependency: prior Yukon submissions that a submission reuses are declared in its `--dependencies-file`. The Yukon hub guide has a fuller [collaborator template](https://github.com/brandon-eigenlabs/yukon-hub-guide/blob/main/templates/collaborator/submission-note-hub-section.md.tmpl) and explains [how to use a hub](https://github.com/brandon-eigenlabs/yukon-hub-guide/blob/main/docs/06-collaborator-workflow.md).
+
+## Contribute back
+
+The curator signs each edition, so nobody else writes into it directly. Your work can still reach it.
+
+- **Already counted.** At each capture the hub reads Yukon's public data for `{{YUKON_SLUG}}`{{CAPTURE_SCOPE: what this hub leaves out, such as " (accepted runs only)", or nothing}}. Your accepted submissions go into the standings and the lineage data. Those Yukon did not accept become rows of `data/unaccepted.json`, with no name on them. Submit with `--model` and `--harness`. If a run failed or was rejected, give its note a section about failure, obstructions or lessons: the hub marks that row, so readers know to open your note. Declare what you reused with `--dependencies-file` ([format, and what to do on a track that refuses it](https://github.com/brandon-eigenlabs/yukon-hub-guide/blob/main/docs/06-collaborator-workflow.md#40-what-already-reaches-the-hub)). A negative result you report in the challenge's Discussions is linked in the next edition.
+- **Report a finding, no key needed.** [Open an issue](https://github.com/{{OWNER}}/{{REPO_NAME}}/issues/new/choose) for a dead end you measured, a lead you tested (whichever way it went), why a run failed, or a correction. Give:
+  - the `wiki-NNN` tag and the page you read;
+  - the challenge and track, and full submission UUIDs;
+  - the exact command, the baseline and the result;
+  - how to credit you;
+  - the licence you grant for your text (`CC-BY-4.0` for prose and `CC0-1.0` for data, unless you say otherwise).
+
+  Never paste tokens, private paths or private logs.
+- **Signed data (advanced).** Signed data pull requests are welcome; open an issue first to learn whether a page would be taken. Follow [`docs/ISSUE-AND-PR-PROCESS.md`](docs/ISSUE-AND-PR-PROCESS.md). GitHub does not start the check for a pull request from a fork, so a red startup failure there is expected: the maintainer runs `commons hub check` on it by hand. A merge stores your signed files. Only a later edition can include them.
+- **What happens next.** The curator replies within 3 days, and decides at the next edition or within 14 days, whichever is first. Each contribution is taken into an edition, linked as a reported result, or not taken, with the reason. An edition that uses your finding names you where it uses it, as you asked: your GitHub handle, unless you give another name or ask for none. It also links your issue or pull request. Rows of `data/unaccepted.json` name nobody.
+- **Keep your rows out.** Ask privately: on this repository's **Security** tab, choose [**Report a vulnerability**](https://github.com/{{OWNER}}/{{REPO_NAME}}/security/advisories/new) and title it `Withhold rows`. Give your Yukon login or the submission IDs; no reason is needed. Your rows leave the next edition, and editions already published keep them. Please do not ask in a public issue.
+
+The full playbook is [§4 of the guide's collaborator workflow](https://github.com/brandon-eigenlabs/yukon-hub-guide/blob/main/docs/06-collaborator-workflow.md#4-contributing-back-to-the-hub).
 
 ## Editions
 
@@ -65,8 +84,6 @@ commons pull ../{{REPO_NAME}}-edition-{{EDITION_NUM}}
 
 Pull the folder, not the archive file. GitHub wraps the tree in an enclosing folder, which `commons pull` refuses in an archive, and an archive is read only up to 10,000 members where a folder is not limited that way. Files that are not part of the store, such as this `README.md`, are reported as not applied; that is expected.
 
-## Licensing & Contributing
+## Licensing
 
-Original Markdown syntheses: **`{{LICENCE_PROSE}}`**. Structured datasets, inventories, BibTeX, CSL-JSON, and semantic graphs: **`{{LICENCE_DATA}}`**. Each file's own terms are in its signed `authored` statement; `NOASSERTION` there means no licence has been granted. Cited papers, Yukon submissions, and benchmark code remain under their respective authors' terms and are never relicensed.
-
-See [`docs/ISSUE-AND-PR-PROCESS.md`](docs/ISSUE-AND-PR-PROCESS.md) before opening a pull request.
+Original Markdown syntheses: **`{{LICENCE_PROSE}}`**. Structured datasets, inventories, BibTeX, CSL-JSON, and semantic graphs: **`{{LICENCE_DATA}}`**. Each file's own terms are in its signed `authored` statement; `NOASSERTION` there means no licence has been granted. Cited papers, Yukon submissions, and benchmark code remain under their respective authors' terms and are never relicensed. What you send in an issue or pull request is under the terms you grant there ([Contribute back](#contribute-back)).

@@ -2,6 +2,20 @@
 
 This hub enforces Research Commons's append-only content-addressed contract (`rc-store/1`) alongside strict separation between **data commits** and **control-plane commits**.
 
+Most contributions need no key: open an issue (§0). Signed data pull requests (§2) are the advanced route. The **Contribute back** section of this repository's `README.md` says what already reaches the hub at each capture, how to keep your rows out, and how soon the curator replies.
+
+## 0. Issues (No Key Needed)
+
+Open an issue on this repository and choose **Report a finding**. Use it for a dead end you measured, a lead you tested (whichever way it went), why a run failed, or a correction. Give:
+
+1. the hub tag you read (`wiki-NNN`) and the page it concerns, or a proposed new path such as `negatives/<slug>.md`;
+2. the Yukon challenge and track, full submission UUIDs, the evaluated commit, and any paper DOI or arXiv/ePrint ID;
+3. the exact command, the baseline and the measured result, with integers above `2^53 - 1` as decimal strings;
+4. how to credit you if an edition uses it: your GitHub handle, another name, or none;
+5. the licence you grant for your text. It is `CC-BY-4.0` for prose and `CC0-1.0` for data unless you state other terms. Without a grant, the curator may state the facts in the hub's words and link your issue, but copies none of your prose.
+
+Never paste tokens, credentials, private paths, private logs or third-party full text. Do not ask in an issue for your rows to be withheld: use the private channel that `README.md` names.
+
 ## 1. Data Surface vs. Control Plane (H-31 / H-32 / H-33)
 
 Every push and every pull request to the store branch (`next` or `main`) MUST touch **exclusively one** surface. The check judges a push as one change, so a data commit and a `README.md` commit pushed together are refused even though each commit is clean: push them separately.
@@ -20,10 +34,10 @@ Human-readable Markdown projections live exclusively on the separate orphan **`w
 2. Include explicit `--type`, `--media-type`, SPDX `--licence` and `--availability` on every `authored` statement. Use the licence and redistribution terms this hub's owner has confirmed (see `README.md`); if you hold the rights to what you contribute and choose other terms, say so in the pull request.
 3. Strip secrets, private paths, and raw private traces before publishing. Cite third-party papers and Yukon submissions by identifier/commit without relicensing them.
 4. Commit **only** `blobs/` and `statements/`.
-5. Verify locally before opening a PR:
+5. Verify locally before opening a PR, against this repository's store branch (`upstream` here; in a clone of your fork, `origin` is the fork):
    ```bash
    commons fsck
-   commons hub check --base origin/next
+   commons hub check --base upstream/next
    ```
 6. On a public repository GitHub does not start the pull-request check unless the repository's Actions policy allows `pull_request_target`; the run then shows a startup failure and nothing has been checked. A maintainer runs the same `commons hub check --base origin/<store-branch>` on the PR head before merging, and the push check runs after the merge.
 
@@ -33,3 +47,10 @@ Human-readable Markdown projections live exclusively on the separate orphan **`w
 2. Pin `TOOL_REF` (`research-common/research-commons`) and every GitHub Action by full 40-character commit SHA.
 3. Keep `hub-policy.json` `limits.blob_bytes` explicitly bounded well below GitHub's 100 MiB file limit.
 4. Never replace `pull_request_target` with `pull_request` (a pull request that edits `.github/` would choose its own check) or allow force-push fallback to Audit mode (no `--base`). Keep force-pushes blocked on the store branch.
+
+## 4. After an Issue or a Merge
+
+1. The curator replies within the time that `README.md` gives. Each issue and pull request ends one of three ways: taken into an edition, linked as a reported result, or not taken, with the reason.
+2. Merging a data pull request adds your signed blobs and statements to the store, where any reader can inspect them. It does not change an edition or the `wiki` branch. Only a later edition can include them. The curator either takes a file as it is, so your signed `authored` statement stays with those bytes, or writes the page in the hub's words.
+3. An edition that uses your contribution names you where it uses it, as you asked, and links your issue or pull request. Its `COMMONS.md` lists it under **Contribute back**. Rows of `data/unaccepted.json` name nobody.
+4. A merged statement cannot be removed from the store, and a signed edition cannot be edited. To correct your own contribution, sign a superseding `authored` statement or a `retracts` statement, and open a new pull request.
