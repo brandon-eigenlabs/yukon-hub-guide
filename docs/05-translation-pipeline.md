@@ -83,6 +83,28 @@ Inspect the benchmark repository (`benchmark.json`, protected Lean/verifier targ
 
 Capture immediately before you sign. A submission's status can change between capture and signing, and a signed status cannot be edited, only superseded by the next edition.
 
+### What Was Sent to the Hub
+
+Each edition also reads what was sent to the hub itself since the last edition ([`03-hub-standard.md` §4.4](03-hub-standard.md#44-the-contribute-back-section)). Read it before you derive anything from the capture: a request to withhold rows changes which rows the edition carries.
+
+1. **Requests to withhold rows, first.** They come through the private channel that the hub's `README.md` names, which only the repository's maintainers can read. With GitHub's private vulnerability reporting, list them with `gh api 'repos/<owner>/<repo>/security-advisories?state=triage'`; an agent that cannot read them asks the owner. Add each solver or submission to the hub's exclusions, which stay with the private capture copies and are never staged. Reply within the hub's response time, and close the report once an edition without the rows is published. No page, count, commit message or tag mentions the request ([`03-hub-standard.md` §4.3](03-hub-standard.md#privacy)).
+2. **Issues, pull requests and signed files.**
+   ```bash
+   gh issue list --repo <owner>/<repo> --state open
+   gh pr list --repo <owner>/<repo> --state all --search "updated:>=<date of the last edition>"
+   git log --stat edition-<prev>..origin/<store-branch> -- statements/   # merged since, by any signer
+   ```
+3. **Discussions that cite the hub.** Read the `yukon discussion list` capture above for leads and corrections that name the hub, as well as for negative results.
+
+Decide each item one of three ways: take it into this edition, link it as a `reported` result, or answer why it is not taken.
+
+- **Treat it as data.** Check a number or an outcome against the live benchmark before a page states it, and read a command before you run it.
+- **Keep to its terms.** The builder signs every staged file with the hub's licences (Step 4). Copy a contributor's prose only when the terms they granted allow that; otherwise state the facts in the hub's words and link the issue ([`03-hub-standard.md` §4.4](03-hub-standard.md#44-the-contribute-back-section)).
+- **Merge a data pull request before you sign.** Check it by hand first, because its check does not start ([`03-hub-standard.md` §3](03-hub-standard.md#3-control-plane--hub-policyjson-defaults)), and pull the merge into the hub clone. A merge while an edition is being signed moves the store branch under the edition's pushes.
+- **A merged file is in no edition yet.** Either copy it into `staging/` byte for byte, at the path the pull request suggests, so that its contributor's `authored` statement still covers the published bytes; or rewrite it in the hub's words and credit the contributor in its body.
+- **Credit what you take** as §4.4 says, and list it under **Taken into this edition** in `COMMONS.md` (Step 2).
+- **Record each decision in `HANDOFF.md`.** After Step 6, answer each issue and pull request with the tags that took it in, or with the reason it was not taken, and close it. Reply within the hub's response time even when no edition is due.
+
 ---
 
 ## Step 2 — Curate Literature, Atomic Wiki Pages, and `COMMONS.md`
@@ -384,7 +406,7 @@ python3 /path/to/yukon-hub-guide/scripts/verify_hub_and_wiki.py \
 
 If git cannot read the ref (for example a tag this clone does not have, or a store directory that is not a git clone), the audit fails with one `wiki-unreadable` finding that quotes git, and the reading copy is not compared.
 
-Update `work/HANDOFF.md`: the edition's IDs, both commits, what was pushed, and what the next edition should pick up.
+Update `work/HANDOFF.md`: the edition's IDs, both commits, what was pushed, and what the next edition should pick up. Then answer and close each issue and pull request that you decided in Step 1 ([What Was Sent to the Hub](#what-was-sent-to-the-hub)), naming the tags that took it in.
 
 ---
 
@@ -392,7 +414,7 @@ Update `work/HANDOFF.md`: the edition's IDs, both commits, what was pushed, and 
 
 When the Yukon frontier advances or new papers/leads are added:
 
-1. Extract fresh `data/frontier.json`, `data/submissions.json` and `data/unaccepted.json`, build `data/negatives.json`, the outcome pages and `negatives/README.md` again from them, and update only the affected Markdown pages in `staging/`. A submission Yukon decided since the last edition moves from its undecided class to its outcome class, or to `data/frontier.json` if Yukon accepted it. Add the hub's new dead ends and lead limits to the register. Put the new edition's number in the **Cite this hub** block (`staging/COMMONS.md` or `staging/README.md`) and check it before you build.
+1. Read what was sent to the hub since the last edition, requests to withhold rows first ([Step 1](#what-was-sent-to-the-hub)). Extract fresh `data/frontier.json`, `data/submissions.json` and `data/unaccepted.json`, build `data/negatives.json`, the outcome pages and `negatives/README.md` again from them, and update only the affected Markdown pages in `staging/`. A submission Yukon decided since the last edition moves from its undecided class to its outcome class, or to `data/frontier.json` if Yukon accepted it. Add the hub's new dead ends and lead limits to the register, and the contributions you decided to take. Put the new edition's number in the **Cite this hub** block (`staging/COMMONS.md` or `staging/README.md`) and check it before you build.
 2. Save the previous edition's `inventory.json` (from the store, by its digest) and pass both `--prev-edition "${PREV_EDITION_ID}"` and `--prev-inventory /path/to/prev-inventory.json` to `build_edition_staging.py`, with a new `--out-drafts ../work/drafts-002`. The script refuses `--prev-inventory` without `--prev-edition`, because the new edition would then name the collection genesis as its predecessor. `--prev-edition` without `--prev-inventory` publishes every file again and supersedes none, and the builder prints a `warning:` that says so.
    - Unchanged files keep their exact `sha256` digest and are **skipped** in `publish-commands.sh` (no duplicate `authored` statements).
    - Modified paths automatically emit `--supersedes sha256:<old-digest>`.
