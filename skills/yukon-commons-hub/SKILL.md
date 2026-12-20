@@ -159,13 +159,16 @@ How the builder reads these ([`docs/03-hub-standard.md` §4 and §4.1](https://g
    Commit `$W/wiki-out` to the orphan `wiki` branch through a worktree (`git worktree add --orphan -b wiki ../wiki` the first time).
 6. **Commit, push in two pushes, tag:**
    ```bash
-   git add README.md && git commit -m "docs: point README to edition 001"
-   commons hub check --base HEAD~1                    # exit 0, README.md `not applied`
-   git add blobs/ statements/ && git commit -m "data: publish edition 001"
-   commons hub check --base HEAD~1                    # exit 0, data `admitted`
-   git push origin HEAD~1:refs/heads/next             # README commit alone; wait for the check
-   git push origin HEAD:refs/heads/next               # data commit; wait for the check
+   git add README.md && git commit -m "docs: point README to edition 001" &&
+   commons hub check --base HEAD~1 &&
+   git add blobs/ statements/ && git commit -m "data: publish edition 001" &&
+   commons hub check --base HEAD~1 &&
+   git push origin HEAD~1:refs/heads/next &&
+   wait_for_check "$(git rev-parse HEAD~1)" &&
+   git push origin HEAD:refs/heads/next &&
+   wait_for_check "$(git rev-parse HEAD)"
    ```
+   Define `wait_for_check` first, as in [`docs/05-translation-pipeline.md` Step 6](https://github.com/brandon-eigenlabs/yukon-hub-guide/blob/main/docs/05-translation-pipeline.md#step-6--commit-push-in-two-pushes-and-tag): it follows the `hub-check` run for a commit and fails if the run fails or never starts. Keep the `&&`: a failed commit or check must stop the pushes, and under zsh `set -e` does not stop a block that runs inside `eval '…' && …`, as some agent harnesses run it. Both local checks exit 0, the first with README.md `not applied` and the second with the data `admitted`. Put no comment after an `&&`: an interactive zsh without `interactivecomments` runs it as a command and ends the chain there.
    If the store README carries a **Cite this hub** copy, the README commit points it at the new edition. (For edition 001 the first push creates the repository and is audited as a whole.) Tag `edition-NNN` on the data commit and `wiki-NNN` on the `wiki` commit with the stanza, push `wiki` and both tags, then audit what you published: `verify_hub_and_wiki.py --store . --pin "$APPROVAL_ID" --wiki-git-ref wiki-NNN`. Update `HANDOFF.md`.
 
 ## Collaborator / Solver Mode (Using, Citing & Contributing to an Existing Hub)

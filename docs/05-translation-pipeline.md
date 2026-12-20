@@ -321,21 +321,28 @@ Then block force-pushes and deletion on the store branch ([`03-hub-standard.md` 
 
 ```bash
 wait_for_check() {      # wait_for_check <commit>: follow the hub-check run for that commit
-  local id=""
+  local id="" tries=0
   while [ -z "$id" ]; do
+    if [ "$tries" -ge 60 ]; then
+      echo "no hub-check run for $1 after 5 minutes" >&2
+      return 1
+    fi
+    tries=$((tries + 1))
     sleep 5
     id=$(gh run list --commit "$1" --workflow hub-check --json databaseId -q '.[0].databaseId')
   done
   gh run watch "$id" --exit-status
 }
 
-git push origin HEAD~1:refs/heads/next          # the README commit alone
-wait_for_check "$(git rev-parse HEAD~1)"
-git push origin HEAD:refs/heads/next            # the data commit
+git push origin HEAD~1:refs/heads/next &&       # the README commit alone
+wait_for_check "$(git rev-parse HEAD~1)" &&
+git push origin HEAD:refs/heads/next &&         # the data commit
 wait_for_check "$(git rev-parse HEAD)"
 ```
 
-Between the two pushes the README names an edition the branch does not hold yet. That lasts as long as one CI run. The other order leaves the README at every `edition-NNN` tag describing the previous edition for good.
+The `&&` between the lines stops the data push when the README commit's check fails, even when the four lines run as one block. Do not rely on `set -e` for that: some agent harnesses run a command block as `eval '<block>' && …`, and zsh does not stop on a failed command there. `wait_for_check` gives up after five minutes without a run, which is what happens when the store branch has no `hub-check` workflow: add `.github/workflows/hub-check.yml` from [`templates/hub-control-plane/`](../templates/hub-control-plane/) first.
+
+Between the two pushes the README names an edition the branch does not hold yet. That lasts as long as one CI run or, when the README check fails, until a fixed README passes and the data commit follows. The other order leaves the README at every `edition-NNN` tag describing the previous edition for good.
 
 Use plain `git push`. `commons push` refuses to send an `authored` statement without provenance that no timestamp anchor covers, unless you pass `--anchor-policy none` (see [`03-hub-standard.md` §7.4](03-hub-standard.md#74-timestamp-anchors)).
 
