@@ -723,7 +723,7 @@ class YukonHubScriptsTests(unittest.TestCase):
             script = (root / "d1" / "publish-commands.sh").read_text(encoding="utf-8")
             self.assertNotIn('"${ACTOR_ARGS[@]}" --', script.replace('${ACTOR_ARGS[@]+"${ACTOR_ARGS[@]}"}', ""))
             self.assertIn('${ACTOR_ARGS[@]+"${ACTOR_ARGS[@]}"}', script)
-            self.assertIn("run_step edition ", script)
+            self.assertRegex(script, r"\nrun_step edition-[0-9a-f]{12} ")
             self.assertLess(script.index("--dry-run"), script.index("run_step authored-0001"))
             import shutil
             import subprocess

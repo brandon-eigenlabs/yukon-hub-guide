@@ -163,14 +163,19 @@ class OutDraftsTests(unittest.TestCase):
             self.assertNotEqual(second_plan, third_plan)
             (drafts / "edition.receipt.json").unlink()
 
-            # One committed step, and the typo is fixed. Every form of receipt the script keeps counts.
+            # One committed step, and the typo is fixed. Every form of receipt the script keeps counts. The receipt of
+            # a step before the edition's says how to finish the edition; the edition step's, under each name the
+            # script keeps it by, says never to sign that edition again.
             append(staging / "papers" / "Demo2026.md", "The theorem.\n")
             step = "describes-001-COMMONS.md"
             for name, text in (
                 (step + ".json", COMMITTED),
                 (step + ".partial", COMMITTED),
+                ("describes-002-0123456789ab.json", COMMITTED),
                 ("edition.json", COMMITTED.replace('"committed":true', '"committed": true')),
                 ("edition.partial", "{\n  \"committed\" : true,\n  \"statements\": []\n}\n"),
+                ("edition-0123456789ab.json", COMMITTED),
+                ("edition-0123456789ab.partial", COMMITTED),
             ):
                 with self.subTest(receipt=name):
                     kept = (receipts / name).read_bytes() if (receipts / name).exists() else None
@@ -180,10 +185,39 @@ class OutDraftsTests(unittest.TestCase):
                     self.assertEqual(rc, 2, err)
                     self.assertEqual(out, "")
                     self.assertEqual(err.count("\n"), 1, err)
-                    self.assertTrue(err.startswith(f"error: part of {drafts} is signed: {receipts} holds the receipt of a committed step ({name})."), err)
                     self.assertIn("Nothing was written.", err)
-                    self.assertIn("To finish that edition, run its own publish-commands.sh again", err)
-                    self.assertIn("To build again, pass a new --out-drafts directory", err)
+                    if name.startswith("edition"):
+                        self.assertTrue(
+                            err.startswith(
+                                f"error: the edition in {drafts} is signed: {receipts} holds the receipt of its "
+                                f"edition statement ({name})."
+                            ),
+                            err,
+                        )
+                        self.assertIn(
+                            "Never sign that edition again: a build of it run with a new --out-drafts directory or a "
+                            "new receipts folder would sign a second edition statement with the same predecessor and "
+                            "fork the collection. Put a correction in the next edition: build it into a new "
+                            "--out-drafts directory with --prev-edition and --prev-inventory.",
+                            err,
+                        )
+                        self.assertNotIn("To finish that edition", err)
+                        self.assertNotIn("To build again", err)
+                    else:
+                        self.assertTrue(
+                            err.startswith(
+                                f"error: part of {drafts} is signed: {receipts} holds the receipt of a committed step "
+                                f"({name})."
+                            ),
+                            err,
+                        )
+                        self.assertIn(
+                            "To finish that edition, run its own publish-commands.sh again with the same receipts "
+                            f"folder, {receipts}: it skips what is signed.",
+                            err,
+                        )
+                        self.assertIn("To build again, pass a new --out-drafts directory", err)
+                        self.assertNotIn("Never sign", err)
                     self.assertEqual(snapshot(staging, drafts), before)
                     if kept is None:
                         (receipts / name).unlink()
@@ -196,11 +230,17 @@ class OutDraftsTests(unittest.TestCase):
             rc, _out, err = build(staging, drafts)
             self.assertEqual(rc, 2, err)
             self.assertIn("a committed step (authored-0003-ba9876543210.json and 1 more).", err)
-            (receipts / "edition.json").write_text(COMMITTED, encoding="utf-8")
+            (receipts / "describes-002-0123456789ab.json").write_text(COMMITTED, encoding="utf-8")
             rc, _out, err = build(staging, drafts)
             self.assertEqual(rc, 2, err)
             self.assertIn("a committed step (authored-0003-ba9876543210.json and 2 more).", err)
+            # Once the edition step is signed too, the refusal is about the edition, whatever else is signed.
+            (receipts / "edition.json").write_text(COMMITTED, encoding="utf-8")
+            rc, _out, err = build(staging, drafts)
+            self.assertEqual(rc, 2, err)
+            self.assertIn("its edition statement (edition.json). Nothing was written. Never sign", err)
             (receipts / "authored-0003-ba9876543210.json").unlink()
+            (receipts / "describes-002-0123456789ab.json").unlink()
             (receipts / "edition.json").write_text(DRY_RUN, encoding="utf-8")
             # A receipt with bytes that are not UTF-8 is read all the same, and so is a .partial one cut inside a
             # character: what it says about the commit is plain ASCII.
@@ -214,7 +254,7 @@ class OutDraftsTests(unittest.TestCase):
                     (receipts / name).write_bytes(data)
                     rc, _out, err = build(staging, drafts)
                     self.assertEqual(rc, 2, err)
-                    self.assertIn(f"holds the receipt of a committed step ({name}).", err)
+                    self.assertIn(f"holds the receipt of its edition statement ({name}).", err)
                     if kept is None:
                         (receipts / name).unlink()
                     else:
@@ -616,7 +656,8 @@ class RefreshAnnotationsTests(unittest.TestCase):
 
 
 FAKE_COMMONS = r'''
-"""Stands in for `commons publish` in the test of publish-commands.sh: signs nothing, reads no key."""
+"""Stands in for `commons publish` in the test of publish-commands.sh: signs nothing, reads no key.
+Like commons, it keeps the bytes of a `--content` file in blobs/sha256/."""
 import hashlib
 import json
 import os
@@ -658,6 +699,11 @@ if refuse and refuse in subject:
         sys.exit(4)
     print(answer)
     sys.exit(2)
+if "--content" in args:
+    data = Path(subject).read_bytes()
+    blobs = store / "blobs" / "sha256"
+    blobs.mkdir(parents=True, exist_ok=True)
+    (blobs / hashlib.sha256(data).hexdigest()).write_bytes(data)
 number = len(calls.read_text(encoding="utf-8").splitlines())
 statement = hashlib.sha256(f"{number} {subject}".encode("utf-8")).hexdigest()
 log = store / "statements" / "ed25519-fake"
@@ -781,8 +827,12 @@ class PublishScriptTests(unittest.TestCase):
             self.assertFalse((store / "statements").exists())
 
             # 65,520 passes. Then commons refuses the edition step: the script says so, shows the answer and stops.
+            edition = next(
+                line.split()[1] for line in script.read_text(encoding="utf-8").splitlines() if line.startswith("run_step edition-")
+            )
+
             def stopped(status: int) -> str:
-                return f"error: commons stopped at edition with exit status {status}. Its stdout follows; its stderr, if any, is above."
+                return f"error: commons stopped at {edition} with exit status {status}. Its stdout follows; its stderr, if any, is above."
 
             answer = '{"class":"reader policy","committed":false,"exit":2,"title":"refused: fake"}'
             again = "Run this script again once the cause is fixed: the steps that are done are skipped."
@@ -812,7 +862,7 @@ class PublishScriptTests(unittest.TestCase):
                     f"at {receipt} in its place. If not, remove {receipt}. Then run this script again."
                 )
 
-            for name in ("edition.partial", sorted(p.name for p in (drafts / "receipts").glob("authored-*.json"))[0]):
+            for name in (f"{edition}.partial", sorted(p.name for p in (drafts / "receipts").glob("authored-*.json"))[0]):
                 receipt = drafts / "receipts" / name
                 kept = receipt.read_bytes()
                 receipt.unlink()
@@ -940,7 +990,7 @@ class PublishScriptTests(unittest.TestCase):
 
             if not AS_ROOT:
                 # The shell cannot write the step's output: commons is not run, and the script does not say it was.
-                partial = drafts / "receipts" / "edition.partial"
+                partial = drafts / "receipts" / f"{edition}.partial"
                 partial.write_bytes(b"")
                 os.chmod(partial, 0o444)
                 done = run(FAKE_SIGNED_BYTES="65520")
@@ -956,7 +1006,7 @@ class PublishScriptTests(unittest.TestCase):
             lines = done.stdout.splitlines()
             self.assertEqual(sum(1 for line in lines if line.startswith("skip ")), steps)
             self.assertIn(f"skip {receipt.stem} (already published)", lines)
-            self.assertIn("done edition", lines)
+            self.assertIn(f"done {edition}", lines)
             self.assertEqual(len(list((store / "statements" / "ed25519-fake").iterdir())), steps + 1)
 
     def test_a_staged_path_reaches_commons_as_written(self) -> None:
@@ -993,7 +1043,7 @@ class PublishScriptTests(unittest.TestCase):
             env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "COMMONS": str(fake), "COMMONS_KEY": "the-fake-reads-no-key"}
             done = subprocess.run([bash, str(drafts / "publish-commands.sh")], cwd=store, env=env, capture_output=True, text=True)
             self.assertEqual((done.returncode, done.stderr), (0, ""), done.stdout)
-            self.assertEqual(sorted(p.name for p in store.iterdir()), ["fake-commons.calls", "rc-store", "statements"])
+            self.assertEqual(sorted(p.name for p in store.iterdir()), ["blobs", "fake-commons.calls", "rc-store", "statements"])
             self.assertFalse((root / "INJECTED").exists())
             calls = (store / "fake-commons.calls").read_text(encoding="utf-8").splitlines()
             for rel in odd:
@@ -1019,7 +1069,7 @@ class PublishScriptTests(unittest.TestCase):
             steps = [line.split()[1] for line in script.read_text(encoding="utf-8").splitlines() if line.startswith("run_step ")]
             self.assertEqual(len(steps), len(plan["publish_blobs"]) + len(plan["describes_drafts"]) + 1)
             self.assertEqual(len(set(steps)), len(steps))
-            self.assertEqual(steps[-1], "edition")
+            self.assertRegex(steps[-1], r"^edition-[0-9a-f]{12}$")
             authored = [step for step in steps if step.startswith("authored-")]
             describes = [step for step in steps if step.startswith("describes-")]
             self.assertEqual((len(authored), len(describes)), (8, 7))
@@ -1044,7 +1094,9 @@ class PublishScriptTests(unittest.TestCase):
             self.assertEqual(lines[0], "preflight ok: the edition statement is 1255 of 65536 signed bytes")
             self.assertEqual(lines[1:-1], [f"done {step}" for step in steps])
             first = kept()
-            self.assertEqual(sorted(first), sorted([f"{step}.json" for step in steps] + ["preflight-edition.json"]))
+            # The edition's receipt is kept at edition.json as well, where docs/05 reads the approval ID.
+            self.assertEqual(sorted(first), sorted([f"{step}.json" for step in steps] + ["edition.json", "preflight-edition.json"]))
+            self.assertEqual(first["edition.json"], first[f"{steps[-1]}.json"])
             approval = json.loads(first["edition.json"])["statements"][0]["statement"]
             self.assertEqual(lines[-1], f"approval statement: {approval}")
             self.assertEqual((len(calls()), signed()), (len(steps) + 1, len(steps)))
@@ -1055,7 +1107,7 @@ class PublishScriptTests(unittest.TestCase):
             # The shell was stopped after commons had finished a step and before the receipt was put in
             # place: the step's whole output is there as <step>.partial. One authored step, one
             # describes step and the edition step are left like that.
-            left = [authored[2], describes[1], "edition"]
+            left = [authored[2], describes[1], steps[-1]]
             for step in left:
                 (receipts / f"{step}.json").rename(receipts / f"{step}.partial")
             lines = publish()
@@ -1083,11 +1135,17 @@ class PublishScriptTests(unittest.TestCase):
             self.assertEqual(sorted(kept()), sorted(first))
             self.assertEqual([call.split()[0] for call in calls()[-3:]], ["publish"] * 3)
 
-            # The builder does not build into this directory again: a step in it is signed.
+            # The builder does not build into this directory again: its edition is signed, and is never signed again.
             before = snapshot(staging, drafts)
             rc, _out, err = build(staging, drafts)
             self.assertEqual(rc, 2, err)
-            self.assertIn(f"holds the receipt of a committed step ({sorted(first)[0]} and {len(steps) - 1} more).", err)
+            self.assertTrue(
+                err.startswith(
+                    f"error: the edition in {drafts} is signed: {receipts} holds the receipt of its edition statement "
+                    f"({steps[-1]}.json). Nothing was written. Never sign that edition again"
+                ),
+                err,
+            )
             self.assertEqual(snapshot(staging, drafts), before)
 
 

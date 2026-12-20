@@ -33,7 +33,7 @@ A signed statement cannot be edited, and once pushed it cannot be withdrawn. Sto
 2. **Sign Once, in the Real Store:**
    - Never run the publish script in a copy of the store and then in the original: the same sequence numbers get signed twice and the key's log forks for good. Preview with `commons publish --dry-run`, which writes nothing.
    - Never undo signing with `git reset`, `git checkout --` or by deleting statement files. Correct forward with a new edition.
-   - If a signing run stops, run the generated `publish-commands.sh` again. It keeps a receipt per step and skips what the store already holds. Finish the edition with the drafts it has: do not run the builder again for it, and do not update the guide until it is published. The builder refuses (exit `2`) a drafts directory whose receipts show a signed step.
+   - If a signing run stops, run the generated `publish-commands.sh` again, with the same receipts folder. It keeps a receipt per step in that folder, and skips a step only when its receipt there names statements the store holds: it signs a step with no receipt there again, whatever the store holds. It signs each file as the build wrote it, and stops if a staged file or a draft changed since the build: change nothing in `staging/` until it has finished. After a change, build again only while no step of the edition is signed; once one is, put back the bytes the build listed, finish the edition, and make the change in the next one. It stops before signing anything if its receipts folder holds the receipt of another edition statement, and says whether it is another build of this edition, which must not be signed twice: each edition keeps its own (`RECEIPTS` unset). Finish the edition with the drafts it has: do not run the builder again for it, and do not update the guide until it is published. The builder refuses (exit `2`) a drafts directory whose receipts show a signed step.
 3. **Two-Tier Signing Model:**
    - **Tier 1 (Default for autonomous / unattended agent runs):** Fresh dedicated bare Ed25519 key per hub (`~/.commons-keys/<slug>-hub.key`); `genesis` lists that key under `rule: {"any_one": true}`. All six Yukon hubs are Tier 1.
    - **Tier 2 (Official / multi-hub org curation via `rc/2` `fixed-root-v1`):** One cold/hardware root `R` (`commons identity new`, NEVER signs ordinary content!) delegates per-hub, per-purpose `identity_grant`s to fresh worker keys `K_hub`. `fixed-root-v1` has no recovery if the root is lost; a recoverable profile is being added upstream, so check its status before choosing Tier 2.
@@ -149,16 +149,19 @@ How the builder reads these ([`docs/03-hub-standard.md` §4 and §4.1](https://g
    # --store . stops the build before the hub signs bytes another key signed
    # a file a contributor signed, taken as it is: --contributed <path> (no hub `authored`; found by its bytes later)
    COMMONS_KEY=~/.commons-keys/<slug>-hub.key bash "$W/drafts-001/publish-commands.sh"   # safe to run again
+   # it stops if staging/ or the drafts changed since the build, or if its receipts are another edition's
    commons fsck
    commons verify "$COLLECTION_ID" --json > "$W/drafts-001/collection-report.json"        # exit 0 required
    EDITION_ID=$(jq -r '.resource_view.current' "$W/drafts-001/collection-report.json")
-   APPROVAL_ID=$(grep -o '"statement":"[0-9a-f]\{64\}"' "$W/drafts-001/receipts/edition.json" | cut -d'"' -f4)
+   APPROVAL_ID=$(grep -o '"statement":"[0-9a-f]\{64\}"' "${RECEIPTS:-$W/drafts-001/receipts}/edition.json" | cut -d'"' -f4)
+   BUILD_INVENTORY=$(jq -er .inventory_digest "$W/drafts-001/publish-plan.json")             # this build's inventory
    ```
    Do not commit yet.
 5. **Render & verify the `wiki` tree from the authorized edition:**
    ```bash
    python3 "$G/scripts/render_wiki_tree.py" --store . --pin "$COLLECTION_ID" --out "$W/wiki-out" --clean
-   python3 "$G/scripts/verify_hub_and_wiki.py" --store . --pin "$COLLECTION_ID" --wiki-dir "$W/wiki-out"
+   python3 "$G/scripts/verify_hub_and_wiki.py" --store . --pin "${APPROVAL_ID:?}" \
+     --inventory-digest "${BUILD_INVENTORY:?}" --wiki-dir "$W/wiki-out"   # stops if either is empty
    ```
    Add `--json` to the auditor for a machine-readable report: every finding with its rule, scope (`store`, `edition`, `history`, `wiki`) and object ID, and counts by scope and by rule.
    Commit `$W/wiki-out` to the orphan `wiki` branch through a worktree (`git worktree add --orphan -b wiki ../wiki` the first time).
@@ -174,7 +177,7 @@ How the builder reads these ([`docs/03-hub-standard.md` §4 and §4.1](https://g
    wait_for_check "$(git rev-parse HEAD)"
    ```
    Define `hub_gate` first, as in [`docs/03-hub-standard.md` §3](https://github.com/brandon-eigenlabs/yukon-hub-guide/blob/main/docs/03-hub-standard.md#3-control-plane--hub-policyjson-defaults): it runs the hub's CI gate by hand. Define `wait_for_check` too, as in [`docs/05-translation-pipeline.md` Step 6](https://github.com/brandon-eigenlabs/yukon-hub-guide/blob/main/docs/05-translation-pipeline.md#step-6--commit-push-in-two-pushes-and-tag): it follows the `hub-check` run for a commit and fails if the run fails or never starts. Keep the `&&`: a failed commit or check must stop the pushes, and under zsh `set -e` does not stop a block that runs inside `eval '…' && …`, as some agent harnesses run it. Both local checks exit 0, the first with README.md `not applied` and the second with the data `admitted`. Put no comment after an `&&`: an interactive zsh without `interactivecomments` runs it as a command and ends the chain there.
-   If the store README carries a **Cite this hub** copy, the README commit points it at the new edition. (For edition 001 the first push creates the repository and is audited as a whole.) Tag `edition-NNN` on the data commit and `wiki-NNN` on the `wiki` commit with the stanza, push `wiki` and both tags, then audit what you published: `verify_hub_and_wiki.py --store . --pin "$APPROVAL_ID" --wiki-git-ref wiki-NNN`. Update `HANDOFF.md`, then answer and close each issue and pull request decided in step 1, naming the tags.
+   If the store README carries a **Cite this hub** copy, the README commit points it at the new edition. (For edition 001 the first push creates the repository and is audited as a whole.) Tag `edition-NNN` on the data commit and `wiki-NNN` on the `wiki` commit with the stanza, push `wiki` and both tags, then audit what you published: `verify_hub_and_wiki.py --store . --pin "${APPROVAL_ID:?}" --wiki-git-ref wiki-NNN`. Update `HANDOFF.md`, then answer and close each issue and pull request decided in step 1, naming the tags.
 
 ## Collaborator / Solver Mode (Using, Citing & Contributing to an Existing Hub)
 

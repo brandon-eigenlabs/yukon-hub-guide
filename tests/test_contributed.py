@@ -171,7 +171,11 @@ class ContributedFileTests(unittest.TestCase):
         self.assertIn(PAGE, T.read_drafts(drafts))
         script = (drafts / "publish-commands.sh").read_text(encoding="utf-8")
         commands = "".join(line for line in script.splitlines(keepends=True) if not line.lstrip().startswith("#"))
-        self.assertNotIn(PAGE, commands)
+        # It is named once, in the files whose bytes the store has to hold once the edition is signed.
+        start = commands.index("LISTED=(\n")
+        listed = commands[start : commands.index("\n)\n", start)]
+        self.assertIn(f"  {self.digest} {PAGE}\n", listed)
+        self.assertNotIn(PAGE, commands.replace(listed, ""))
         self.assertIn(f'#   "{PAGE}" by "{CONTRIBUTOR}"', script)
 
         # The store the hub then holds: the contributor's merged statement beside the hub's own. The wiki

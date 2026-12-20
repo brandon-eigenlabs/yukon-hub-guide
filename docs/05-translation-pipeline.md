@@ -219,7 +219,7 @@ A build that stops on a rejection leaves what an earlier run wrote: `staging/inv
 
 The builder refuses some arguments with exit status `2` and one `error:` line, before anything is written or deleted in `staging/` or in `--out-drafts`:
 
-- an `--out-drafts` directory whose `receipts/` holds the receipt of a signed step, or a `.json` or `.partial` there, other than the dry run's `preflight-edition.json`, that it cannot read or that is not a file, or whose `receipts` is not a folder (a file, or a link to nothing), where `publish-commands.sh` could keep no receipt. Use a new directory for each edition; to finish the signed one, run its own `publish-commands.sh` again;
+- an `--out-drafts` directory whose `receipts/` holds the receipt of a signed step, or a `.json` or `.partial` there, other than the dry run's `preflight-edition.json`, that it cannot read or that is not a file, or whose `receipts` is not a folder (a file, or a link to nothing), where `publish-commands.sh` could keep no receipt. Use a new directory for each edition; to finish the signed one, run its own `publish-commands.sh` again with the same receipts folder. Once its edition statement is signed, the refusal says never to sign that edition again (below);
 - a `--prev-inventory` that is not an inventory of this collection in this guide's layout (`"schema": "yukon-commons-inventory/1"`, the same `collection`, a path and a `sha256:` digest in every row, and a signer ID in a row's `author` where it has one), or one that lists a contributed file (a row with `author`) when `--store` is not given;
 - `--contributed` without `--store`, and a `--store` that holds no `rc-store` file, does not hold the genesis statement of the collection, or has a folder or statement file this user cannot read;
 - a `--challenge` that is not names of ASCII letters and digits, `-`, `.`, `_` and `~` separated by `/`.
@@ -249,20 +249,24 @@ COMMONS_KEY=~/.commons-keys/<challenge-slug>-hub.key \
 ```
 
 What the script does:
+- **It signs each file as the build wrote it.** The script holds the SHA-256 of every file it signs: each staged file it signs an `authored` statement for, each `describes` draft and the edition draft. Before it signs anything, even before the dry run, it checks the file of every step that is not done yet. If one is missing or has other bytes, it stops with exit status `1` and lists each such file with the digest the build listed, and with the file's own digest when the file is there. It checks each file again just before its step, and stops the same way if the file changed while the script was running: the steps before it stay signed. Either way it says whether part of the edition is signed, and how many of its steps. It hashes with `sha256sum` or `shasum`, and stops before signing anything if neither is installed. So change nothing in `staging/` or in the drafts from the build until the script has finished. Any build writes `staging/inventory.json` and the graph again, a scratch build into another `--out-drafts` too. After a change, build again only while no step of the edition is signed. Once one is, put back the bytes the build listed and finish the edition, and make the change in the next one ([When Something Goes Wrong](#when-something-goes-wrong)).
+- **One edition per receipts folder.** A receipt counts only for what its step signs: an `authored` step is named by its file's digest, and a `describes` step and the edition step by the digest of their draft (the edition's receipt is `edition-<first 12 hex of the draft's SHA-256>.json`). The script stops with exit status `1` before it signs anything if its receipts folder holds the receipt of another edition statement. It reads the statement that receipt names from the store and says whose it is: another build of this edition, when the statement has the same predecessor as this edition's draft, or another edition, such as the one before when `RECEIPTS` names one folder for two editions. When the store does not hold that statement, it says that it cannot tell which. Leave `RECEIPTS` unset, or set it to a new folder for each edition. Once the edition is signed, the script copies its receipt to `edition.json` in its receipts folder, `receipts/edition.json` unless `RECEIPTS` names another, where the commands below read the approval ID.
 - It first dry-runs the edition statement, before anything is signed. `commons` 9acf988 and later report the statement's exact size, and the script stops with exit status `1` unless the statement is at least 16 bytes under the limit. An older `commons` (`v1.0.0-rc.1`) still refuses an edition over the limit in the dry run but does not report the size: the script says so and prints the builder's count instead. If `commons` cannot be run (`COMMONS` names no program, or `commons` is not on `PATH`), the script says so; if it refuses the dry run, the script prints its answer. Either way it stops with exit status `1`, and nothing is signed.
 - It runs one `commons publish` per step (an `authored` step signs the file's `authored` statement and a `holds` statement) and keeps each step's JSON output in `drafts-001/receipts/`. If `commons` stops at a step, the script prints its answer and stops with the same exit status: fix the cause and run the script again.
-- It stops with exit status `1` before anything is signed if, where a step's receipt goes in `receipts/` (`<step>.json`, or `<step>.partial` for the output of a step that was cut off), there is something that is not a file (a folder, a pipe, or a link to a folder), a link it cannot follow (to nothing, or into a folder it cannot enter), or a file it cannot read: each would be taken for a missing receipt, and its step signed again (a folder, on every run, since the step's output is moved into it). Nothing else in `receipts/` is looked at. It also stops with exit status `1`, without running `commons` for a step, if it cannot write that step's output where the receipt goes. It says what to do: put back a receipt that an earlier run moved into a folder or that a link points to (or remove the folder or the link if the step was never signed), or fix the permissions; then run the script again.
+- It stops with exit status `1` before anything is signed if, where a step's receipt goes in `receipts/` (`<step>.json`, or `<step>.partial` for the output of a step that was cut off), there is something that is not a file (a folder, a pipe, or a link to a folder), a link it cannot follow (to nothing, or into a folder it cannot enter), or a file it cannot read: each would be taken for a missing receipt, and its step signed again (a folder, on every run, since the step's output is moved into it). Nothing else in `receipts/` is looked at, except the receipts of edition statements (`edition.json`, `edition-*.json` and their `.partial` files) for the check above. It also stops with exit status `1`, without running `commons` for a step, if it cannot write that step's output where the receipt goes. It says what to do: put back a receipt that an earlier run moved into a folder or that a link points to (or remove the folder or the link if the step was never signed), or fix the permissions; then run the script again.
 - **One run at a time.** The script holds `receipts/.lock` while it runs, and a second run stops with exit status `1` before it signs anything: it would take the first run's unfinished output for a missing receipt and sign that step again. A run that stops removes the lock, unless it is killed outright (`kill -9`, a power cut); then remove `receipts/.lock` once no run is going on. If the script cannot make the lock because it cannot write in `receipts/`, it says so and stops the same way.
 - **It can be run again.** If it stops part-way (a full disk, `too many open files`, a closed terminal), run the same command again. A step whose receipt names statements the store holds is skipped, so a finished step is not signed again; that includes a step `commons` finished while the shell was being stopped. The one step that was running when the script was cut off can be signed a second time: the store then holds two identical statements (for an `authored` step, two identical pairs), which `commons fsck` and `commons verify` accept. Do not edit the script to skip steps by hand, and do not delete receipts.
-- Once a statement of this edition is signed, do not run the builder again for it: a rebuilt draft would be skipped under the receipt of its step and never signed, which is why the builder refuses this drafts directory (above).
-- Its last line prints the approval statement's ID.
+- Once a statement of this edition is signed, do not run the builder again for it. The builder refuses this drafts directory (above): its receipts are those of the drafts that were signed. It does not see receipts kept elsewhere with `RECEIPTS`. The script of a new build then stops before it signs anything only if the earlier build's edition statement is signed and the new script runs with the same receipts folder. Until that statement is signed, the new script signs the new drafts, and what the earlier runs signed from the old ones and the new ones do not repeat stays in the store, in no edition ([When Something Goes Wrong](#when-something-goes-wrong)).
+- **Once an edition statement is signed, never sign that edition again.** A rebuild run with a new drafts directory or a new receipts folder would sign a second edition statement with the same predecessor and fork the collection. A correction goes into the next edition.
+- Its last line prints the approval statement's ID. Then it checks that the store holds a blob for every file the edition lists, the inventory included. If one is missing, it stops with exit status `1` and names each such file ([When Something Goes Wrong](#when-something-goes-wrong)).
 
 One `commons publish` call takes longer as the store grows. A dry run took 0.05 s on a 284-statement store, about 0.6 s at 3,400 statements and about 2 s at 10,200, so signing several hundred statements on a large hub takes tens of minutes. Plan for it, and do not run two signing scripts against one key at the same time.
 
-Read the IDs back from the store, then check it. Do **not** commit yet.
+Read the IDs back from the store and this build's inventory digest from its plan, then check the store. Do **not** commit yet.
 
 ```bash
-APPROVAL_ID=$(grep -o '"statement":"[0-9a-f]\{64\}"' ../work/drafts-001/receipts/edition.json | cut -d'"' -f4)
+APPROVAL_ID=$(grep -o '"statement":"[0-9a-f]\{64\}"' "${RECEIPTS:-../work/drafts-001/receipts}/edition.json" | cut -d'"' -f4)
+BUILD_INVENTORY=$(jq -er .inventory_digest ../work/drafts-001/publish-plan.json)
 commons verify "${COLLECTION_ID}" --json > ../work/drafts-001/collection-report.json   # exit 0 required
 EDITION_ID=$(jq -r '.resource_view.current' ../work/drafts-001/collection-report.json)
 INVENTORY=$(jq -r '.resource_view.membership.members[]
@@ -270,10 +274,10 @@ INVENTORY=$(jq -r '.resource_view.membership.members[]
             ../work/drafts-001/collection-report.json)
 
 commons fsck
-commons verify "${APPROVAL_ID}"
+commons verify "${APPROVAL_ID:?}"
 ```
 
-The inventory digest comes from what `commons` reports as the collection's current edition. It is not read from the drafts, a tag or the README. A row of the member list names its role `member_role`; the signed member and the inventory both call it `role`.
+`APPROVAL_ID` is read from `edition.json` in the receipts folder the script used: the folder `RECEIPTS` names, and `receipts/` in the drafts directory when it is unset. If you ran the script with `RECEIPTS` set, set it to the same folder in this shell first. Each command that uses `APPROVAL_ID` writes it `${APPROVAL_ID:?}`, so that the shell stops the command when the variable is empty, as it is when that file is not there. `INVENTORY` comes from what `commons` reports as the collection's current edition. It is not read from the drafts, a tag or the README. `BUILD_INVENTORY` is the digest this build wrote, which Step 5 checks against the edition that `APPROVAL_ID` approves; `jq -e` fails when the plan has none. A row of the member list names its role `member_role`; the signed member and the inventory both call it `role`.
 
 Content digests are written `sha256:<64-hex>`. Statement, collection and edition IDs are bare 64-hex. A bare 64-hex string is always read as a statement ID, so `commons verify <bare blob hash>` answers "no statement held", not "file missing". The first 12 hex characters work as a short name for a blob or a statement you hold, but never for an edition ID.
 
@@ -288,7 +292,8 @@ python3 /path/to/yukon-hub-guide/scripts/render_wiki_tree.py \
   --store . --pin "${COLLECTION_ID}" --out ../work/wiki-out --clean
 
 python3 /path/to/yukon-hub-guide/scripts/verify_hub_and_wiki.py \
-  --store . --pin "${COLLECTION_ID}" --wiki-dir ../work/wiki-out
+  --store . --pin "${APPROVAL_ID:?}" --inventory-digest "${BUILD_INVENTORY:?}" \
+  --wiki-dir ../work/wiki-out
 ```
 
 The renderer writes only into `--out`, a folder of its own outside the hub clone ([Prerequisite 4](#prerequisites)). Before it reads the inventory, it refuses with exit status `2`, with or without `--clean`, an `--out` that is the store, is inside it or holds it, and an `--out` in any other store: one where `--out` or a folder above it holds an `rc-store` file. It compares the folders on disk, so a link, `..` or letter case does not get past the check. A `--store` or `--out` that it cannot resolve, such as a path through a link loop, is refused with exit status `2` as well. `--clean` empties `--out` first, except `.git`, and removes a link there without following it. Without `--clean`, a link in `--out` at a file of the tree, or at a folder on the way to one, is refused with exit status `1` before anything is written. Each file is written to a new file and then moved into place, so a file already at its name is replaced, not written through, even when it is a hard link to a store blob.
@@ -304,13 +309,17 @@ The renderer writes only into `--out`, a folder of its own outside the hub clone
 
 It prints one `checked:` line for each of these, and says so when something was not checked. It does not check signatures: that is `commons fsck` and `commons verify`.
 
+The audit above is pinned on this build's approval, `APPROVAL_ID` from Step 4, and given the inventory digest this build wrote, `BUILD_INVENTORY` from Step 4. Unless that approval's edition selects this build's inventory, it fails with `inventory-digest-mismatch` and checks nothing else: an approval read from the receipt of another edition is caught here. The auditor takes an empty `--inventory-digest` for none and then compares nothing, so the commands pass `"${BUILD_INVENTORY:?}"`: when the variable is empty or unset, the shell stops the command before the auditor runs. The tree was rendered from the collection's current edition, so the audit also fails when that edition is not this one.
+
 A hub that predates this guide has old statements it cannot rewrite (for example `authored` statements without a licence). The auditor counts those as `history`, separately from findings about the chosen edition, and they do not fail the run. `--list-history` prints them and `--strict-history` makes them failures.
 
 `--json` prints the same audit as one JSON document on stdout ([`schemas/audit-report.schema.json`](../schemas/audit-report.schema.json)) instead of the text. The `FAIL:` lines still go to stderr and the exit status is the same. Once the audit has started, the document is printed whatever it finds, also when the audit cannot go on: the cause is then a failing finding. A `--wiki-git-ref` that git cannot read is `wiki-unreadable`, a statement file that is not JSON or not a JSON object is `statement-json-invalid`, and anything else the audit did not foresee is one more failing finding, `audit-stopped`, reported with the findings made before it. `--pin` with an empty value is refused with exit status `2` before anything is audited: if it comes from a shell variable, check that the variable is set.
 
 ```bash
+rm -f ../work/drafts-001/audit.json
 python3 /path/to/yukon-hub-guide/scripts/verify_hub_and_wiki.py \
-  --store . --pin "${COLLECTION_ID}" --wiki-dir ../work/wiki-out --json > ../work/drafts-001/audit.json
+  --store . --pin "${APPROVAL_ID:?}" --inventory-digest "${BUILD_INVENTORY:?}" \
+  --wiki-dir ../work/wiki-out --json > ../work/drafts-001/audit.json
 
 jq '{result, edition: .edition.edition, counts}' ../work/drafts-001/audit.json
 jq -r '.findings[] | [.scope, .rule, .object.kind, .object.id, (.reason // "")] | @tsv' ../work/drafts-001/audit.json
@@ -403,23 +412,22 @@ TAG_MSG=$(cat <<EOF
 
 Collection ${COLLECTION_ID}
 Edition ${EDITION_ID}
-Approval ${APPROVAL_ID}
+Approval ${APPROVAL_ID:?}
 Inventory ${INVENTORY}
 Store ${STORE_DATA_COMMIT}
 Reader ${WIKI_COMMIT}
 EOF
-)
-
-git tag -a edition-001 "${STORE_DATA_COMMIT}" -m "${TAG_MSG}"
-git tag -a wiki-001 "${WIKI_COMMIT}" -m "${TAG_MSG}"
+) &&
+git tag -a edition-001 "${STORE_DATA_COMMIT}" -m "${TAG_MSG}" &&
+git tag -a wiki-001 "${WIKI_COMMIT}" -m "${TAG_MSG}" &&
 git push --atomic origin wiki edition-001 wiki-001
 ```
 
-Write the six lines exactly as shown: the key, one space, the value, no colon. Last, check the published tag from the store, the way a reader would:
+Write the six lines exactly as shown: the key, one space, the value, no colon. The block stops at the first command that fails, and before it makes a tag when `APPROVAL_ID` is empty. Last, check the published tag from the store, the way a reader would:
 
 ```bash
 python3 /path/to/yukon-hub-guide/scripts/verify_hub_and_wiki.py \
-  --store . --pin "${APPROVAL_ID}" --wiki-git-ref wiki-001
+  --store . --pin "${APPROVAL_ID:?}" --wiki-git-ref wiki-001
 ```
 
 If git cannot read the ref (for example a tag this clone does not have, or a store directory that is not a git clone), the audit fails with one `wiki-unreadable` finding that quotes git, and the reading copy is not compared.
@@ -492,12 +500,25 @@ A newer version of this guide can read the same staging tree differently. Since 
     - makes the same change in `.github/PULL_REQUEST_TEMPLATE.md`, `docs/ISSUE-AND-PR-PROCESS.md` and the **Contribute back** section of `README.md`: each check by hand there now names `hub_gate`, and the first two fetch the store branch before they run it. A hub whose `STRICT_FAIL_LABELS` differs from the template's passes its own list as `hub_gate`'s second argument in the pull request template and the process doc too.
 
     From then on, check every pull request by hand with `hub_gate`, after fetching the store branch, before you merge it. Until the commit lands, a hub whose `STRICT_FAIL_LABELS` is empty lets a `denied` or `unknown` actor through, and every run warns that `actions/checkout` is a Node 20 action, which GitHub is retiring on its runners. The new pin needs a runner at `v2.327.1` or later; GitHub's own runners are.
+13. **The publish script and the audit of Step 5.** Since this version `publish-commands.sh` signs only the files the build listed (Step 4). A runbook that reads its output or its receipts by name, or that runs Steps 4 to 6 as an earlier version of this document did, changes with it:
+    - A step's name depends on its draft. The `done` and `skip` lines and the receipts name a `describes` step `describes-NNN-<12 hex>`, where it was `describes-NNN-<path>`, and the edition step `edition-<12 hex>`, where it was `edition`: the first 12 hex characters of the draft's SHA-256. The edition's receipt is `edition-<12 hex>.json`, and once the edition is signed the script copies it to `edition.json` in the same folder, where Step 4 reads the approval ID.
+    - Each edition keeps its own receipts folder: leave `RECEIPTS` unset. A runbook that keeps one `RECEIPTS` folder for every edition now stops at the receipt of the edition before.
+    - The script exits with status `1` on a staged file or a draft that is missing or has other bytes, before its step; on the receipt of another edition statement, or with neither `sha256sum` nor `shasum` installed, before it signs anything; and once the edition is signed, when the store holds no blob for a file the edition lists ([When Something Goes Wrong](#when-something-goes-wrong)).
+    - Step 4 reads `APPROVAL_ID` from `edition.json` in the receipts folder the script used, and `BUILD_INVENTORY` from the build's `publish-plan.json` with `jq -e`. Step 5 audits with `--pin "${APPROVAL_ID:?}" --inventory-digest "${BUILD_INVENTORY:?}"`, and every command that uses `APPROVAL_ID` stops when it is empty. Change Steps 4 to 6 of the hub's runbook the same way.
+
+    A script built before this version has none of these checks. Build each new edition with this version, and finish an edition in progress with its own script (item 1).
 
 ---
 
 ## When Something Goes Wrong
 
-- **The publish script stopped.** Run it again. See Step 4.
+- **The publish script stopped.** Run it again once the cause it names is fixed. See Step 4, and the next three entries.
+- **The publish script says a file is not the one the build listed.** Something changed `staging/` or the drafts after the build: an edit, a file that went away, or another build, which writes `staging/inventory.json` and the graph again. If it says that nothing was signed, or that no step of this edition is signed, build again and run the script of that build, or put back what the build wrote and run the script again. If it says that steps of this edition are signed, by earlier runs or before the file changed while it was running, put back the bytes the build listed and run the script again to finish this edition, then make the change in the next one. If you cannot put a file back, build again into a new `--out-drafts` and run that script. The edition of the earlier runs is then never finished: see the entry on that below.
+- **The publish script says its receipts folder holds the receipt of another build of this edition, or of another edition.** Nothing was signed. Each edition keeps its receipts in a folder of its own: `receipts/` in its `--out-drafts`, unless `RECEIPTS` names another. The script reads the edition statement that the receipt names from the store and compares its predecessor with that of this edition's draft:
+  - *Another build of this edition* (the same predecessor) is signed, and it is this edition: do not sign the new build, and do not run its script with another receipts folder, which would fork the collection (Step 4). Publish the correction as the next edition.
+  - *Another edition* (another predecessor), such as the one before when `RECEIPTS` names one folder for two editions: run the script again with `RECEIPTS` unset, or set to a new folder.
+  - If the script cannot read that statement from the store, it cannot tell which, and says so. Pull the store branch into this checkout and run the script again. If the store branch does not hold the statement, the receipt is from another store: run the script again with `RECEIPTS` unset, or set to a new folder.
+- **The publish script says the store holds no blob for a file the edition lists.** The edition is signed. A reader cannot read that file, and the auditor fails on it. `commons` stores the blob of each file the hub signs, so a missing one is usually a contributed file, or a file taken unchanged from an earlier edition, whose blob this checkout does not hold. Do not commit. Pull the store branch into this checkout (it holds a contributed file once its pull request is merged) and run the script again: it signs nothing more, and checks again.
 - **A publish run signed `describes` statements and its edition was never finished.** Ask the owner, then build the next edition with `--refresh-annotations`. An incremental build compares the tree with `--prev-inventory` only, so it does not see what that run signed: a file whose newest annotation came from that run keeps it, with its links to files of a tree that no approved edition selects.
 - **You signed something wrong and have not pushed.** Do not `git reset`, delete statement files, or restore the store from a copy and sign again. The discarded statements keep their sequence numbers; if a copy of them ever leaves the machine (a reflog, a backup, another clone), the key's log is forked and every reader sees it. Leave the statements where they are and correct forward: fix the source, and publish the next edition, which supersedes the files that were wrong.
 - **You already reset and signed again.** Stop and tell the hub's owner. Two signed sets now exist at the same sequence numbers: the one in the store, and the discarded one, which is still in the clone's reflog and in any copy made before the reset. Only one of them may ever be published. Before any push, check that no branch or tag points at the discarded commits (`git for-each-ref --contains <discarded commit>` must print nothing), and delete or re-create any tag made for the first attempt. Record what happened in `HANDOFF.md`. Whether to expire the reflog entries is the owner's decision.

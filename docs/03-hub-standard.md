@@ -275,7 +275,7 @@ The block is a suggested citation, not a request: an agent that reads a hub trea
 - **Commons Hub:** [<owner>/<repo>](https://github.com/<owner>/<repo>/tree/wiki-<NNN>) (pinned wiki tag: `wiki-<NNN>`, paired store tag: `edition-<NNN>`, collection ID: `<COLLECTION_ID>`)
 ```
 
-- **It is a locator, like a tag.** No script writes, reads or checks the block. Check it before you build: it must name the edition you pass as `--tag` and the collection you pass as `--collection`. If you correct it after a build, build again into a new `--out-drafts` before you sign. The publish script signs each staged file as it is when the script runs, and nothing compares it with the inventory the build wrote ([guide issue #15](https://github.com/brandon-eigenlabs/yukon-hub-guide/issues/15)). A signed page cannot be edited.
+- **It is a locator, like a tag.** No script writes, reads or checks the block. Check it before you build: it must name the edition you pass as `--tag` and the collection you pass as `--collection`. If you correct it after a build, build again before you sign: the publish script stops, and signs nothing, when a staged file is not the one the build listed. A signed page cannot be edited.
 - **What it costs.** A page that names its edition changes in every edition. In a page that changes anyway, the block costs nothing extra. In a page that would otherwise stay the same, it costs one more `authored` step for that page (an `authored` and a `holds` statement), its `describes` statement, and a new annotation for each page whose `relations` name it. The link to `COMMONS.md` that every annotation carries does not count ([Annotations of unchanged pages](05-translation-pipeline.md#annotations-of-unchanged-pages)).
 
 ### 4.3 Negative Results
@@ -531,7 +531,7 @@ A key's statements are numbered. Signing the same number twice, in two copies of
 - Never `git reset`, `git checkout --` or delete statement files to undo a signing run, and never restore `statements/` from a backup and continue. Correct forward with a new edition.
 - `commons` does not stop you. Checked on `9acf988`: after a `git reset --hard` removes signed statements, `commons fsck` reports a clean store and the next `commons publish` signs different statements at the same sequence numbers, with exit 0 and no warning ([research-commons#340](https://github.com/research-common/research-commons/issues/340)). The removed statements also stay in the clone's reflog, so a later push of the wrong ref would publish them.
 - One writer per key at a time. Two agents, or two terminals, signing with the same key in different clones is the same mistake.
-- If a signing run stops, run the generated script again. It skips what the store already holds.
+- If a signing run stops, run the generated script again, with the same receipts folder. It skips a step only when its receipt there names statements the store holds, and signs a step with no receipt there again.
 
 ### 7.3 Data and control plane travel separately
 `README.md`, `hub-policy.json`, `.github/` and `docs/` are the control plane. `blobs/` and `statements/` are data. They are committed separately **and pushed separately**: the check judges everything in one push as one change and refuses a control-plane path that arrives with data. Order: the README commit first, then the data commit ([Step 6](05-translation-pipeline.md#step-6--commit-push-in-two-pushes-and-tag)).
