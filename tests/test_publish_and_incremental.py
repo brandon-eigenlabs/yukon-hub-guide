@@ -721,6 +721,8 @@ if dry:
         sys.exit(2)
     # The pinned CLI writes sizes on the edition statement, warnings on the envelope.
     edition = {"kind": "edition"}
+    if "FAKE_SEQ" in os.environ:
+        edition["seq"] = json.loads(os.environ["FAKE_SEQ"])
     body = {"committed": False, "dry_run": True, "statements": [edition]}
     if answer != "unsized":
         size = int(os.environ.get("FAKE_SIGNED_BYTES", "1255"))
