@@ -12,6 +12,9 @@ from pathlib import Path
 
 src = Path(__file__).resolve().parents[2]
 assert (src / "scripts/build_edition_staging.py").is_file()
+sys.path.insert(0, str(src / "tests"))
+from test_hub_check_template import step_script, strict_fail_labels
+
 with tempfile.TemporaryDirectory() as temp:
     root = Path(temp).resolve()
     assert not any((a / ".git").exists() for a in root.parents), (
@@ -158,12 +161,18 @@ with tempfile.TemporaryDirectory() as temp:
         run("commons", "verify", approval)
         return view["current"], store / "blobs/sha256" / digest.split(":")[1], approval
 
+    # Exercise the actual template, including the extra actor and strict label checks.
+    (root / "commons").symlink_to(Path(shutil.which("commons")).resolve())
+    gate = step_script()
+
     def check_changes(approval):
         (store / "README.md").write_text(f"# Fixture\nApproval {approval}\n")
         for paths in (["README.md"], ["blobs", "statements"]):
             run("git", "add", *paths)
             run("git", "commit", "-m", f"Update {paths[0]}")
-            run("commons", "hub", "check", "--base", "HEAD~1")
+            base = run("git", "rev-parse", "HEAD~1").strip()
+            run("env", f"RUNNER_TEMP={root}", "EVENT=push", "CREATED=false", f"BASE={base}",
+                f"STRICT_FAIL_LABELS={strict_fail_labels()}", "bash", "-e", "-c", gate)
 
     def audit(pin, name):
         wiki = root / name
@@ -215,7 +224,11 @@ with tempfile.TemporaryDirectory() as temp:
             for st in records:
                 assert st["signer"] == signer
                 assert st["rc"] == ("rc/2" if delegated else "rc/1")
-                assert (st.get("x_actor_v1", {}).get("identity") == identity) == delegated
+                if delegated:
+                    assert st["x_actor_v1"]["identity"] == identity
+                    assert st["x_actor_v1"]["grant"] == grant
+                else:
+                    assert "x_actor_v1" not in st
 
     # A dry run succeeds with a warning if an approval is used as predecessor.
     readme.write_text("# Third edition\n")
