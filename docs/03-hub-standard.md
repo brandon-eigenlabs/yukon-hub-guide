@@ -475,7 +475,7 @@ If you sign with an approval ID as predecessor, `commons fsck` can pass and a co
 - The generated publish script stops on a non-empty `warnings` array in the dry run's receipt, before signing any further steps, with exit status `1`. When the dry run warns, leaving `COMMONS_ALLOW_WARNINGS` unset, empty or set to `0` gives that same stop. Only `1` continues. Any other value exits `2`.
 - A warning on a step that is already signed is reported and the run goes on: a signed statement cannot be unsigned without forking the key's log ([`#336`](https://github.com/research-common/research-commons/issues/336)).
 - Read the predecessor from `commons show <collection> --json` -> `resource_view.current`, nested under `resource_view`. It is **not** the approval statement ID shown beside it, in the `Approval Statement ID` column of a hub README or on a tag's `Approval` line: those are a different identifier for the same body.
-- If a run stopped after signing any steps, preserve the drafts and receipts. Resume with the same script once you understand the warning.
+- If a run stopped after signing any steps, preserve the drafts and receipts. Check for an existing approval and confirm the predecessor before resuming. If the draft is stale or the outcome is uncertain, follow [Recover a stopped publish](05-translation-pipeline.md#recover-a-stopped-publish).
 
 After signing, check the receipts for warnings. Run this from the store with the same `RECEIPTS` override used for signing, or change the default path to this edition's drafts directory.
 

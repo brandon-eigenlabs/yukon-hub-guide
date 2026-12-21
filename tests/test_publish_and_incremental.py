@@ -141,7 +141,7 @@ class OutDraftsTests(unittest.TestCase):
             receipts = drafts / "receipts"
             first_plan = (drafts / "publish-plan.json").read_bytes()
 
-            # The dry run of the edition, and any other output that reports no commit, sign nothing:
+            # The dry run and a confirmed refusal sign nothing:
             # the staging tree may be corrected and built again into the same directory.
             T.write_text(receipts / "preflight-edition.json", DRY_RUN)
             append(staging / "papers" / "Demo2026.md", "Teh theorem.\n")
@@ -151,9 +151,7 @@ class OutDraftsTests(unittest.TestCase):
             self.assertNotEqual(first_plan, second_plan)
             # The preflight file is the one receipt that is never looked at, whatever it holds.
             T.write_text(receipts / "preflight-edition.json", COMMITTED)
-            T.write_text(receipts / "edition.json", DRY_RUN)
-            T.write_text(receipts / "authored-0001-0123456789ab.partial", "")
-            T.write_text(receipts / "describes-001-COMMONS.md.partial", '{"committed":tr')
+            T.write_text(receipts / "authored-0001-0123456789ab.refused", '{"committed":false,"exit":2}')
             T.write_text(receipts / "notes.txt", COMMITTED)
             T.write_text(drafts / "edition.receipt.json", COMMITTED)
             append(staging / "papers" / "Demo2026.md", "Adn its corollary.\n")
@@ -241,7 +239,7 @@ class OutDraftsTests(unittest.TestCase):
             self.assertIn("its edition statement (edition.json). Nothing was written. Never sign", err)
             (receipts / "authored-0003-ba9876543210.json").unlink()
             (receipts / "describes-002-0123456789ab.json").unlink()
-            (receipts / "edition.json").write_text(DRY_RUN, encoding="utf-8")
+            (receipts / "edition.json").unlink()
             # A receipt with bytes that are not UTF-8 is read all the same, and so is a .partial one cut inside a
             # character: what it says about the commit is plain ASCII.
             (receipts / (step + ".json")).unlink()
@@ -681,8 +679,8 @@ class RefreshAnnotationsTests(unittest.TestCase):
             self.assertEqual(len(plan["skipped_unchanged"]), 5)
 
 
-# The warning commons gives an edition whose predecessor is not the resource's current edition. It holds a
-# bracket of its own, so a test of it is also a test that the script's grep does not stop at the first one.
+# A predecessor the store does not hold can warn. Superseded authorized editions and the
+# collection ID can pass silently. Include brackets in the warning text to exercise parsing.
 WARNING = (
     "predecessor " + OTHER_EDITION + " is not an authorized edition of " + T.COLLECTION_ID + " in this store "
     "(not held): this edition will not be current for a reader holding the same evidence. members[0] is kept. "
@@ -758,7 +756,7 @@ if refuse and refuse in subject:
         print("refused: fake", file=sys.stderr)
         sys.exit(3)
     if how == "cut":
-        sys.stdout.write(answer)
+        sys.stdout.write(answer.replace('"exit":2', '"exit":4'))
         sys.exit(4)
     print(answer)
     sys.exit(2)
@@ -778,6 +776,18 @@ if os.environ.get("FAKE_WARN") and os.environ["FAKE_WARN"] in subject:
 if os.environ.get("FAKE_TRUNCATE"):
     print("{")
     sys.exit(0)
+# Simulate a damaged answer after the store has already recorded the step.
+step_kind = "edition" if subject.endswith("/edition.json") else "content"
+if os.environ.get("FAKE_DAMAGE_AT") == step_kind:
+    damage = os.environ["FAKE_DAMAGE"]
+    if damage == "empty":
+        sys.exit(0)
+    if damage == "lost":
+        sys.exit(3)
+    if damage == "false":
+        signed["committed"] = False
+    if damage == "warnings":
+        signed["warnings"] = "bad"
 print(json.dumps(signed, separators=(",", ":")))
 '''
 
@@ -793,15 +803,12 @@ class PublishScriptTests(unittest.TestCase):
             script = (root / "drafts" / "publish-commands.sh").read_text(encoding="utf-8")
             comments = " ".join(line.lstrip("# ") for line in script.splitlines() if line.startswith("#"))
             self.assertIn("a finished step is skipped by its receipt and is not signed again", comments)
-            self.assertIn("The one step that was running when the script was cut off", comments)
-            self.assertIn("can be signed a second time: the store then holds two identical statements", comments)
-            self.assertIn("`commons fsck` and `commons verify` accept", comments)
+            self.assertIn("Reconcile missing or damaged receipts", comments)
             self.assertIn("Do not run build_edition_staging.py again with this directory as --out-drafts", comments)
             self.assertNotIn("nothing is signed twice", script.lower())
             doc = " ".join((bes.generate_publish_script.__doc__ or "").split())
             self.assertIn("a finished step is not signed again", doc)
-            self.assertIn("can still be signed a second time", doc)
-            self.assertIn("two identical statements", doc)
+            self.assertIn("uncertain", doc)
             self.assertNotIn("nothing is signed twice", doc)
 
     def test_preflight_after_a_refusal_and_without_a_reported_size(self) -> None:
@@ -915,9 +922,11 @@ class PublishScriptTests(unittest.TestCase):
 
             # An answer without a line feed at its end stays on a line of its own; an answer on stderr only is above.
             done = run(FAKE_SIGNED_BYTES="65520", FAKE_REFUSE="edition.json", FAKE_REFUSE_HOW="cut")
-            self.assertEqual((done.returncode, done.stderr.splitlines()), (4, [stopped(4), answer, again]), done.stderr)
+            self.assertEqual((done.returncode, done.stderr.splitlines()), (4, [stopped(4), answer.replace('"exit":2', '"exit":4'), again]), done.stderr)
             done = run(FAKE_SIGNED_BYTES="65520", FAKE_REFUSE="edition.json", FAKE_REFUSE_HOW="stderr")
-            self.assertEqual((done.returncode, done.stderr.splitlines()), (3, ["refused: fake", stopped(3), again]), done.stderr)
+            self.assertEqual((done.returncode, done.stderr.splitlines()[:2]), (3, ["refused: fake", stopped(3)]))
+            self.assertIn("Recover a stopped publish", done.stderr)
+            self.assertNotIn(again, done.stderr)
 
             # A folder where a receipt goes would be passed over as no receipt, and its step signed on every run:
             # the script stops before commons is run at all.
@@ -1043,6 +1052,8 @@ class PublishScriptTests(unittest.TestCase):
                 self.assertFalse((receipts / ".lock").exists())
             self.assertEqual(calls.read_text(encoding="utf-8").splitlines(), before)
 
+            # Only this fixture knows the stderr-only refusal did not commit.
+            (receipts / f"{edition}.partial").rename(root / "saved-output")
             # commons that cannot be run did not refuse anything.
             for commons in (root / "no-such-commons", root / "fake_commons.py", root, "no-such-commons"):
                 done = run(FAKE_SIGNED_BYTES="65520", COMMONS=str(commons))
@@ -1058,15 +1069,15 @@ class PublishScriptTests(unittest.TestCase):
             receipt.symlink_to(linked)
 
             if not AS_ROOT:
-                # The shell cannot write the step's output: commons is not run, and the script does not say it was.
+                # Even an empty, read-only partial stops the script before preflight.
                 partial = drafts / "receipts" / f"{edition}.partial"
                 partial.write_bytes(b"")
                 os.chmod(partial, 0o444)
                 done = run(FAKE_SIGNED_BYTES="65520")
                 self.assertEqual(done.returncode, 1, done.stderr)
-                self.assertIn(f"error: cannot write {partial}, so commons was not run", done.stderr)
+                self.assertIn(str(partial), done.stderr)
                 self.assertNotIn("commons stopped", done.stderr)
-                self.assertEqual(calls.read_text(encoding="utf-8").splitlines(), before + [f"dry-run {drafts / 'edition.json'}"])
+                self.assertEqual(calls.read_text(encoding="utf-8").splitlines(), before)
                 partial.unlink()
 
             # Run again once the cause is gone: what was done is skipped, and the edition is signed.
@@ -1337,18 +1348,18 @@ class PublishScriptTests(unittest.TestCase):
             self.assertEqual((len(calls()), signed()), (len(steps) + 1, len(steps)))
             missing.write_bytes(first[missing.name])
 
-            # Empty interrupted output or a dry run may be retried.
-            again = {authored[0]: "", describes[0]: DRY_RUN}
-            for step, text in again.items():
-                (receipts / f"{step}.json").unlink()
-                (receipts / f"{step}.partial").write_text(text, encoding="utf-8")
-            lines = publish()
-            self.assertEqual(
-                lines[:-1], [f"done {step}" if step in again else f"skip {step} (already published)" for step in steps]
-            )
-            self.assertEqual((len(calls()), signed()), (len(steps) + 1 + 2, len(steps) + 2))
-            self.assertEqual(sorted(kept()), sorted(first))
-            self.assertEqual([call.split()[0] for call in calls()[-2:]], ["publish"] * 2)
+            # A partial without proof of a completed step must be reconciled.
+            for step, text in ((authored[0], ""), (describes[0], DRY_RUN)):
+                receipt = receipts / f"{step}.json"
+                partial = receipt.with_suffix(".partial")
+                receipt.unlink()
+                partial.write_text(text, encoding="utf-8")
+                blocked = subprocess.run([bash, str(script)], cwd=store, env=env, capture_output=True, text=True)
+                self.assertEqual(blocked.returncode, 1)
+                self.assertIn(str(partial), blocked.stderr)
+                self.assertEqual((len(calls()), signed()), (len(steps) + 1, len(steps)))
+                partial.unlink()
+                receipt.write_bytes(first[receipt.name])
 
             # The builder does not build into this directory again: its edition is signed, and is never signed again.
             before = snapshot(staging, drafts)
