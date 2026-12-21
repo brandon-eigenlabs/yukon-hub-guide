@@ -470,9 +470,9 @@ edition will not be current for a reader holding the same evidence. The resource
 edition is <id>
 ```
 
-Signed, such an edition is valid and never becomes current. Nothing downstream says so: `commons fsck` is clean, `commons verify` of the approval exits 0, and a render pinned to it falls back to the edition that really is current. The dry run is the only place the mistake is named ([`#44`](https://github.com/brandon-eigenlabs/yukon-hub-guide/issues/44)).
+If you sign with an approval ID as predecessor, `commons fsck` can pass and a collection pin can still render the previous edition. On the pinned build, `commons verify <new-approval-id> --json` exits 3 with `pinned_edition.state` set to `orphan`. Rendering that approval fails. Check the new approval directly and compare its selected inventory with the build before pushing. Preserve every signed statement if the check fails (§7) ([`#44`](https://github.com/brandon-eigenlabs/yukon-hub-guide/issues/44)).
 
-- The generated publish script stops on a non-empty `warnings` array in the dry run's receipt, before anything is signed, with exit status `1`. `COMMONS_ALLOW_WARNINGS=1` signs in spite of them; only the value `1` does, and any other value is refused with exit status `2` rather than read as `1`.
+- The generated publish script stops on a non-empty `warnings` array in the dry run's receipt, before anything is signed, with exit status `1`. When the dry run warns, leaving `COMMONS_ALLOW_WARNINGS` unset, empty or set to `0` gives that same stop. Only `1` continues. Any other value exits `2`.
 - A warning on a step that is already signed is reported and the run goes on: a signed statement cannot be unsigned without forking the key's log ([`#336`](https://github.com/research-common/research-commons/issues/336)).
 - Read the predecessor from `commons show <collection> --json` -> `resource_view.current`, nested under `resource_view`. It is **not** the approval statement ID shown beside it, in the `Approval Statement ID` column of a hub README or on a tag's `Approval` line: those are a different identifier for the same body.
 - After any signing run, read the receipts rather than the script's output alone: `python3 -c "import json,glob; [print(f, w) for f in glob.glob('receipts/*.json') for w in json.load(open(f)).get('warnings',[])]"`.

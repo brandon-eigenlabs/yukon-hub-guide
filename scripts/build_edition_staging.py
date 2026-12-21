@@ -3441,7 +3441,7 @@ def generate_publish_script(
         "#",
         "# COMMONS_ALLOW_WARNINGS=1 signs the edition even when the dry run of it warns. Leave it",
         "# unset: a warning there usually means the edition would be signed and would not become the",
-        "# resource's current edition, which no later step and no check of the store would catch.",
+        "# resource's current edition. Verify the new approval directly to detect an orphan.",
         "# Only the value 1 turns the stop off. Unset, empty and 0 all stop, and any other value is",
         "# refused rather than read as 1. The stop is on the dry run of the edition alone: a warning on",
         "# a step that is already signed is reported and the run goes on, because a signed statement",
