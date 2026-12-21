@@ -757,7 +757,7 @@ class YukonHubScriptsTests(unittest.TestCase):
             # 585 such members stay clear of the margin the builder keeps; the script checks the dry run the same way.
             self.assertLessEqual(bes.estimate_edition_bytes(members) + bes.SIZE_MARGIN_BYTES, bes.SIGNED_STRING_LIMIT)
             self.assertIn(f"PRE_BYTES + {bes.SIZE_MARGIN_BYTES}", script3)
-            self.assertIn("""grep -o '"signed_bytes_limit":[0-9]*'""", script3)
+            self.assertIn("PRE_BYTES PRE_LIMIT", script3)
 
     def test_build_render_verify_roundtrip_and_supersedes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
