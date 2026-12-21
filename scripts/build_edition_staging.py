@@ -50,6 +50,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import hub_inventory  # noqa: E402
 import hub_data  # noqa: E402
 import hub_negatives  # noqa: E402
 
@@ -1104,14 +1105,30 @@ def _misplaced_frontmatter(lines: list[str]) -> str | None:
     that begins with a key the builder reads are not taken for frontmatter, and
     are left alone.
     """
+    def fence(line: str) -> bool:
+        visible = "".join(c for c in line if unicodedata.category(c) != "Cf")
+        return bool(re.fullmatch(r"-{3,}", visible.strip()))
+
     first = next((idx for idx, line in enumerate(lines) if line.strip()), None)
-    if first is None or lines[first].strip() != "---" or (first == 0 and lines[0].rstrip() == "---"):
+    if first is None:
         return None
-    close = next((idx for idx in range(first + 1, len(lines)) if lines[idx].strip() == "---"), None)
+    # Allow a single stray line immediately above the block. Leave Markdown
+    # examples in code fences and rules following a paragraph break alone.
+    prefix = not fence(lines[first])
+    if prefix:
+        if lines[first].lstrip().startswith(("```", "~~~")):
+            return None
+        first += 1
+        if first >= len(lines) or not fence(lines[first]):
+            return None
+    close = next((idx for idx in range(first + 1, len(lines)) if fence(lines[idx])), None)
     if close is None or not any(
-        line[:1] not in (" ", "\t") and _named(line.strip(WS)) in READ_KEYS for line in lines[first + 1 : close]
+        line[:1] not in (" ", "\t") and _named(line.strip(WS)) in (*READ_KEYS, "license")
+        for line in lines[first + 1 : close]
     ):
         return None
+    if prefix or lines[first].strip() != "---":
+        return f"frontmatter must start on line 1 with exactly `---` (check the delimiter on line {first + 1})"
     where = f"the first `---` is on line {first + 1}"
     fixes = []
     if first:
@@ -1705,6 +1722,8 @@ def _read_frontmatter(text: str) -> tuple[Frontmatter, str]:
                 # a value is open, its lines are read at the top of the loop, and this is set again where it closes.)
                 after_value = key not in READ_KEYS and has_value and not header and not opened
                 as_read = _named(raw)
+                if as_read == "license":
+                    problems.append(f"line {i + 2}: use `licence:` instead of `license:` and declare it only once")
                 if key not in READ_KEYS and as_read in READ_KEYS:
                     problems.append(_key_not_read(i + 2, written_key, as_read))
                 if written_key.startswith("*"):
@@ -1906,6 +1925,8 @@ def classify_path(rel_path: str, meta: dict[str, Any]) -> tuple[str, str, str, s
         role = meta["role"]
     if isinstance(meta.get("licence"), str) and meta["licence"].strip():
         lic = meta["licence"].strip()
+    if mtype == "text/markdown":
+        atype = "report" if role in ("contract", "report") else "synthesis"
     return role, atype, mtype, lic
 
 
@@ -1941,9 +1962,9 @@ def strip_fenced_code(md_text: str) -> str:
     return "\n".join(out)
 
 
-def validate_markdown_links(staging_dir: Path, rel_path: str, text: str, errors: list[str]) -> None:
-    root = staging_dir.resolve()
-    parent = (staging_dir / rel_path).parent.resolve()
+def validate_markdown_links(targets: set[str], rel_path: str, text: str, errors: list[str]) -> None:
+    """Resolve against the edition tree, including generated files and their parent directories."""
+    parent = Path(rel_path).parent
     clean = strip_fenced_code(text)
     for match in MD_LINK_RE.finditer(clean):
         raw_target = match.group(1).strip()
@@ -1953,17 +1974,10 @@ def validate_markdown_links(staging_dir: Path, rel_path: str, text: str, errors:
         target_path = raw_target.split()[0].split("#", 1)[0].split("?", 1)[0]
         if not target_path:
             continue
-        resolved = (parent / target_path).resolve()
-        try:
-            resolved.relative_to(root)
-        except ValueError:
+        target = Path(os.path.normpath(parent / urllib.parse.unquote(target_path)))
+        if target.is_absolute() or ".." in target.parts:
             errors.append(f"{rel_path}: link '{raw_target}' escapes staging root")
-            continue
-        if not resolved.exists():
-            # inventory.json and data/semantic-graph.jsonld are written by this script
-            # after link validation, so a clean staging directory does not hold them yet.
-            if resolved in (root / rel for rel in GENERATED_PATHS):
-                continue
+        elif target.as_posix() not in targets:
             errors.append(f"{rel_path}: broken relative link '{raw_target}'")
 
 
@@ -4007,6 +4021,10 @@ def main(argv: list[str] | None = None) -> int:
             errors.append(f"data/semantic-graph.jsonld: invalid JSON ({exc})")
 
     rel_paths = collect_staged_files(staging_dir)
+    edition_paths = [*rel_paths, *GENERATED_PATHS]
+    errors.extend(message for _, message, _ in hub_inventory.path_set_findings(edition_paths))
+    targets = set(edition_paths)
+    targets.update(parent.as_posix() for path in edition_paths for parent in Path(path).parents)
     if not rel_paths:
         print(f"error: no files found in staging directory {staging_dir}", file=sys.stderr)
         return stopped(args.out_drafts)
@@ -4046,7 +4064,7 @@ def main(argv: list[str] | None = None) -> int:
                     f"{rel}: `role: {fm['role']}` is the role of a data file, not of a page: use one of "
                     f"{', '.join(sorted(PAGE_ROLES))}, or leave `role:` out"
                 )
-            validate_markdown_links(staging_dir, rel, body, errors)
+            validate_markdown_links(targets, rel, body, errors)
         elif rel.endswith((".json", ".jsonld")):
             reported = len(errors)
             try:
@@ -4170,6 +4188,11 @@ def main(argv: list[str] | None = None) -> int:
         licence=args.licence_data,
         references=references,
     )
+    check_ijson_bounds(graph_obj, "data/semantic-graph.jsonld", errors)
+    if errors:
+        for err in errors:
+            print(f"validation error: {err}", file=sys.stderr)
+        return stopped(args.out_drafts)
     graph_bytes = canonical_json_bytes(graph_obj)
     graph_path = staging_dir / "data" / "semantic-graph.jsonld"
     graph_digest = sha256_bytes(graph_bytes)
