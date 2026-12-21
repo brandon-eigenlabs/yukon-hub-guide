@@ -3357,6 +3357,10 @@ def generate_publish_script(
         "# COMMONS_ALLOW_WARNINGS=1 signs the edition even when the dry run of it warns. Leave it",
         "# unset: a warning there usually means the edition would be signed and would not become the",
         "# resource's current edition, which no later step and no check of the store would catch.",
+        "# Only the value 1 turns the stop off. Unset, empty and 0 all stop, and any other value is",
+        "# refused rather than read as 1. The stop is on the dry run of the edition alone: a warning on",
+        "# a step that is already signed is reported and the run goes on, because a signed statement",
+        "# cannot be unsigned without forking the key's log (research-commons#336).",
         "#",
         "# Safe to run again after it stops: a finished step is skipped by its receipt and is",
         "# not signed again. The one step that was running when the script was cut off (a closed",
@@ -3447,11 +3451,13 @@ def generate_publish_script(
         "",
         "# warnings_in <file>: true when a receipt carries a non-empty \"warnings\" array. commons puts its",
         "# warnings there and still exits 0, so a step that was accepted can still have been accepted with",
-        "# something the operator needs to read (yukon-hub-guide#44). Tests the first character after the",
-        "# bracket only, so a warning holding a bracket of its own is still found.",
+        "# something the operator needs to read (yukon-hub-guide#44). Whitespace goes first, so the answer is",
+        "# read whole however it is laid out and an array of spaces counts as empty; grep alone reads one line",
+        "# and would pass over an array written across several. Only the first character after the bracket is",
+        "# tested, so a warning holding a bracket of its own is still found.",
         "warnings_in() {",
         '  [ -s "$1" ] || return 1',
-        '  grep -q \'"warnings"[[:space:]]*:[[:space:]]*\\[[^]]\' "$1"',
+        '  tr -d \'[:space:]\' < "$1" | grep -q \'"warnings":\\[[^]]\'',
         "}",
         "",
         "# run_step <name> <command...>: run one publish and keep its JSON output as the receipt.",
@@ -3507,16 +3513,27 @@ def generate_publish_script(
         '  if warnings_in "$RECEIPTS/preflight-edition.json"; then',
         '    echo "warning: commons accepted the dry run of the edition statement with warnings. Its answer follows." >&2',
         '    awk 1 "$RECEIPTS/preflight-edition.json" >&2 || true',
-        '    if [ -z "${COMMONS_ALLOW_WARNINGS:-}" ]; then',
+        '    case "${COMMONS_ALLOW_WARNINGS:-0}" in',
+        "    1)",
+        '      echo "COMMONS_ALLOW_WARNINGS=1 is set: signing in spite of the warnings." >&2',
+        "      ;;",
+        "    0)",
         '      echo "error: nothing was signed. An edition commons warns about is signed and is not refused, but it" >&2',
         '      echo "may not become the resource\'s current edition: a predecessor that is not the current edition" >&2',
         '      echo "is the usual cause. Read it from \\`commons show <collection> --json\\` (resource_view.current)," >&2',
-        '      echo "not from the Approval column of the hub README, which is a different identifier." >&2',
+        '      echo "not from the Approval Statement ID column of the hub README, which is a different identifier." >&2',
         '      echo "Build the drafts again with the right --prev-edition and run this script, or set" >&2',
         '      echo "COMMONS_ALLOW_WARNINGS=1 to sign in spite of the warnings." >&2',
         "      exit 1",
-        "    fi",
-        '    echo "COMMONS_ALLOW_WARNINGS is set: signing in spite of them." >&2',
+        "      ;;",
+        "    *)",
+        '      echo "error: COMMONS_ALLOW_WARNINGS must be 1, 0 or unset, and nothing was signed. A value this" >&2',
+        '      echo "script does not know is never taken for 1, so a 0, a false or a typo in a wrapper cannot turn" >&2',
+        '      echo "the stop off by accident. The value it was given, between the brackets:" >&2',
+        '      printf "[%s]\\n" "$COMMONS_ALLOW_WARNINGS" >&2',
+        "      exit 2",
+        "      ;;",
+        "    esac",
         "  fi",
         "  PRE_BYTES=$(grep -o '\"signed_bytes\":[0-9]*' \"$RECEIPTS/preflight-edition.json\" | head -1 | cut -d: -f2 || true)",
         "  PRE_LIMIT=$(grep -o '\"signed_bytes_limit\":[0-9]*' \"$RECEIPTS/preflight-edition.json\" | head -1 | cut -d: -f2 || true)",
@@ -3673,7 +3690,10 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 2
-    prev_edition = args.prev_edition or args.collection
+    # Not `or`: --prev-edition "" (an unset ${PREV_EDITION_ID}) would then silently fall back to the
+    # collection and branch the new edition from genesis, which is the fault of yukon-hub-guide#44 by
+    # another road. Only leaving the flag out asks for the genesis default.
+    prev_edition = args.collection if args.prev_edition is None else args.prev_edition
     if not HEX64_RE.match(prev_edition):
         print(f"error: --prev-edition must be 64 lowercase hex characters: {prev_edition}", file=sys.stderr)
         return 2

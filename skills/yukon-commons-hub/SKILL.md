@@ -53,6 +53,7 @@ A signed statement cannot be edited, and once pushed it cannot be withdrawn. Sto
    - Serialize any metric, cycle ceiling, or rational value exceeding `2^53 - 1` (`9007199254740991`) as an **exact decimal string**. Keep Yukon `status` separate from `promotion_status`, and keep the promotion value that was captured: `superseded` and `failed` are values of their own, not `unpromoted`.
    - Mint JSON-LD `@id`s as `urn:rc:sha256:<hex>` — never hardcode mutable `github.com/.../blob/wiki` URLs.
    - One edition statement may not exceed 65,536 signed bytes: `521 + digits(seq) + Σ(96 + len(role))` per file, plus one byte from about 10,000 bytes on: about 600 files. The builder refuses an edition that cannot fit; `commons publish --dry-run --json` prints the exact `signed_bytes`.
+   - **The edition dry run is the predecessor check too.** `commons` accepts a draft whose `predecessors` does not name the resource's current edition: exit 0, with the reason in `warnings`. Signed, it is valid and never becomes current, and `commons fsck`, `commons verify` and a pinned render all stay quiet. The publish script stops on a non-empty `warnings` array before anything is signed (`COMMONS_ALLOW_WARNINGS=1` signs anyway; only `1` does). Take `--prev-edition` from `commons show <collection> --json` -> `resource_view.current`, never the approval statement ID beside it. After any signing run, read `receipts/*.json` for `warnings`, not the script's output alone.
    - **Every edition carries every negative result** available at its snapshot: the hub's own dead ends, the limits inside open leads, the negative results others reported in public (linked, with the hub's own labels), and every submission on the hub's tracks that Yukon did not accept, as rows of `data/unaccepted.json` in outcome classes with one page per class that holds a decided row, never one page per submission ([`docs/03-hub-standard.md` §4.3](https://github.com/brandon-eigenlabs/yukon-hub-guide/blob/main/docs/03-hub-standard.md#43-negative-results)). An outcome page is `refuted-negative` only when every row carries an official value and the platform's outcome settles its claim, and then for that claim only; it is `unaccepted-lead` otherwise. At every capture, read the run logs of failed runs while the host keeps them: a one-word `failure_label` and a short, scanned `failure_excerpt` of the failing step go in the row; the full logs stay private with the capture copies, never in a build or a wiki. Copy only structured fields and short, scanned note fields (title, `Model:`, `Harness:`), never note bodies; name no solver on a failure row; list every captured row, whoever made it, and withhold none on request. A hub with its own generator runs `scripts/hub_negatives.py --staging-dir` before it signs.
 5. **Naming, Branches, Control Plane & Tags:**
    - Repo name: **`<challenge-slug>-commons-hub`** (1 hub per challenge, including multi-track schema-v2/v3 challenges).
@@ -143,7 +144,8 @@ How the builder reads these ([`docs/03-hub-standard.md` §4 and §4.1](https://g
      --licence-prose "<owner's choice>" --licence-data "<owner's choice>" \
      --redistribution "<permitted|restricted>" \
      --out-drafts "$W/drafts-001"
-   # edition-002+: a new --out-drafts, and BOTH --prev-edition and --prev-inventory (reuses unchanged blobs,
+   # edition-002+: a new --out-drafts, and BOTH --prev-edition (= resource_view.current, NOT the approval ID)
+   #              and --prev-inventory (reuses unchanged blobs,
    # sets --supersedes, and drafts a new annotation for an unchanged file whose links moved or may have moved)
    # --store . stops the build before the hub signs bytes another key signed
    # a file a contributor signed, taken as it is: --contributed <path> (no hub `authored`; found by its bytes later)
@@ -151,7 +153,7 @@ How the builder reads these ([`docs/03-hub-standard.md` §4 and §4.1](https://g
    commons fsck
    commons verify "$COLLECTION_ID" --json > "$W/drafts-001/collection-report.json"        # exit 0 required
    EDITION_ID=$(jq -r '.resource_view.current' "$W/drafts-001/collection-report.json")
-   APPROVAL_ID=$(grep -o '"statement":"[0-9a-f]\{64\}"' "$W/drafts-001/receipts/edition.json" | cut -d'"' -f4)
+   APPROVAL_ID=$(jq -r '.statements[0].statement' "$W/drafts-001/receipts/edition.json")
    ```
    Do not commit yet.
 5. **Render & verify the `wiki` tree from the authorized edition:**

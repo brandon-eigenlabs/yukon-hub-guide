@@ -519,6 +519,32 @@ class PreviousInventoryTests(unittest.TestCase):
             self.assertEqual([f["path"] for f in plan["publish_blobs"] if "supersedes" in f], [])
             self.assertEqual(len(plan["describes_drafts"]), everything - 1)
 
+    def test_empty_prev_edition_is_refused_instead_of_branching_from_genesis(self) -> None:
+        """docs/05 passes --prev-edition "${PREV_EDITION_ID}". An unset variable makes that an empty string,
+        which must not be read as the genesis default: that is yukon-hub-guide#44 by another road, and the
+        edition it builds is signed and never becomes current. Leaving the flag out still asks for genesis."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            staging = root / "staging"
+            T.populate_minimal_staging(staging)
+
+            # Out altogether: the collection is the predecessor, as edition-001 wants.
+            drafts = root / "drafts-absent"
+            self.assertEqual(build(staging, drafts)[0], 0)
+            self.assertEqual(read_plan(drafts)["prev_edition"], T.COLLECTION_ID)
+
+            # The build wrote staging/inventory.json; keep it as a previous inventory to pass alongside.
+            prev = root / "prev.json"
+            prev.write_bytes((staging / "inventory.json").read_bytes())
+
+            # Empty: refused, with nothing built, whether or not an inventory comes with it.
+            for extra in ([], ["--prev-inventory", str(prev)]):
+                drafts = root / f"drafts-empty-{len(extra)}"
+                rc, out, err = build(staging, drafts, "--prev-edition", "", *extra)
+                self.assertEqual(rc, 2, out)
+                self.assertIn("error: --prev-edition must be 64 lowercase hex characters:", err)
+                self.assertFalse((drafts / "edition.json").exists())
+
 
 class ChallengeTests(unittest.TestCase):
     """--challenge goes into every logical ID as it is, so it has to fit there (graph-7)."""
@@ -646,17 +672,27 @@ if dry:
     # "refused-cut" is "refused" without the line feed at the end of the answer.
     # "warned" is accepted, with the warning commons gives an edition whose predecessor is not the
     # resource's current edition: exit 0, nothing refused, and the edition would never become current.
+    # "warned-lines" is the same answer written across several lines, as a wrapper that reformats it would.
+    # "empty-warnings" carries an array holding only a space, which is no warning at all.
     answer = os.environ.get("FAKE_DRY_RUN", "sized")
     if answer in ("refused", "refused-cut"):
         said = json.dumps({"class": "operational", "committed": False, "exit": 2, "peer_text": "operational: size limit (size limit 65536)", "title": "refused: size limit"}, separators=(",", ":"))
         sys.stdout.write(said if answer == "refused-cut" else said + "\n")
         sys.exit(2)
     body = {"committed": False, "dry_run": True}
-    if answer in ("sized", "warned"):
+    if answer in ("sized", "warned", "warned-lines", "empty-warnings"):
         body.update(signed_bytes=int(os.environ.get("FAKE_SIGNED_BYTES", "1255")), signed_bytes_limit=65536)
-    if answer == "warned":
+    if answer in ("warned", "warned-lines"):
         body["warnings"] = [WARNING]
-    print(json.dumps(body, separators=(",", ":")))
+    if answer == "empty-warnings":
+        body["warnings"] = []
+    if answer == "warned-lines":
+        print(json.dumps(body, indent=1))
+    elif answer == "empty-warnings":
+        # The same empty array, written with a space in it: "warnings": [ ].
+        print(json.dumps(body, separators=(",", ":")).replace('"warnings":[]', '"warnings": [ ]'))
+    else:
+        print(json.dumps(body, separators=(",", ":")))
     sys.exit(0)
 # FAKE_REFUSE: a step whose draft or content path has this in it is refused, and nothing is signed.
 # FAKE_REFUSE_HOW: "cut" ends the answer without its line feed and exits 4; "stderr" answers on stderr only, exit 3.
@@ -1016,7 +1052,7 @@ class PublishScriptTests(unittest.TestCase):
                     "error: nothing was signed. An edition commons warns about is signed and is not refused, but it",
                     "may not become the resource's current edition: a predecessor that is not the current edition",
                     "is the usual cause. Read it from `commons show <collection> --json` (resource_view.current),",
-                    "not from the Approval column of the hub README, which is a different identifier.",
+                    "not from the Approval Statement ID column of the hub README, which is a different identifier.",
                     "Build the drafts again with the right --prev-edition and run this script, or set",
                     "COMMONS_ALLOW_WARNINGS=1 to sign in spite of the warnings.",
                 ],
@@ -1031,13 +1067,44 @@ class PublishScriptTests(unittest.TestCase):
             self.assertEqual((preflight["committed"], preflight["dry_run"], preflight["warnings"]), (False, True, [WARNING]))
             self.assertLess(preflight["signed_bytes"] + 16, preflight["signed_bytes_limit"])
 
+            # The same answer written across several lines is the same answer: a receipt is read whole.
+            done = run(FAKE_DRY_RUN="warned-lines")
+            self.assertEqual((done.returncode, done.stdout), (1, ""), done.stderr)
+            self.assertIn("error: nothing was signed.", done.stderr)
+            self.assertFalse((store / "statements").exists())
+
+            # An array holding only a space is no warning: a clean run is not stopped by the layout of one.
+            done = run(FAKE_DRY_RUN="empty-warnings")
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual(done.stderr, "")
+            self.assertIn('"warnings": [ ]', (drafts / "receipts" / "preflight-edition.json").read_text(encoding="utf-8"))
+            steps = len(plan["publish_blobs"]) + len(plan["describes_drafts"]) + 1
+            self.assertEqual(len(list((store / "statements" / "ed25519-fake").iterdir())), steps)
+            for name in ("statements",):
+                shutil.rmtree(store / name)
+            for receipt in (drafts / "receipts").glob("*.json"):
+                receipt.unlink()
+
+            # Only the value 1 turns the stop off. 0 and an empty value stop, and a value the script does
+            # not know is refused rather than read as 1: a wrapper exporting a false cannot sign by accident.
+            for value in ("0", ""):
+                done = run(FAKE_DRY_RUN="warned", COMMONS_ALLOW_WARNINGS=value)
+                self.assertEqual((done.returncode, done.stdout), (1, ""), f"COMMONS_ALLOW_WARNINGS={value!r}")
+                self.assertIn("error: nothing was signed.", done.stderr)
+                self.assertFalse((store / "statements").exists(), f"COMMONS_ALLOW_WARNINGS={value!r}")
+            for value in ("false", "no", "true", "2", "1 "):
+                done = run(FAKE_DRY_RUN="warned", COMMONS_ALLOW_WARNINGS=value)
+                self.assertEqual((done.returncode, done.stdout), (2, ""), f"COMMONS_ALLOW_WARNINGS={value!r}")
+                self.assertIn("error: COMMONS_ALLOW_WARNINGS must be 1, 0 or unset", done.stderr)
+                self.assertIn(f"[{value}]", done.stderr)
+                self.assertFalse((store / "statements").exists(), f"COMMONS_ALLOW_WARNINGS={value!r}")
+
             # An operator who has read it can go on. The warning is still shown, and every step is signed.
             done = run(FAKE_DRY_RUN="warned", COMMONS_ALLOW_WARNINGS="1")
             self.assertEqual(done.returncode, 0, done.stderr)
             said = done.stderr.splitlines()
             self.assertIn(WARNING, said[1])
-            self.assertEqual(said[2], "COMMONS_ALLOW_WARNINGS is set: signing in spite of them.")
-            steps = len(plan["publish_blobs"]) + len(plan["describes_drafts"]) + 1
+            self.assertEqual(said[2], "COMMONS_ALLOW_WARNINGS=1 is set: signing in spite of the warnings.")
             self.assertEqual(sum(1 for line in done.stdout.splitlines() if line.startswith("done ")), steps)
             self.assertEqual(len(list((store / "statements" / "ed25519-fake").iterdir())), steps)
 
