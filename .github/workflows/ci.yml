@@ -3,8 +3,8 @@ name: ci
 on:
   push:
     branches: [main]
+  # Exercise stacked reviews before they are retargeted to main.
   pull_request:
-    branches: [main]
 
 permissions:
   contents: read
