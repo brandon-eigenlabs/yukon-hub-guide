@@ -15,10 +15,14 @@ assert (src / "scripts/build_edition_staging.py").is_file()
 sys.path.insert(0, str(src / "tests"))
 from test_hub_check_template import step_script, strict_fail_labels
 
+commons = shutil.which("commons")
+if commons is None:
+    sys.exit("Put the pinned commons executable on PATH (see TOOL_REF in hub-check.yml).")
+
 with tempfile.TemporaryDirectory() as temp:
     root = Path(temp).resolve()
     assert not any((a / ".git").exists() for a in root.parents), (
-        "Use a checkout whose parent is outside Git"
+        "Set TMPDIR to a directory outside any Git repository"
     )
     store, staging = root / "store", root / "staging"
     store.mkdir()
@@ -76,6 +80,8 @@ with tempfile.TemporaryDirectory() as temp:
             )
         )
     )
+    # In Tier 2 this is also the worker's seq 0, used as --delegate-inception
+    # below (docs/04 §4.3). The cold recovery key is a separate controller.
     collection = json.loads(run("commons", "publish", "--draft", draft, "--json"))["statements"][0][
         "statement"
     ]
@@ -164,7 +170,7 @@ with tempfile.TemporaryDirectory() as temp:
         return view["current"], store / "blobs/sha256" / digest.split(":")[1], approval
 
     # Exercise the actual template, including the extra actor and strict label checks.
-    (root / "commons").symlink_to(Path(shutil.which("commons")).resolve())
+    (root / "commons").symlink_to(Path(commons).resolve())
     gate = step_script()
 
     def check_changes(approval):
