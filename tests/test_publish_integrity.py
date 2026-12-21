@@ -25,7 +25,7 @@ T = P.T
 # signed, the fake adds a line to the file that FAKE_THEN_EDIT names: a file changed while the script was running.
 FAKE = P.FAKE_COMMONS.replace('args = sys.argv[1:]', r'''
 args = sys.argv[1:]
-if args[0] == "verify":
+if args[0] == "verify" and (Path.cwd().parent / "prev-inventory.json").is_file():
     inventory = Path.cwd().parent / "prev-inventory.json"
     digest = "sha256:" + __import__("hashlib").sha256(inventory.read_bytes()).hexdigest()
     print(json.dumps({"resource_view": {"resource": args[1], "current": "OTHER_EDITION",
@@ -64,7 +64,7 @@ NO_BLOB_THEN = (
     "again: it signs nothing more (docs/05, When Something Goes Wrong)."
 )
 # The tools the script runs besides a SHA-256 tool and commons. It does not need cmp.
-TOOLS = ("awk", "cat", "cut", "grep", "head", "ls", "mkdir", "mv", "readlink", "rm", "rmdir")
+TOOLS = ("awk", "cat", "cut", "grep", "head", "jq", "ls", "mkdir", "mv", "readlink", "rm", "rmdir")
 
 
 def digest_of(path: Path) -> str:
@@ -450,6 +450,16 @@ class PublishIntegrityTests(unittest.TestCase):
         lines = done.stdout.splitlines()
         self.assertIn(f"done {step_names(d2)[-1]}", lines)
         self.assertNotEqual(lines[-1], first)
+
+    def test_fresh_receipts_cannot_publish_against_a_superseded_genesis(self):
+        for name, options in (("first", ()), ("refresh", ("--prev-edition", P.OTHER_EDITION))):
+            with self.subTest(name):
+                drafts = self.root / name
+                self.hub.build(drafts, *options)
+                done = self.hub.publish(drafts, FAKE_CURRENT="f" * 64)
+                self.assertEqual(done.returncode, 1, done.stderr)
+                self.assertIn("resource_view.current", done.stderr)
+                self.assertEqual(self.hub.signed(), 0)
 
     def test_the_script_stops_when_the_store_holds_no_blob_for_a_file_the_edition_lists(self) -> None:
         hub, drafts = self.hub, self.root / "drafts"

@@ -287,7 +287,7 @@ class OutDraftsTests(unittest.TestCase):
                 self.assertEqual(
                     err,
                     f"error: {odd} is not a file, so this script cannot tell whether a step of {drafts} is signed. "
-                    "Nothing was written. Pass a new --out-drafts directory, or remove it if it holds no receipt.\n",
+                    "Nothing was written. Inspect the receipts and store first. Signing a competing edition can fork the collection.\n",
                 )
                 self.assertEqual(snapshot(staging, drafts), before)
                 odd.rmdir() if odd.is_dir() else odd.unlink()
@@ -295,7 +295,7 @@ class OutDraftsTests(unittest.TestCase):
             rc, _out, err = build(staging, drafts)
             self.assertEqual(rc, 2, err)
             self.assertTrue(err.startswith(f"error: {odd} cannot be read (No such file or directory)"), err)
-            self.assertIn("pass a new --out-drafts directory", err)
+            self.assertIn("can fork the collection", err)
             odd.unlink()
             # So is a receipts directory that cannot be listed.
             before = snapshot(staging, drafts)
@@ -320,7 +320,7 @@ class OutDraftsTests(unittest.TestCase):
                         err,
                         f"error: {elsewhere / 'receipts'} is not a folder, so publish-commands.sh could keep no receipt "
                         f"there, and this script cannot tell whether a step of {elsewhere} is signed. Nothing was written. "
-                        "Pass a new --out-drafts directory, or remove it if it holds no receipt.\n",
+                        "Inspect the receipts and store first. Signing a competing edition can fork the collection.\n",
                     )
                     self.assertEqual(snapshot(staging, elsewhere), before)
                     shutil.rmtree(elsewhere)
@@ -666,6 +666,9 @@ from pathlib import Path
 
 args = sys.argv[1:]
 store = Path.cwd()
+if args[0] == "verify":
+    print(json.dumps({"resource_view": {"resource": args[1], "current": os.getenv("FAKE_CURRENT", args[1])}}))
+    sys.exit(0)
 calls = store / "fake-commons.calls"
 subject = next(args[i + 1] for i, arg in enumerate(args) if arg in ("--draft", "--content"))
 dry = "--dry-run" in args

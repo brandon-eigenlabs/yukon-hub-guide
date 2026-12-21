@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import test_contributed as C
 import test_data_schemas as D
 import test_negatives as N
 import test_scripts as T
@@ -78,3 +79,74 @@ class PublicationTerms(unittest.TestCase):
             for prev, inv in ((edition, "sha256:" + "f" * 64), ("b" * 64, digest)):
                 with self.assertRaises(T.bes.ArgumentError):
                     T.bes.verify_predecessor(self.root, collection, prev, inv)
+
+    def test_current_required_without_inventory(self):
+        collection, current = T.COLLECTION_ID, "e" * 64
+        store = self.root / "store"
+        C.hub_genesis(store)
+        report = {"resource_view": {"resource": collection, "current": current}}
+        with mock.patch.object(T.hi, "run_commons_report", return_value=report):
+            for extra in ((), ("--prev-edition", "b" * 64)):
+                rc, err = T.run_builder(self.stage, self.root / "out", "--store", str(store), *extra)
+                self.assertEqual(rc, 2, err)
+                self.assertIn("resource_view.current", err)
+                self.assertFalse((self.root / "out").exists())
+                self.assertFalse((self.stage / "inventory.json").exists())
+            self.assertTrue(self.build("good", "--store", str(store), "--prev-edition", current)["predecessor_checked"])
+
+    def test_verified_identity_amends_across_workers(self):
+        store = self.root / "store"
+        identity = "a" * 64
+        C.hub_genesis(store, [{"identity": identity}])
+        digest = "sha256:" + T.sha256_hex((self.stage / "README.md").read_bytes())
+        reports = {}
+
+        def claim(signer, amends=(), **placement):
+            body = {"content": {"digest": digest}, "x_identity_v1": {"amends": list(amends)}}
+            sid = C.write_statement(store, signer, "authored", body, **placement)
+            f = store / "statements" / signer.replace(":", "-", 1) / sid
+            st = json.loads(f.read_bytes())
+            st.update(rc="rc/2", crit=["x_identity_v1"], x_actor_v1={"identity": identity})
+            f.write_text(json.dumps(st))
+            reports[sid] = dict(statement=sid, signer=signer, kind="authored", status="valid",
+                                counted="counted", line="chained", actor=dict(identity=identity, state="eligible"))
+            return sid
+
+        first = claim(T.SIGNER)
+        second = claim(C.CONTRIBUTOR, [first])
+        old = self.root / "previous"
+        self.build("initial")
+        old.write_bytes((self.stage / "inventory.json").read_bytes())
+        args = ("--store", str(store), "--prev-edition", "d" * 64, "--prev-inventory", str(old),
+                "--licence-prose", "MIT")
+        with mock.patch.object(T.bes, "verify_predecessor"), mock.patch.object(
+            T.hi, "run_commons_report", side_effect=lambda store, sid, binary: reports[sid]
+        ):
+            plan = self.build("update", *args)
+            self.assertEqual(plan["amendments"]["README.md"], {identity: second})
+            reports[second]["actor"]["state"] = "denied"
+            rc, err = T.run_builder(self.stage, self.root / "denied", *args)
+            self.assertEqual(rc, 1, err)
+            self.assertIn("cannot amend", err)
+            reports[second]["actor"]["state"] = "eligible"
+            other = claim(T.SIGNER)
+            rc, err = T.run_builder(self.stage, self.root / "fork", *args)
+            self.assertEqual(rc, 1, err)
+            self.assertIn("concurrent identity claims", err)
+            C.write_statement(store, T.SIGNER, "retracts", {"of": other})
+            claim(T.SIGNER, seq=99)
+            plan = self.build("clean", *args)
+            self.assertEqual(plan["amendments"]["README.md"], {identity: second})
+
+    def test_raw_envelope_cannot_claim_a_controller_identity(self):
+        store = self.root / "store"
+        identity, digest = "b" * 64, "sha256:" + "e" * 64
+        C.hub_genesis(store, [{"identity": identity}])
+        sid = C.write_statement(store, C.CONTRIBUTOR, "authored", {"content": {"digest": digest}})
+        f = store / "statements" / C.CONTRIBUTOR.replace(":", "-", 1) / sid
+        st = json.loads(f.read_bytes())
+        st["x_actor_v1"] = {"identity": identity}
+        f.write_text(json.dumps(st))
+        view = T.bes.read_store(store, T.COLLECTION_ID)
+        self.assertNotIn(sid, view.actors)
+        self.assertEqual(T.bes.claims_for_hub(view, store, digest), ({C.CONTRIBUTOR}, {}))

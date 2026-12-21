@@ -2912,10 +2912,8 @@ def check_out_drafts(out_drafts: Path) -> None:
     and it skips a step whose receipt holds. These are the receipts of the drafts
     that were signed, and a build here would write over those drafts.
 
-    The script of a new build stops before signing anything only when its
-    receipts folder holds the receipt of an edition statement signed from another
-    draft: once the edition step of the earlier build is signed, and only if the
-    new script runs with the same receipts folder. If only authored or describes
+    The script also checks the authorized predecessor in the publication
+    store, including when this receipts folder is new. If only authored or describes
     steps were signed, it signs the new drafts, and what was signed from the old
     ones and the new ones do not repeat stays in the store, in no edition. Then
     the refusal says to finish that edition with its own script and the same
@@ -2938,15 +2936,16 @@ def check_out_drafts(out_drafts: Path) -> None:
             # wrote the drafts: say so now.
             raise ArgumentError(
                 f"{receipts} is not a folder, so publish-commands.sh could keep no receipt there, and this script "
-                f"cannot tell whether a step of {out_drafts} is signed. Nothing was written. Pass a new --out-drafts "
-                "directory, or remove it if it holds no receipt."
+                f"cannot tell whether a step of {out_drafts} is signed. Nothing was written. "
+                "Inspect the receipts and store first. Signing a competing edition can fork the collection."
             )
         return
 
     def unreadable(what: Path, exc: OSError) -> ArgumentError:
         return ArgumentError(
             f"{what} cannot be read ({exc.strerror or exc}), so this script cannot tell whether a step of "
-            f"{out_drafts} is signed. Nothing was written. Make it readable, or pass a new --out-drafts directory."
+            f"{out_drafts} is signed. Nothing was written. Make it readable and check the store first. "
+            "Signing a competing edition can fork the collection."
         )
 
     try:
@@ -2962,7 +2961,7 @@ def check_out_drafts(out_drafts: Path) -> None:
             if not stat.S_ISREG(entry.stat().st_mode):
                 raise ArgumentError(
                     f"{entry} is not a file, so this script cannot tell whether a step of {out_drafts} is signed. "
-                    "Nothing was written. Pass a new --out-drafts directory, or remove it if it holds no receipt."
+                    "Nothing was written. Inspect the receipts and store first. Signing a competing edition can fork the collection."
                 )
             text = entry.read_bytes().decode("utf-8", errors="replace")
         except OSError as exc:
@@ -3010,18 +3009,21 @@ class PreviousInventory:
     rows: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
-def verify_predecessor(store: Path, collection: str, edition: str, digest: str) -> None:
+def verify_predecessor(store: Path, collection: str, edition: str, digest: str | None) -> None:
     """Only the currently authorized edition may supply the incremental map."""
     try:
-        selection = hub_inventory.selection_from_report(
-            hub_inventory.run_commons_report(store, collection, os.getenv("COMMONS"))
-        )
+        report = hub_inventory.run_commons_report(store, collection, os.getenv("COMMONS"))
+        view = report.get("resource_view")
+        if not isinstance(view, dict) or view.get("resource") != collection or view.get("current") != edition:
+            raise ArgumentError(f"predecessor {edition} must match resource_view.current for {collection}. "
+                                "Check the store before rebuilding. Signing a competing edition can fork the collection.")
+        # Genesis has no inventory. A full refresh also omits the incremental map.
+        if digest is None:
+            return
+        selection = hub_inventory.selection_from_report(report)
         expected = hub_inventory.inventory_digest_of(selection)
     except hub_inventory.InventoryError as exc:
         raise ArgumentError(f"cannot verify predecessor in {store}: {exc}") from exc
-    if selection.collection != collection or selection.edition != edition:
-        raise ArgumentError(f"--prev-edition {edition} must be resource_view.current ({selection.edition}) "
-                            f"of {collection}, not its approval statement ID")
     if expected != digest:
         raise ArgumentError(f"--prev-inventory digest {digest} differs from {expected} selected by {edition}")
 
@@ -3134,6 +3136,9 @@ class StoreView:
     # this hub's keys: the signer of the collection's genesis and the keys its controllers name. A key that signs
     # an `edition` of the collection is none of them: commons reads an edition by any other key as unauthorized.
     hub_signers: set[str] = field(default_factory=set)
+    hub_identities: set[str] = field(default_factory=set)
+    verified_actors: dict[str, str | None] = field(default_factory=dict)
+    placed: dict[str, set[str]] = field(default_factory=dict)
     genesis_held: bool = False
 
 
@@ -3194,8 +3199,14 @@ def read_store(store_dir: Path, collection: str) -> StoreView:
                 digest = content.get("digest") if isinstance(content, dict) else None
                 if isinstance(digest, str) and DIGEST_RE.match(digest):
                     actor = st.get("x_actor_v1")
-                    if isinstance(actor, dict) and isinstance(actor.get("identity"), str):
-                        view.actors[sp.name] = actor["identity"]
+                    if st.get("rc") == "rc/2":
+                        # An invalid rc/2 act must never fall back to a raw key claim.
+                        crit = st.get("crit")
+                        identity = actor.get("identity") if isinstance(actor, dict) else None
+                        view.actors[sp.name] = (
+                            identity if isinstance(identity, str) and isinstance(crit, list)
+                            and "x_identity_v1" in crit else ""
+                        )
                     view.claims.setdefault(digest, {}).setdefault(signer, []).append(
                         (seq if placeable else -1, sp.name, body)
                     )
@@ -3206,6 +3217,8 @@ def read_store(store_dir: Path, collection: str) -> StoreView:
                 view.hub_signers.add(signer)
                 # A controller is a signer ID, or an object that names one under "key" (an identity is no signer).
                 for key in body.get("controllers") if isinstance(body.get("controllers"), list) else []:
+                    if isinstance(key, dict) and isinstance(key.get("identity"), str):
+                        view.hub_identities.add(key["identity"])
                     key = key.get("key") if isinstance(key, dict) else key
                     if isinstance(key, str):
                         view.hub_signers.add(key)
@@ -3230,6 +3243,57 @@ def placed_lines(log: dict[str, tuple[int, str | None, tuple[str, ...], str]]) -
         if chains:
             placed.add(sid)
     return placed
+
+
+def hub_actor(view: StoreView, store: Path, signer: str, sid: str) -> str | None:
+    """Only a counted act with a verified grant can speak for an identity controller."""
+    identity = view.actors.get(sid)
+    if not identity or identity not in view.hub_identities or not HEX64_RE.fullmatch(sid):
+        return None
+    if sid not in view.verified_actors:
+        try:
+            report = hub_inventory.run_commons_report(store, sid, os.getenv("COMMONS"))
+        except hub_inventory.InventoryError:
+            # An unverified actor cannot clear the foreign-claim guard.
+            return None
+        actor = report.get("actor")
+        eligible = (
+            report.get("statement") == sid and report.get("signer") == signer
+            and report.get("kind") == "authored" and report.get("status") == "valid"
+            and report.get("line") == "chained" and report.get("counted") == "counted"
+            and isinstance(actor, dict) and actor.get("state") == "eligible"
+            and actor.get("identity") == identity
+        )
+        view.verified_actors[sid] = identity if eligible else None
+    return view.verified_actors[sid]
+
+
+def claims_for_hub(
+    view: StoreView, store: Path, digest: str
+) -> tuple[set[str], dict[str, set[str]]]:
+    """Return other signers and live amendment tips per controller identity for one blob."""
+    others: set[str] = set()
+    claims: dict[str, set[str]] = defaultdict(set)
+    replaced: dict[str, set[str]] = defaultdict(set)
+    for signer, entries in view.claims.get(digest, {}).items():
+        for _, sid, body in entries:
+            if sid not in view.actors:
+                if signer not in view.hub_signers:
+                    others.add(signer)
+                continue
+            if signer not in view.placed:
+                view.placed[signer] = placed_lines(view.logs[signer])
+            if sid not in view.placed[signer] or sid in view.retracted.get(signer, ()):
+                continue
+            identity = hub_actor(view, store, signer, sid)
+            if identity is None:
+                others.add(signer)
+                continue
+            claims[identity].add(sid)
+            marker = body.get("x_identity_v1")
+            if isinstance(marker, dict) and isinstance(marker.get("amends"), list):
+                replaced[identity].update(t for t in marker["amends"] if isinstance(t, str))
+    return others, {identity: ids - replaced[identity] for identity, ids in claims.items()}
 
 
 def line_history(log: dict[str, tuple[int, str | None, tuple[str, ...], str]], sid: str) -> set[str]:
@@ -3281,7 +3345,7 @@ def take_contribution(
             "contributor's. Write the page in the hub's words instead (docs/05, What Was Sent to the Hub)."
         )
     ((signer, statements),) = signers.items()
-    if signer in view.hub_signers:
+    if signer in view.hub_signers or any(hub_actor(view, store_dir, signer, sid) for _, sid, _ in statements):
         return None, (
             f"{head}: the only `authored` statement for its bytes is this hub's own ({signer}), so it is no "
             "contribution. Build it without --contributed."
@@ -3371,15 +3435,12 @@ def stopped(out_drafts: Path) -> int:
 
 
 # Embedded in the generated publisher so it remains usable outside this checkout.
+# The approved edition, including genesis, is the authority even with fresh receipts.
 CHECK_CURRENT = """
-import json, sys
-collection, predecessor, digest = sys.argv[1:]
-view = json.load(sys.stdin)["resource_view"]
-if view["resource"] != collection or view["current"] != predecessor:
-    sys.exit("error: publication store no longer selects predecessor " + predecessor)
-selected = [r["member"] for r in view["membership"]["members"] if r.get("member_role") == "inventory"]
-if selected != [digest]:
-    sys.exit(f"error: --prev-inventory {digest} differs from authorized inventory {selected}")
+length == 1 and (.[0].resource_view |
+  .resource == $collection and .current == $previous and
+  ($digest == "" or
+    ([.membership.members[] | select(.member_role == "inventory") | .member] == [$digest])))
 """
 
 
@@ -3782,14 +3843,18 @@ def generate_publish_script(
         "",
     ]
 
-    if plan.get("previous_inventory"):
-        # Check the publication store even after an online build. A completed replay has already advanced it.
-        lines.extend([
-            'if ! step_done "$EDITION_STEP"; then',
-            f'  "$COMMONS" verify {plan["collection"]} --json | python3 -c {shlex.quote(CHECK_CURRENT)} '
-            f'{plan["collection"]} {plan["prev_edition"]} {plan["previous_inventory"]} || exit 1',
-            'fi',
-        ])
+    # A completed replay already advanced the collection. A new folder has no such receipt.
+    lines.extend([
+        'if ! step_done "$EDITION_STEP"; then',
+        '  command -v jq >/dev/null || { echo "error: jq is required to verify the predecessor" >&2; exit 1; }',
+        f'  if ! "$COMMONS" verify {plan["collection"]} --json | jq -se '
+        f'--arg collection {plan["collection"]} --arg previous {plan["prev_edition"]} '
+        f'--arg digest {shlex.quote(plan["previous_inventory"] or "")} {shlex.quote(CHECK_CURRENT)} >/dev/null; then',
+        '    echo "error: cannot verify the current predecessor and inventory in the publication store. Check resource_view.current before signing. A competing edition can fork the collection." >&2',
+        '    exit 1',
+        '  fi',
+        'fi',
+    ])
     for name, item in authored:
         if item["path"] not in plan.get("amendments", {}):
             continue
@@ -4033,9 +4098,7 @@ def main(argv: list[str] | None = None) -> int:
             prev_map, prev_roles, prev_inv_digest = previous.contents, previous.roles, previous.digest
             prev_contributed = previous.contributed
             prev_rows = previous.rows
-            if args.store is not None:
-                verify_predecessor(args.store, args.collection, prev_edition, previous.digest)
-            else:
+            if args.store is None:
                 print("note: predecessor inventory unchecked offline. The publisher verifies it before signing.", file=sys.stderr)
             if previous.tag == args.tag:
                 print(
@@ -4045,6 +4108,8 @@ def main(argv: list[str] | None = None) -> int:
                     "directory, files that changed since the last edition are taken for unchanged and are not published.",
                     file=sys.stderr,
                 )
+        if args.store is not None:
+            verify_predecessor(args.store, args.collection, prev_edition, prev_inv_digest)
     except ArgumentError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -4194,7 +4259,7 @@ def main(argv: list[str] | None = None) -> int:
                 elif taken is not None:
                     contributed[path] = taken
             elif prev_map.get(path) != digest:
-                others = sorted(set(view.claims.get(digest, {})) - view.hub_signers)
+                others = sorted(claims_for_hub(view, args.store, digest)[0])
                 if others:
                     errors.append(
                         f"{path}: its bytes ({digest}) carry an `authored` statement by {', '.join(others)}, and this "
@@ -4305,26 +4370,16 @@ def main(argv: list[str] | None = None) -> int:
         # Older inventories omit some disclosures. Refresh once instead of assuming the missing terms.
         amendments[path] = {}
         if view is not None:
-            claims = view.claims.get(rec["content"], {})
-            others = set(claims) - view.hub_signers
+            others, tips = claims_for_hub(view, args.store, rec["content"])
             if others:
-                print(f"validation error: {path}: cannot amend bytes another signer claims", file=sys.stderr)
+                print(f"validation error: {path}: cannot amend bytes another signer claims or whose actor "
+                      "Commons cannot verify", file=sys.stderr)
                 return stopped(args.out_drafts)
-            # Identity amendments form an explicit DAG. Never choose between concurrent
-            # claims by timestamp, directory order or the signer’s sequence number.
-            for entries in claims.values():
-                replaced = set()
-                for _, sid, body in entries:
-                    marker = body.get("x_identity_v1")
-                    if sid in view.actors and isinstance(marker, dict) and isinstance(marker.get("amends"), list):
-                        replaced.update(target for target in marker["amends"] if isinstance(target, str))
-                for _, sid, _ in entries:
-                    identity = view.actors.get(sid)
-                    if identity and sid not in replaced:
-                        if identity in amendments[path]:
-                            print(f"validation error: {path}: reconcile concurrent identity claims first", file=sys.stderr)
-                            return stopped(args.out_drafts)
-                        amendments[path][identity] = sid
+            for identity, live in tips.items():
+                if len(live) != 1:
+                    print(f"validation error: {path}: reconcile concurrent identity claims first", file=sys.stderr)
+                    return stopped(args.out_drafts)
+                amendments[path][identity] = next(iter(live))
 
     # Generate inventory.json (lists every reading file except inventory.json itself)
     inventory_obj: dict[str, Any] = {
@@ -4358,7 +4413,7 @@ def main(argv: list[str] | None = None) -> int:
                 ("data/semantic-graph.jsonld", graph_digest, prev_map.get("data/semantic-graph.jsonld")),
                 ("inventory.json", inventory_digest, prev_inv_digest),
             )
-            if digest != before and (others := sorted(set(view.claims.get(digest, {})) - view.hub_signers))
+            if digest != before and (others := sorted(claims_for_hub(view, args.store, digest)[0]))
         ]
         if claimed:
             for err in claimed:
@@ -4481,7 +4536,7 @@ def main(argv: list[str] | None = None) -> int:
         "skipped_unchanged": skipped_unchanged,
         "amendments": amendments,
         "previous_inventory": prev_inv_digest,
-        "predecessor_checked": prev_inv_digest is not None and args.store is not None,
+        "predecessor_checked": args.store is not None,
         "contributed": taken_as_signed,
         "describes_drafts": emitted_describes,
         "reannotated": [{"path": path, "because": reannotated[path]} for path in sorted(reannotated)],
