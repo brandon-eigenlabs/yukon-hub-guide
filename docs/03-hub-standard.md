@@ -452,7 +452,7 @@ signed bytes = 521 + digits(seq) + Σ over content members of (96 + len(role))
 `seq` is the signing key's sequence number for the edition statement (four digits once the key has signed 1,000 statements). From about 10,000 bytes on, add one byte: the signed string spells out the statement's length, which then has five digits. A member named by statement or by resource costs 91 or 90 bytes plus its role instead of 96. That allows 585 files if every one has a 15-character role (`submission-note`, `negative-result`), and 617 with the mix of roles the largest Yukon hub uses. That hub's current edition has 599 members and is about 63,600 bytes, some 1,900 under the limit.
 
 - `build_edition_staging.py` estimates the size, writes it to `publish-plan.json`, and refuses to generate an edition that cannot fit.
-- `commons publish --draft edition.json --dry-run --json` prints the exact `signed_bytes` and `signed_bytes_limit`. The generated publish script runs it before signing anything. On a statement that is too large, `commons` refuses with `size_bytes`, `limit_bytes` and `excess_bytes`. The same dry run checks the predecessor as well; see [§5.3](#53-the-edition-dry-run-and-predecessor-check).
+- `commons publish --draft edition.json --dry-run --json` reports `signed_bytes` and `signed_bytes_limit` on `statements[0]` in the pinned build. The generated publish script runs it before signing anything. On a statement that is too large, `commons` refuses with `size_bytes`, `limit_bytes` and `excess_bytes`. For predecessor warnings, see [§5.3](#53-the-edition-dry-run-and-predecessor-check).
 - Both checks keep 16 bytes clear of the limit. They run before the edition statement has its real sequence number, which comes after every other statement of the edition and may have one more digit.
 - A member's role is counted in every edition. Shorter roles buy room, but changing a role changes how readers find files, so do not rename roles to save bytes.
 
@@ -460,9 +460,9 @@ When a library approaches the limit, the options are a design decision for the h
 
 ### 5.3 The edition dry run and predecessor check
 
-`commons publish --draft edition.json --dry-run --json` is the predecessor check as well as the size check, and that is the more valuable of its two jobs.
+**Before signing an update, compare the draft's predecessor with `resource_view.current` from `commons show <collection> --json` in the up-to-date store.** A superseded authorized edition or the collection ID can pass the dry run without a warning. Signing a competing successor can leave the collection in `FORK`.
 
-`commons` accepts a draft whose `predecessors` does not name the resource's current edition. It returns exit 0, signs nothing in a dry run, and puts the reason in `warnings`:
+When the predecessor is an approval ID, the pinned `commons` does warn. The dry run exits 0 and includes this message in `warnings`:
 
 ```
 predecessor <id> is not an authorized edition of <collection> in this store (not held): this
@@ -472,10 +472,17 @@ edition is <id>
 
 If you sign with an approval ID as predecessor, `commons fsck` can pass and a collection pin can still render the previous edition. On the pinned build, `commons verify <new-approval-id> --json` exits 3 with `pinned_edition.state` set to `orphan`. Rendering that approval fails. Check the new approval directly and compare its selected inventory with the build before pushing. Preserve every signed statement if the check fails (§7) ([`#44`](https://github.com/brandon-eigenlabs/yukon-hub-guide/issues/44)).
 
-- The generated publish script stops on a non-empty `warnings` array in the dry run's receipt, before anything is signed, with exit status `1`. When the dry run warns, leaving `COMMONS_ALLOW_WARNINGS` unset, empty or set to `0` gives that same stop. Only `1` continues. Any other value exits `2`.
+- The generated publish script stops on a non-empty `warnings` array in the dry run's receipt, before signing any further steps, with exit status `1`. When the dry run warns, leaving `COMMONS_ALLOW_WARNINGS` unset, empty or set to `0` gives that same stop. Only `1` continues. Any other value exits `2`.
 - A warning on a step that is already signed is reported and the run goes on: a signed statement cannot be unsigned without forking the key's log ([`#336`](https://github.com/research-common/research-commons/issues/336)).
 - Read the predecessor from `commons show <collection> --json` -> `resource_view.current`, nested under `resource_view`. It is **not** the approval statement ID shown beside it, in the `Approval Statement ID` column of a hub README or on a tag's `Approval` line: those are a different identifier for the same body.
-- After any signing run, read the receipts rather than the script's output alone: `python3 -c "import json,glob; [print(f, w) for f in glob.glob('receipts/*.json') for w in json.load(open(f)).get('warnings',[])]"`.
+- If a run stopped after signing any steps, preserve the drafts and receipts. Resume with the same script once you understand the warning.
+
+After signing, check the receipts for warnings. Run this from the store with the same `RECEIPTS` override used for signing, or change the default path to this edition's drafts directory.
+
+```bash
+receipts="${RECEIPTS:-../work/drafts-001/receipts}"
+jq -c '.warnings[]? | [input_filename, .]' "$receipts"/*.json
+```
 
 ---
 
