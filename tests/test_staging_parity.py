@@ -30,6 +30,37 @@ class StagingParity(unittest.TestCase):
         T.write_text(self.staging / "README.md", "[Data](data/) [Inventory](inventory.json)")
         self.assertEqual(T.run_builder(self.staging, self.out), (0, ""))
 
+    def test_reference_links_and_html_use_the_final_tree(self):
+        T.write_text(self.staging / ".hidden.md", "omitted")
+        for link in ('[see][ref]\n\n[ref]: .hidden.md "title"', '[ref]:\n  <%2Ehidden.md>',
+                     '<A HREF=".hidden.md">note</A>', "<img src='.hidden.md'>"):
+            with self.subTest(link=link):
+                T.write_text(self.staging / "README.md", link)
+                self.refused("broken relative link")
+        T.write_text(self.staging / "README.md", '<a href="../parent">bad</a>')
+        self.refused("escapes staging root")
+        T.write_text(self.staging / "README.md",
+                     '[index][i]\n\n[i]: <inventory.json> "index"\n<a href="data/">Data</a>')
+        self.assertEqual(T.run_builder(self.staging, self.out), (0, ""))
+
+    def test_example_links_and_commented_headers_are_not_content(self):
+        T.write_text(self.staging / "README.md", """<!--
+---
+licence: MIT
+---
+[example](nope.md)
+-->
+~~~~markdown
+~~~
+[ref]: nope.md
+~~~~
+
+`<a href="nope.md">example</a>`
+
+    [example](nope.md)
+""")
+        self.assertEqual(T.run_builder(self.staging, self.out), (0, ""))
+
     def test_generated_directory_collides(self):
         T.write_text(self.staging / "Data/guide.md", "# Guide")
         self.refused("Data, data")

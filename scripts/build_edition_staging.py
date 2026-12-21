@@ -45,6 +45,7 @@ import unicodedata
 import urllib.parse
 from collections import defaultdict
 from dataclasses import dataclass, field
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
@@ -1116,7 +1117,7 @@ def _misplaced_frontmatter(lines: list[str]) -> str | None:
     # examples in code fences and rules following a paragraph break alone.
     prefix = not fence(lines[first])
     if prefix:
-        if lines[first].lstrip().startswith(("```", "~~~")):
+        if lines[first].lstrip().startswith(("```", "~~~", "<!--")):
             return None
         first += 1
         if first >= len(lines) or not fence(lines[first]):
@@ -1950,28 +1951,71 @@ def check_ijson_bounds(value: Any, loc: str, errors: list[str]) -> None:
             check_ijson_bounds(v, f"{loc}.{k}", errors)
 
 
-def strip_fenced_code(md_text: str) -> str:
-    out: list[str] = []
-    in_fence = False
-    for line in md_text.splitlines():
-        if line.strip().startswith("```"):
-            in_fence = not in_fence
+def visible_markdown(text: str) -> str:
+    """Skip examples and comments before collecting destinations from a page."""
+    lines = []
+    fence = ""
+    comment = False
+    for line in text.splitlines():
+        if fence:
+            marker = line.strip()
+            if marker.startswith(fence) and not marker.strip(fence[0]) and not line.startswith(("    ", "\t")):
+                fence = ""
             continue
-        if not in_fence:
-            out.append(line)
-    return "\n".join(out)
+        if not comment:
+            opening = re.match(r" {0,3}(`{3,}|~{3,})", line)
+            if opening:
+                fence = opening[1]
+                continue
+            if line.startswith(("    ", "\t")):
+                continue
+        visible = ""
+        while line:
+            if comment:
+                _, end, line = line.partition("-->")
+                comment = not end
+            else:
+                before, start, line = line.partition("<!--")
+                visible += before
+                comment = bool(start)
+        lines.append(visible)
+    return re.sub(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)", "", "\n".join(lines), flags=re.S)
+
+
+class HTMLTargets(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.targets: list[str] = []
+
+    def handle_starttag(self, tag, attrs):
+        key = {"a": "href", "img": "src"}.get(tag)
+        if key:
+            self.targets.extend(value.strip() for name, value in attrs if name == key and value)
+
+
+def markdown_targets(text: str) -> list[str]:
+    clean = visible_markdown(text)
+    html = HTMLTargets()
+    html.feed(clean)
+    html.close()
+    targets = html.targets
+    for match in MD_LINK_RE.finditer(clean):
+        target = match[1].strip()
+        if target:
+            targets.append(target[1:].partition(">")[0] if target.startswith("<") else target.split()[0])
+    # A reference definition can put its destination on the following line.
+    for match in re.finditer(r"^ {0,3}\[[^\]\n]+\]:[ \t]*(?:\n {0,3})?(?:<([^>\n]+)>|(\S+))", clean, re.M):
+        targets.append(match[1] or match[2])
+    return targets
 
 
 def validate_markdown_links(targets: set[str], rel_path: str, text: str, errors: list[str]) -> None:
     """Resolve against the edition tree, including generated files and their parent directories."""
     parent = Path(rel_path).parent
-    clean = strip_fenced_code(text)
-    for match in MD_LINK_RE.finditer(clean):
-        raw_target = match.group(1).strip()
-        if not raw_target or raw_target.startswith(("#", "http://", "https://", "mailto:")):
+    for raw_target in markdown_targets(text):
+        if not raw_target or raw_target.lower().startswith(("#", "http://", "https://", "mailto:")):
             continue
-        # Strip optional title (`path "title"`), anchor, and query
-        target_path = raw_target.split()[0].split("#", 1)[0].split("?", 1)[0]
+        target_path = raw_target.split("#", 1)[0].split("?", 1)[0]
         if not target_path:
             continue
         target = Path(os.path.normpath(parent / urllib.parse.unquote(target_path)))
