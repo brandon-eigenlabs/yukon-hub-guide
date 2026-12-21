@@ -167,6 +167,7 @@ How the builder reads these ([`docs/03-hub-standard.md` §4 and §4.1](https://g
    Commit `$W/wiki-out` to the orphan `wiki` branch through a worktree (`git worktree add --orphan -b wiki ../wiki` the first time).
 6. **Commit, push in two pushes, tag:**
    ```bash
+   git cat-file -e HEAD:.github/workflows/hub-check.yml &&
    git add README.md && git commit -m "docs: point README to edition 001" &&
    hub_gate HEAD~1 &&
    git add blobs/ statements/ && git commit -m "data: publish edition 001" &&

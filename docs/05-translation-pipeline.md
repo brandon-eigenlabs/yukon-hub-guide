@@ -354,31 +354,30 @@ The hub's check judges **a push as one change**. A push that carries data files 
 
 Commit the README first, then the data, so that the data commit is the branch head and the tag on it shows a README that describes the same edition. Check each commit with `hub_gate`, the hub's CI gate run by hand; define it first, as in [`03-hub-standard.md` §3](03-hub-standard.md#3-control-plane--hub-policyjson-defaults):
 
-```bash
-# 1. Control-plane commit: README.md with the new edition's IDs and counts (and its Cite this hub copy, if any).
-git add README.md
-git commit -m "docs: point README to edition 001"
-hub_gate HEAD~1                     # exit 0; README.md is `not applied`, labelled
-                                    # `control-plane change: needs maintainer review`
+Confirm that the workflow is already committed. For later editions it must also be on the remote store branch. Keep the ``&&`` chain intact and stop if any command fails. The first check should report a control-plane change for the README. The second should admit the data with zero refusals.
 
-# 2. Data commit: blobs and statements only.
-git add blobs/ statements/
-git commit -m "data: publish edition 001 of <challenge-slug>-commons-hub"
-hub_gate HEAD~1                     # exit 0; the counts show every object `admitted` and `refused: 0`
+```bash
+git cat-file -e HEAD:.github/workflows/hub-check.yml &&
+git add README.md &&
+git commit -m "docs: point README to edition 001" &&
+hub_gate HEAD~1 &&
+git add blobs/ statements/ &&
+git commit -m "data: publish edition 001 of <challenge-slug>-commons-hub" &&
+hub_gate HEAD~1 &&
 STORE_DATA_COMMIT=$(git rev-parse HEAD)
 ```
 
 For edition 001 the repository does not exist yet, and the first push creates the branch, which the check audits as a whole:
 
 ```bash
-gh repo create <owner>/<challenge-slug>-commons-hub --public --source . --remote origin --push
-gh repo edit <owner>/<challenge-slug>-commons-hub --add-topic research-commons-hub --add-topic yukon
+gh repo create "<owner>/<challenge-slug>-commons-hub" --public --source . --remote origin --push &&
+gh repo edit "<owner>/<challenge-slug>-commons-hub" --add-topic research-commons-hub --add-topic yukon
 ```
 
 Then block force-pushes and deletion on the store branch and create the `finding` label ([`03-hub-standard.md` §3](03-hub-standard.md#3-control-plane--hub-policyjson-defaults)). For every later edition, push the two commits one at a time and wait for each check:
 
 ```bash
-wait_for_check() {      # wait_for_check <commit>: follow the hub-check run for that commit
+wait_for_check() {
   local id="" tries=0
   while [ -z "$id" ]; do
     if [ "$tries" -ge 60 ]; then
@@ -392,13 +391,14 @@ wait_for_check() {      # wait_for_check <commit>: follow the hub-check run for 
   gh run watch "$id" --exit-status
 }
 
-git push origin HEAD~1:refs/heads/next &&       # the README commit alone
+git cat-file -e HEAD~1:.github/workflows/hub-check.yml &&
+git push origin HEAD~1:refs/heads/next &&
 wait_for_check "$(git rev-parse HEAD~1)" &&
-git push origin HEAD:refs/heads/next &&         # the data commit
+git push origin HEAD:refs/heads/next &&
 wait_for_check "$(git rev-parse HEAD)"
 ```
 
-The `&&` between the lines stops the data push when the README commit's check fails, even when the four lines run as one block. Do not rely on `set -e` for that: some agent harnesses run a command block as `eval '<block>' && …`, and zsh does not stop on a failed command there. `wait_for_check` gives up after five minutes without a run, which is what happens when the store branch has no `hub-check` workflow: add `.github/workflows/hub-check.yml` from [`templates/hub-control-plane/`](../templates/hub-control-plane/) first.
+The `&&` between the lines stops the data push when the README commit's check fails, even when the commands run as one block. Do not rely on `set -e` for that: some agent harnesses run a command block as `eval '<block>' && …`, and zsh does not stop on a failed command there. `wait_for_check` gives up after five minutes without a run, which is what happens when the store branch has no `hub-check` workflow: add `.github/workflows/hub-check.yml` from [`templates/hub-control-plane/`](../templates/hub-control-plane/) first.
 
 Between the two pushes the README names an edition the branch does not hold yet. That lasts as long as one CI run or, when the README check fails, until a fixed README passes and the data commit follows. The other order leaves the README at every `edition-NNN` tag describing the previous edition for good.
 
