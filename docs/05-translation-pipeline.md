@@ -37,7 +37,7 @@ Written for `commons` at `9acf9885ec22147fa160745b83bc6400daf23ac4` (`next`). Wh
    ```
    `key new` warns when the path is inside a Git checkout or a store, but it still writes the key there. A bare key has no recovery: if the file is lost, the hub can never publish under that signer again, so the owner needs a backup of it somewhere other than this machine.
 6. **The owner's decision on licence.** Which licence applies to the hub's prose and to its data, and whether redistribution is permitted, are the rights holder's decisions. Ask before edition 001 and record the answer in `COMMONS.md`. Until you have it, pass `--licence-prose NOASSERTION --licence-data NOASSERTION --redistribution restricted` in Step 4. A licence can be added later by signing a new `authored` statement for the same file with the same key. A statement that grants one stays in the signed log for good.
-7. **`jq`**, which commands in Steps 3 to 5 and `hub_gate`, the hub's check run by hand ([`03-hub-standard.md` §3](03-hub-standard.md#3-control-plane--hub-policyjson-defaults)), need: without it, those commands stop.
+7. **`jq`**, which the generated publisher uses to read JSON receipts and which commands in Steps 3 to 5 and `hub_gate`, the hub's check run by hand ([`03-hub-standard.md` §3](03-hub-standard.md#3-control-plane--hub-policyjson-defaults)), need: without it, those commands stop.
 
 ---
 
