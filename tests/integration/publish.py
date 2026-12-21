@@ -146,7 +146,9 @@ with tempfile.TemporaryDirectory() as temp:
         return out
 
     def publish(out):
-        run("bash", out / "publish-commands.sh")
+        output = run("bash", out / "publish-commands.sh")
+        size = load(out / "receipts/preflight-edition.json")["statements"][0]
+        assert f"{size['signed_bytes']} of {size['signed_bytes_limit']} signed bytes" in output, output
         snapshot = set(store.glob("statements/*/*"))
         run("bash", out / "publish-commands.sh")
         assert snapshot == set(store.glob("statements/*/*"))
