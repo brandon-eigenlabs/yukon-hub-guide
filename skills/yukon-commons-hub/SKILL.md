@@ -135,6 +135,8 @@ How the builder reads these ([`docs/03-hub-standard.md` §4 and §4.1](https://g
 3. **Initialize store & `genesis` (Edition 001):**
    Copy `templates/hub-control-plane/` into a fresh `git init -b next` repo, commit baseline control-plane files, and publish `genesis.json` (Tier 1 or Tier 2).
 4. **Compile drafts & sign:**
+   Check each dataset's internal `licence` against its planned disclosure. When prose uses `NOASSERTION`, pass `--allow-page-licences` only after the owner confirms any page overrides. Set `--shelf-life-days` to the capture cadence for frontier, lineage and priorities data (default 7). Review `amendments` even when file bytes are unchanged.
+
    ```bash
    python3 "$G/scripts/build_edition_staging.py" \
      --staging-dir "$W/staging" \

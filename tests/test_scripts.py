@@ -56,7 +56,7 @@ id: contract-and-thresholds
 title: "Contract and Thresholds"
 role: overview
 status: verified
-licence: CC-BY-4.0
+licence: NOASSERTION
 ---
 
 # Contract and Thresholds
@@ -71,7 +71,7 @@ id: Demo2026
 title: "Demo Paper 2026"
 role: paper-note
 status: verified
-licence: CC-BY-4.0
+licence: NOASSERTION
 ---
 
 # Demo Paper 2026
@@ -86,7 +86,7 @@ id: example-concept
 title: "Example Concept"
 role: concept
 status: verified
-licence: CC-BY-4.0
+licence: NOASSERTION
 cites: [Demo2026]
 submissions: [12345678-0000-0000-0000-000000000000]
 relations:
@@ -110,7 +110,7 @@ Links to [Contract](../overview/00-contract-and-thresholds.md) and [Paper](../pa
                 "evaluator_commit": "b" * 40,
                 "mode": "pareto",
                 "captured_at": "2026-12-15T00:00:00Z",
-                "licence": "CC0-1.0",
+                "licence": "NOASSERTION",
                 "tracks": [{"name": "dim-64", "benchmark_id": "00000000-0000-0000-0000-000000000002"}],
                 "accepted_submissions": [
                     {
@@ -138,7 +138,7 @@ def bibliography(*keys: str) -> dict[str, Any]:
         "transfer_status": "foundational", "concepts": ["example-concept"], "relevance": "Bounds the demo.", "limitations": "None known.",
     }
     return {
-        "schema": "yukon-commons-bibliography/1", "challenge": "eigenlabs/demo", "as_of": "2026-12-15", "licence": "CC0-1.0",
+        "schema": "yukon-commons-bibliography/1", "challenge": "eigenlabs/demo", "as_of": "2026-12-15", "licence": "NOASSERTION",
         "rights_notice": "Metadata only; each paper stays under its authors' terms.",
         "entries": [{"id": key, "title": f"Paper {key}", "identifiers": {"url": f"https://example.org/papers/{key}"}, **entry} for key in keys],
     }
@@ -153,7 +153,7 @@ def lineage(*uids: str) -> dict[str, Any]:
     }
     return {
         "schema": "yukon-commons-submissions/1", "challenge": "eigenlabs/demo", "captured_at": "2026-12-15T00:00:00Z",
-        "licence": "CC0-1.0", "rights_notice": "Facts extracted from public Yukon records.",
+        "licence": "NOASSERTION", "rights_notice": "Facts extracted from public Yukon records.",
         "nodes": [{"id": uid, "short_id": uid[:8], **node} for uid in uids],
     }
 
@@ -734,8 +734,10 @@ class YukonHubScriptsTests(unittest.TestCase):
             # Licence and redistribution are the hub owner's decision, passed in.
             s3 = root / "s3"
             populate_minimal_staging(s3)
+            page = s3 / "overview/00-contract-and-thresholds.md"
+            page.write_text(page.read_text().replace("licence: NOASSERTION", "licence: CC-BY-4.0"))
             self.assertEqual(
-                bes.main(["--staging-dir", str(s3), *base, "--licence-prose", "NOASSERTION", "--licence-data", "NOASSERTION",
+                bes.main(["--allow-page-licences", "--staging-dir", str(s3), *base, "--licence-prose", "NOASSERTION", "--licence-data", "NOASSERTION",
                           "--redistribution", "restricted", "--out-drafts", str(root / "d3")]), 0
             )
             plan = json.loads((root / "d3" / "publish-plan.json").read_text(encoding="utf-8"))
@@ -1691,7 +1693,7 @@ class SchemaTests(unittest.TestCase):
             "schema": "yukon-commons-submissions/1",
             "challenge": "eigenlabs/demo",
             "captured_at": "2026-12-15T00:00:00Z",
-            "licence": "CC0-1.0",
+            "licence": "NOASSERTION",
             "rights_notice": "Facts extracted from public Yukon records.",
             "nodes": [
                 {

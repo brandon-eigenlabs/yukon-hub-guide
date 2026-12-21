@@ -244,6 +244,9 @@ class ContributedFileTests(unittest.TestCase):
         sid = merged_contribution(self.root / "retracted", self.data)
         write_statement(self.root / "retracted", CONTRIBUTOR, "retracts", {"of": sid})
         self.assertIn("retracted their `authored` statement", refused_by("retracted"))
+        sid = merged_contribution(self.root / "uncertain", self.data)
+        write_statement(self.root / "uncertain", CONTRIBUTOR, "retracts", {"of": sid}, seq=99)
+        self.assertIn("detached `retracts`", refused_by("uncertain"))
 
         # Their log as commons reads it: each branch of a fork has a current statement, and branches that give
         # the file different terms make them `contested`; a statement that does not chain counts for nothing; a
@@ -405,7 +408,7 @@ class ContributedFileTests(unittest.TestCase):
         plan = self.plan("rewritten")
         self.assertEqual(plan["contributed"], [])
         page = next(item for item in plan["publish_blobs"] if item["path"] == PAGE)
-        self.assertEqual((page["licence"], page["supersedes"]), ("CC-BY-4.0", self.digest))
+        self.assertEqual((page["licence"], page["supersedes"]), ("NOASSERTION", self.digest))
         self.assertNotIn("author", page)
 
     def test_the_hub_signs_its_own_bytes_again_and_never_anyone_elses(self) -> None:

@@ -518,7 +518,7 @@ class BuilderTests(unittest.TestCase):
             # A problem in a row names the row's path, since the inventory was never written.
             T.write_text(staging / "concepts" / "terms.md", "---\nid: terms\nlicence: X\n---\n# Terms\n")
             T.write_text(staging / "concepts" / "an example.md", "---\nid: spaced\n---\n# Spaced\n")
-            rc, _out, err = N.build(staging, root / "drafts")
+            rc, _out, err = N.build(staging, root / "drafts", "--allow-page-licences")
             self.assertEqual(rc, 1)
             self.assertEqual(len(stopped_on(err)), 2, err)
             self.assertRegex(
@@ -541,7 +541,7 @@ class BuilderTests(unittest.TestCase):
             staging = staged(root, {})
             for n, name in enumerate(licensed + odd):
                 T.write_text(staging / name, f"---\nid: page-{n}\n" + ("licence: X\n" if name in licensed else "") + "---\n# Page\n")
-            rc, _out, err = N.build(staging, root / "drafts")
+            rc, _out, err = N.build(staging, root / "drafts", "--allow-page-licences")
             lines = stopped_on(err)
             self.assertEqual((rc, len(lines)), (1, 5), err)
             # Each line names its file whole, so no two files print the same words.

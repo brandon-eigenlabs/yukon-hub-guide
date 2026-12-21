@@ -121,6 +121,9 @@
             "type": "string",
             "minLength": 1
           },
+          "redistribution": { "enum": ["restricted", "permitted"] },
+          "attribution_digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+          "shelf_life_days": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
           "supersedes": {
             "type": "string",
             "pattern": "^sha256:[0-9a-f]{64}$",

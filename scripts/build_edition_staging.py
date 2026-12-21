@@ -3005,6 +3005,7 @@ class PreviousInventory:
     # path to the row of a file its contributor signed (a row with "author"): its content, author, type,
     # media type and licence. The next edition finds the file by its content and checks it against the store.
     contributed: dict[str, dict[str, str]] = field(default_factory=dict)
+    rows: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 def verify_predecessor(store: Path, collection: str, edition: str, digest: str | None) -> None:
@@ -3110,7 +3111,8 @@ def read_previous_inventory(path: Path, collection: str) -> PreviousInventory:
                 )
             contributed[row_path] = {"content": row["content"], **taken}
     tag = obj.get("tag")
-    return PreviousInventory(sha256_bytes(raw), tag if isinstance(tag, str) else None, contents, roles, contributed)
+    return PreviousInventory(sha256_bytes(raw), tag if isinstance(tag, str) else None, contents, roles, contributed,
+                             {row["path"]: row for row in files})
 
 
 @dataclass(frozen=True)
@@ -3131,14 +3133,18 @@ class StoreView:
     # blob digest -> signer -> [(seq, statement ID, body)] of every `authored` statement about those bytes,
     # whether or not it chains in its signer's log
     claims: dict[str, dict[str, list[tuple[int, str, dict[str, Any]]]]] = field(default_factory=dict)
+    actors: dict[str, str] = field(default_factory=dict)
     # signer -> statement ID -> (seq, prev, merges, kind) of every statement read; seq is -1 where the line
     # cannot be placed in a log (no whole-number seq, or a prev or merges of the wrong type)
     logs: dict[str, dict[str, tuple[int, str | None, tuple[str, ...], str]]] = field(default_factory=dict)
-    # signer -> the IDs of the statements their `retracts` statements name
-    retracted: dict[str, set[str]] = field(default_factory=dict)
+    # Contributor recall policy needs both the retraction and its target.
+    retractions: dict[str, dict[str, str]] = field(default_factory=dict)
     # this hub's keys: the signer of the collection's genesis and the keys its controllers name. A key that signs
     # an `edition` of the collection is none of them: commons reads an edition by any other key as unauthorized.
     hub_signers: set[str] = field(default_factory=set)
+    hub_identities: set[str] = field(default_factory=set)
+    verified_actors: dict[str, str | None] = field(default_factory=dict)
+    placed: dict[str, set[str]] = field(default_factory=dict)
     genesis_held: bool = False
 
 
@@ -3198,16 +3204,27 @@ def read_store(store_dir: Path, collection: str) -> StoreView:
                 content = body.get("content")
                 digest = content.get("digest") if isinstance(content, dict) else None
                 if isinstance(digest, str) and DIGEST_RE.match(digest):
+                    actor = st.get("x_actor_v1")
+                    if st.get("rc") == "rc/2":
+                        # An invalid rc/2 act must never fall back to a raw key claim.
+                        crit = st.get("crit")
+                        identity = actor.get("identity") if isinstance(actor, dict) else None
+                        view.actors[sp.name] = (
+                            identity if isinstance(identity, str) and isinstance(crit, list)
+                            and "x_identity_v1" in crit else ""
+                        )
                     view.claims.setdefault(digest, {}).setdefault(signer, []).append(
                         (seq if placeable else -1, sp.name, body)
                     )
             elif kind == "retracts" and isinstance(body.get("of"), str):
-                view.retracted.setdefault(signer, set()).add(body["of"])
+                view.retractions.setdefault(signer, {})[sp.name] = body["of"]
             elif kind == "genesis" and sp.name == collection:
                 view.genesis_held = True
                 view.hub_signers.add(signer)
                 # A controller is a signer ID, or an object that names one under "key" (an identity is no signer).
                 for key in body.get("controllers") if isinstance(body.get("controllers"), list) else []:
+                    if isinstance(key, dict) and isinstance(key.get("identity"), str):
+                        view.hub_identities.add(key["identity"])
                     key = key.get("key") if isinstance(key, dict) else key
                     if isinstance(key, str):
                         view.hub_signers.add(key)
@@ -3232,6 +3249,59 @@ def placed_lines(log: dict[str, tuple[int, str | None, tuple[str, ...], str]]) -
         if chains:
             placed.add(sid)
     return placed
+
+
+def hub_actor(view: StoreView, store: Path, signer: str, sid: str) -> str | None:
+    """Only a counted act with a verified grant can speak for an identity controller."""
+    identity = view.actors.get(sid)
+    if not identity or identity not in view.hub_identities or not HEX64_RE.fullmatch(sid):
+        return None
+    if sid not in view.verified_actors:
+        try:
+            report = hub_inventory.run_commons_report(store, sid, os.getenv("COMMONS"))
+        except hub_inventory.InventoryError:
+            # An unverified actor cannot clear the foreign-claim guard.
+            return None
+        actor = report.get("actor")
+        eligible = (
+            report.get("statement") == sid and report.get("signer") == signer
+            and report.get("kind") == "authored" and report.get("status") == "valid"
+            and report.get("line") == "chained" and report.get("counted") == "counted"
+            and isinstance(actor, dict) and actor.get("state") == "eligible"
+            and actor.get("identity") == identity
+        )
+        view.verified_actors[sid] = identity if eligible else None
+    return view.verified_actors[sid]
+
+
+def claims_for_hub(
+    view: StoreView, store: Path, digest: str
+) -> tuple[set[str], dict[str, set[str]]]:
+    """Return other signers and live amendment tips per controller identity for one blob."""
+    others: set[str] = set()
+    claims: dict[str, set[str]] = defaultdict(set)
+    replaced: dict[str, set[str]] = defaultdict(set)
+    for signer, entries in view.claims.get(digest, {}).items():
+        for _, sid, body in entries:
+            if sid not in view.actors:
+                if signer not in view.hub_signers:
+                    others.add(signer)
+                continue
+            if signer not in view.placed:
+                view.placed[signer] = placed_lines(view.logs[signer])
+            # Commons displays a retraction beside the claim. Only an explicit
+            # amendment supersedes an identity claim (claims model, section 13).
+            if sid not in view.placed[signer]:
+                continue
+            identity = hub_actor(view, store, signer, sid)
+            if identity is None:
+                others.add(signer)
+                continue
+            claims[identity].add(sid)
+            marker = body.get("x_identity_v1")
+            if isinstance(marker, dict) and isinstance(marker.get("amends"), list):
+                replaced[identity].update(t for t in marker["amends"] if isinstance(t, str))
+    return others, {identity: ids - replaced[identity] for identity, ids in claims.items()}
 
 
 def line_history(log: dict[str, tuple[int, str | None, tuple[str, ...], str]], sid: str) -> set[str]:
@@ -3283,7 +3353,7 @@ def take_contribution(
             "contributor's. Write the page in the hub's words instead (docs/05, What Was Sent to the Hub)."
         )
     ((signer, statements),) = signers.items()
-    if signer in view.hub_signers:
+    if signer in view.hub_signers or any(hub_actor(view, store_dir, signer, sid) for _, sid, _ in statements):
         return None, (
             f"{head}: the only `authored` statement for its bytes is this hub's own ({signer}), so it is no "
             "contribution. Build it without --contributed."
@@ -3292,12 +3362,6 @@ def take_contribution(
         return None, (
             f"{head}: the previous edition took its bytes under {credited}'s `authored` statement, and the store holds "
             f"{signer}'s alone. Pass the hub store checkout, pulled."
-        )
-    retracted = sorted(sid for _seq, sid, _body in statements if sid in view.retracted.get(signer, set()))
-    if retracted:
-        return None, (
-            f"{head}: its contributor {signer} retracted their `authored` statement for it ({', '.join(retracted)}), "
-            "which asks that it be recalled. Leave it out of this edition."
         )
     log = view.logs.get(signer, {})
     cut = sorted(sid for sid, (_seq, _prev, _merges, kind) in log.items() if kind in ("revoke_key", "rotate_key"))
@@ -3308,6 +3372,21 @@ def take_contribution(
             "Write the page in the hub's words instead (docs/05, What Was Sent to the Hub)."
         )
     placed = placed_lines(log)
+    # A contributor's recall is a hub admission decision. A detached notice
+    # needs reconciliation before the hub can safely take the file.
+    ids = {sid for _seq, sid, _body in statements}
+    recalls = {rid: target for rid, target in view.retractions.get(signer, {}).items() if target in ids}
+    retracted = sorted({target for rid, target in recalls.items() if rid in placed})
+    if retracted:
+        return None, (
+            f"{head}: its contributor {signer} retracted their `authored` statement for it ({', '.join(retracted)}), "
+            "which asks that it be recalled. Leave it out of this edition."
+        )
+    if recalls:
+        return None, (
+            f"{head}: detached `retracts` by {signer} ({', '.join(sorted(recalls))}). "
+            "Pull the missing log history and check the recall before including this contribution."
+        )
     detached = sorted(sid for _seq, sid, _body in statements if sid not in placed)
     if detached:
         return None, (
@@ -3400,7 +3479,7 @@ def generate_publish_script(
     drafts_dir: Path,
     plan: dict[str, Any],
     attribution: str,
-    redistribution: str = "permitted",
+    redistribution: str = "restricted",
     *,
     listed: list[tuple[str, str]],
 ) -> str:
@@ -3908,6 +3987,16 @@ def generate_publish_script(
     ]
 
     for name, item in authored:
+        if item["path"] not in plan.get("amendments", {}):
+            continue
+        lines.extend([f'{name.replace("-", "_")}_amend=()', 'if [ -n "${IDENTITY_ID:-}" ]; then',
+                      '  case "$IDENTITY_ID" in'])
+        for identity, sid in plan["amendments"][item["path"]].items():
+            lines.append(f'    {shlex.quote(identity)}) {name.replace("-", "_")}_amend=(--amends {sid}) ;;')
+        lines.extend(['    *) echo "error: Tier 2 amendment needs a matching earlier identity claim. Build with --store." >&2; exit 1 ;;',
+                      '  esac', 'fi'])
+
+    for name, item in authored:
         cmd_parts = [
             f'run_step {name} "$COMMONS" publish --key "$COMMONS_KEY" ${{ACTOR_ARGS[@]+"${{ACTOR_ARGS[@]}}"}}',
             "--kind authored",
@@ -3919,8 +4008,11 @@ def generate_publish_script(
             '--attribution "$ATTRIB"',
             f"--description {shlex.quote(item['path'] + ' · ' + item['title'])}",
         ]
-        if item["role"] in ("frontier-data", "lineage-data"):
-            cmd_parts.append("--replication protocol --shelf-life-days 7")
+        if item["path"] in plan.get("amendments", {}):
+            var = name.replace("-", "_") + "_amend"
+            cmd_parts.append(f'${{{var}[@]+"${{{var}[@]}}"}}')
+        if "shelf_life_days" in item:
+            cmd_parts.append(f"--replication protocol --shelf-life-days {item['shelf_life_days']}")
         if item.get("supersedes"):
             cmd_parts.append(f"--supersedes {shlex.quote(item['supersedes'])}")
         cmd_parts.append("--json")
@@ -4012,20 +4104,20 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--licence-prose",
-        default="CC-BY-4.0",
-        help="SPDX licence for prose pages that do not set `licence` in frontmatter (default: CC-BY-4.0). "
+        default="NOASSERTION",
+        help="SPDX licence for prose pages that do not set `licence` in frontmatter (default: NOASSERTION). "
         "The licence is the rights holder's decision: use NOASSERTION until the hub owner has confirmed one",
     )
     parser.add_argument(
         "--licence-data",
-        default="CC0-1.0",
-        help="SPDX licence for data files, the semantic graph and the inventory (default: CC0-1.0)",
+        default="NOASSERTION",
+        help="SPDX licence for data files, the semantic graph and the inventory (default: NOASSERTION)",
     )
     parser.add_argument(
         "--redistribution",
         choices=("permitted", "restricted"),
-        default="permitted",
-        help="availability.redistribution disclosed on every authored statement (default: permitted)",
+        default="restricted",
+        help="availability.redistribution disclosed on every authored statement (default: restricted)",
     )
     parser.add_argument(
         "--refresh-annotations",
@@ -4061,9 +4153,16 @@ def main(argv: list[str] | None = None) -> int:
         help="Output directory for rc-store/1 drafts. Use a new one for each edition: a directory in which "
         "publish-commands.sh has signed a step is refused",
     )
+    parser.add_argument("--allow-page-licences", action="store_true",
+                        help="Confirm explicit page licences while --licence-prose is NOASSERTION")
+    parser.add_argument("--shelf-life-days", type=int, default=7, metavar="N",
+                        help="Capture shelf life in days (default 7, use 365 once closed)")
     args = parser.parse_args(argv)
+    if not 1 <= args.shelf_life_days <= MAX_SAFE_INT:
+        print("error: --shelf-life-days must be a positive safe integer", file=sys.stderr)
+        return 2
 
-    if not HEX64_RE.match(args.collection):
+    if not HEX64_RE.fullmatch(args.collection):
         print(f"error: --collection must be 64 lowercase hex characters: {args.collection}", file=sys.stderr)
         return 2
     try:
@@ -4126,12 +4225,14 @@ def main(argv: list[str] | None = None) -> int:
     prev_roles: dict[str, str] = {}
     prev_contributed: dict[str, dict[str, str]] = {}
     prev_inv_digest: str | None = None
+    prev_rows: dict[str, dict[str, Any]] = {}
     try:
         check_out_drafts(args.out_drafts)
         if args.prev_inventory is not None:
             previous = read_previous_inventory(args.prev_inventory, args.collection)
             prev_map, prev_roles, prev_inv_digest = previous.contents, previous.roles, previous.digest
             prev_contributed = previous.contributed
+            prev_rows = previous.rows
             if args.store is None:
                 print("note: predecessor inventory unchecked offline. The publisher verifies it before signing.", file=sys.stderr)
             if previous.tag == args.tag:
@@ -4196,6 +4297,7 @@ def main(argv: list[str] | None = None) -> int:
     file_records: list[dict[str, Any]] = []
     bibliography_keys: set[str] | None = None
     ledger: dict[str, list[str]] | None = None
+    data_licences: dict[str, str] = {}
     refused: set[str] = set()  # data files this loop already reported, which the negatives check does not report again
     unread: set[str] = set()  # those of them it could not decode or parse, which the schema check does not report again
 
@@ -4232,6 +4334,9 @@ def main(argv: list[str] | None = None) -> int:
                     ledger = ledger if ledger is not None else {}
                     for uid in listed:
                         ledger.setdefault(uid, []).append(rel)
+                if (rel in hub_data.SCHEMAS or rel in hub_negatives.DATA_PATHS) and isinstance(parsed, dict):
+                    if isinstance(parsed.get("licence"), str):
+                        data_licences[rel] = parsed["licence"]
             except UnicodeDecodeError as exc:
                 errors.append(not_utf8(rel, exc))
                 unread.add(rel)
@@ -4289,7 +4394,7 @@ def main(argv: list[str] | None = None) -> int:
                 elif taken is not None:
                     contributed[path] = taken
             elif prev_map.get(path) != digest:
-                others = sorted(set(view.claims.get(digest, {})) - view.hub_signers)
+                others = sorted(claims_for_hub(view, args.store, digest)[0])
                 if others:
                     errors.append(
                         f"{path}: its bytes ({digest}) carry an `authored` statement by {', '.join(others)}, and this "
@@ -4305,6 +4410,20 @@ def main(argv: list[str] | None = None) -> int:
                 f"{taken.licence}. A contributed file cannot be edited, so it cannot be taken as it is."
             )
         by_path[path].update(type=taken.type, media_type=taken.media_type, licence=taken.licence, author=taken.author)
+
+    for rec in file_records:
+        path, licence = rec["path"], rec["licence"]
+        if path in data_licences and data_licences[path] != licence:
+            errors.append(f"{path}: declared licence {data_licences[path]!r} differs from planned {licence!r}")
+        if path in contributed or path not in frontmatters or licence == args.licence_prose:
+            continue
+        if getattr(frontmatters[path], "problems", ()):
+            continue  # resolve_references reports the malformed declaration below
+        override = f"{path}: page licence {licence!r} overrides --licence-prose {args.licence_prose!r}"
+        if args.licence_prose == "NOASSERTION" and not args.allow_page_licences:
+            errors.append(override + ". Confirm the terms with --allow-page-licences or remove the override.")
+        else:
+            print(f"note: {override}", file=sys.stderr)
 
     # Resolve every page's cites / submissions / relations once. The graph and the
     # annotations are both written from this, and an ambiguous reference stops the build.
@@ -4361,6 +4480,42 @@ def main(argv: list[str] | None = None) -> int:
     file_records.append(graph_rec)
     file_records.sort(key=lambda r: r["path"])
 
+    attribution = args.attribution if args.attribution is not None else (
+        "Curated Yukon Research Commons Hub. Each file’s statement declares its licence. "
+        "Cited papers and Yukon submissions remain under their respective authors' terms."
+    )
+    amendments: dict[str, dict[str, str]] = {}
+    for rec in file_records:
+        path = rec["path"]
+        if path in contributed:
+            continue
+        if rec["role"] in ("frontier-data", "lineage-data", "priorities-data"):
+            rec["shelf_life_days"] = args.shelf_life_days
+        rec["redistribution"] = args.redistribution
+        rec["attribution_digest"] = sha256_bytes(attribution.encode("utf-8"))
+        if prev_map.get(path) != rec["content"]:
+            continue
+        old = prev_rows[path]
+        # A disclosure amendment carries forward the earlier artifact lineage.
+        if old.get("supersedes") and old["supersedes"] != rec["content"]:
+            rec["supersedes"] = old["supersedes"]
+        fields = ("licence", "media_type", "type", "title", "redistribution", "shelf_life_days", "attribution_digest")
+        if all(old.get(key) == rec.get(key) for key in fields):
+            continue
+        # Older inventories omit some disclosures. Refresh once instead of assuming the missing terms.
+        amendments[path] = {}
+        if view is not None:
+            others, tips = claims_for_hub(view, args.store, rec["content"])
+            if others:
+                print(f"validation error: {path}: cannot amend bytes another signer claims or whose actor "
+                      "Commons cannot verify", file=sys.stderr)
+                return stopped(args.out_drafts)
+            for identity, live in tips.items():
+                if len(live) != 1:
+                    print(f"validation error: {path}: reconcile concurrent identity claims first", file=sys.stderr)
+                    return stopped(args.out_drafts)
+                amendments[path][identity] = next(iter(live))
+
     # Generate inventory.json (lists every reading file except inventory.json itself)
     inventory_obj: dict[str, Any] = {
         "schema": INVENTORY_SCHEMA,
@@ -4393,7 +4548,7 @@ def main(argv: list[str] | None = None) -> int:
                 ("data/semantic-graph.jsonld", graph_digest, prev_map.get("data/semantic-graph.jsonld")),
                 ("inventory.json", inventory_digest, prev_inv_digest),
             )
-            if digest != before and (others := sorted(set(view.claims.get(digest, {})) - view.hub_signers))
+            if digest != before and (others := sorted(claims_for_hub(view, args.store, digest)[0]))
         ]
         if claimed:
             for err in claimed:
@@ -4467,7 +4622,7 @@ def main(argv: list[str] | None = None) -> int:
             taken_as_signed.append(
                 {"path": r["path"], "content": r["content"], "author": taken.author, "statement": taken.statement, "unchanged": unchanged}
             )
-        elif unchanged:
+        elif unchanged and r["path"] not in amendments:
             skipped_unchanged.append(r["path"])
         else:
             publish_blobs.append(r)
@@ -4514,6 +4669,7 @@ def main(argv: list[str] | None = None) -> int:
         "signed_string_limit": SIGNED_STRING_LIMIT,
         "publish_blobs": publish_blobs,
         "skipped_unchanged": skipped_unchanged,
+        "amendments": amendments,
         "previous_inventory": prev_inv_digest,
         "predecessor_checked": args.store is not None,
         "contributed": taken_as_signed,
@@ -4525,18 +4681,8 @@ def main(argv: list[str] | None = None) -> int:
     }
     (out_drafts / "publish-plan.json").write_bytes(canonical_json_bytes(plan))
 
-    attribution = args.attribution
-    if attribution is None:
-        if "NOASSERTION" in (args.licence_prose, args.licence_data):
-            attribution = (
-                "Curated Yukon Research Commons Hub. No licence is asserted here beyond what each file's own "
-                "statement declares; cited papers and Yukon submissions remain under their respective authors' terms."
-            )
-        else:
-            attribution = (
-                f"Curated Yukon Research Commons Hub. Original metadata is {args.licence_data} and prose syntheses "
-                f"are {args.licence_prose}; cited papers and Yukon submissions remain under their respective authors' terms."
-            )
+    if amendments:
+        print(f"Disclosure amendments for unchanged files: {len(amendments)}. Review amendments in publish-plan.json.")
     # Every file the edition lists: the script checks at its end that the store holds each one's bytes.
     listed = [(inv_rec["path"], inv_rec["content"])] + [(r["path"], r["content"]) for r in file_records]
     script_text = generate_publish_script(staging_dir, out_drafts, plan, attribution, args.redistribution, listed=listed)

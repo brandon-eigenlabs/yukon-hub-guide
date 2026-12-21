@@ -182,6 +182,8 @@ Sign in the real hub checkout only. Do not rehearse in a copy of the store and t
 
 Pull the publication store first. For an update, pass `--store .`, `--prev-edition` (the current edition ID) and `--prev-inventory` (that edition’s selected inventory, byte for byte). For the first edition the collection must still select its genesis. Historical approvals remain available for rendering and auditing in Step 5.
 
+Set the capture shelf life to match the contract (7 days while open by default, 365 after closure, or another documented cadence). Every recognized dataset’s licence must match the planned disclosure. Review page overrides before using `--allow-page-licences`. The inventory records redistribution, the attribution digest and capture shelf life for the hub’s own files. Review `amendments` in the plan. The first update from an older inventory refreshes missing disclosures even on unchanged files. A Tier 2 update needs `--store` to identify each earlier identity claim and a grant authorizing amendments. Contributor claims stay with their signers. The builder checks each delegated claim with Commons and follows amendments across eligible workers of the same controller identity. A grant with `amend: "own"` covers only that worker’s own claims. To amend a different worker’s claim the signing worker needs an explicit identity-wide amendment grant. Resolve concurrent claims before publishing. Commons displays a retraction alongside an identity claim. The claim remains current until amended. For a contributed file, the hub honors the contributor's recall and stops on a detached recall until the missing history can be checked.
+
 Run [`scripts/build_edition_staging.py`](../scripts/build_edition_staging.py) on `staging/`:
 
 ```bash
@@ -192,8 +194,10 @@ python3 /path/to/yukon-hub-guide/scripts/build_edition_staging.py \
   --challenge "<setter>/<challenge>" \
   --tag "edition-001" \
   --captured-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+  --licence-prose NOASSERTION --licence-data NOASSERTION --redistribution restricted \
+  --shelf-life-days 7 \
   --out-drafts ../work/drafts-001
-# Add the licence flags from Prerequisite 6 unless the owner has confirmed the defaults.
+# Replace the licence flags with the terms confirmed in Prerequisite 6.
 # --store . is this checkout, pulled: the build stops before the hub signs bytes another key signed.
 # For each file a contributor signed and the edition takes as it is (Step 1, What Was Sent to the Hub):
 #   --contributed <path in staging>

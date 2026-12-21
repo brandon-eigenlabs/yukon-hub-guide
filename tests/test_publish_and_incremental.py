@@ -506,8 +506,8 @@ class PreviousInventoryTests(unittest.TestCase):
             bare = changed(files=[{"path": f["path"], "content": f["content"], "x-note": 1} for f in good["files"]], extra={"a": 1})
             bare_plan, err = accepted(bare, "accepted-bare")
             self.assertEqual(said(err, "warning"), [])
-            self.assertEqual([f["path"] for f in bare_plan["publish_blobs"]], [f["path"] for f in plan["publish_blobs"]])
-            self.assertEqual(bare_plan["skipped_unchanged"], plan["skipped_unchanged"])
+            self.assertEqual(bare_plan["skipped_unchanged"], [])
+            self.assertEqual(sorted(bare_plan["amendments"]), sorted(plan["skipped_unchanged"]))
 
             # The same tag as the one being built is most likely this build's own inventory: say so, and go on.
             _plan, err = accepted(good, "accepted-same-tag", tag="edition-001")
