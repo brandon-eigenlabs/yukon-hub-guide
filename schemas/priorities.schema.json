@@ -15,7 +15,7 @@
         "type": "object", "required": ["challenge", "rank"],
         "properties": {
           "challenge": { "type": "string", "minLength": 1 },
-          "rank": { "type": "integer", "minimum": 1 }
+          "rank": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
         }
       }
     },

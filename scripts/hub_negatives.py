@@ -44,6 +44,7 @@ import argparse
 import bisect
 import datetime as dt
 import json
+import math
 import posixpath
 import re
 import sys
@@ -115,6 +116,14 @@ def _is_number(value: Any) -> bool:
     return isinstance(value, (int, float, Decimal)) and not isinstance(value, bool)
 
 
+def _finite_number(value: Any) -> bool:
+    # A JSON integer can also occur in a float64 field.
+    try:
+        return _is_number(value) and math.isfinite(value)
+    except OverflowError:
+        return False
+
+
 def _is_integer(value: Any) -> bool:
     if isinstance(value, Decimal):
         return value == value.to_integral_value()
@@ -125,7 +134,7 @@ TYPES: dict[str, Callable[[Any], bool]] = {
     "object": lambda v: isinstance(v, dict),
     "array": lambda v: isinstance(v, list),
     "string": lambda v: isinstance(v, str),
-    "number": _is_number,
+    "number": _finite_number,
     "integer": _is_integer,
     "boolean": lambda v: isinstance(v, bool),
     "null": lambda v: v is None,

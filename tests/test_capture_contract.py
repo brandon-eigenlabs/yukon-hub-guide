@@ -68,6 +68,43 @@ class CaptureTests(unittest.TestCase):
             self.assertEqual(json.loads((staging / "inventory.json").read_bytes())["family_benchmarks"],
                              sorted([first, "second-id"]))
 
+    def test_rank_bounds_before_rounding(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            stage, out = root / "staging", root / "drafts"
+            T.write_text(stage / "README.md", "# Guide")
+            doc = {"schema": "yukon-commons-priorities/1", "scope": "platform",
+                   "captured_at": "2026-12-15T00:00:00Z", "not_accepting": [],
+                   "ranked": [{"challenge": "one/a", "rank": "TOKEN"}]}
+            for token in ("9007199254740992", "9.007199254740992e15", "9007199254740991.1",
+                          "1e400", "1e100000000", "9.007199254740991e15"):
+                raw = json.dumps(doc).replace('"TOKEN"', token)
+                T.write_text(stage / hd.PRIORITIES_PATH, raw)
+                valid = token == "9.007199254740991e15"
+                for strict in (True, False):
+                    findings, _ = hd.file_findings(hd.PRIORITIES_PATH, raw.encode(), strict)
+                    self.assertEqual(bool(findings), not valid, token)
+                rc, err = T.run_builder(stage, out, "--guide")
+                self.assertEqual(rc, 0 if valid else 1, (token, err))
+                self.assertEqual(out.exists(), valid)
+
+    def test_display_numbers_must_fit_float64(self):
+        for token in ("1e999", "-1e999", "9" * 400, "1.7976931348623157e308"):
+            raw = D.with_constant(D.frontier(), token)
+            for strict in (False, True):
+                found, _ = hd.file_findings(hd.FRONTIER_PATH, raw, strict)
+                self.assertEqual(bool(found), token != "1.7976931348623157e308", (token, found))
+
+    def test_supplementary_json_has_the_same_numeric_limits(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for token in ("1e999", "NaN", "1, \"value\": 2"):
+                T.write_text(root / "staging/data/extra.json", '{"value": ' + token + '}')
+                rc, err = T.run_builder(root / "staging", root / "out")
+                self.assertEqual(rc, 1, err)
+                self.assertIn("data/extra.json", err)
+                self.assertFalse((root / "out").exists())
+
     def test_platform_index(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

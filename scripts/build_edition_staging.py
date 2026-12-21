@@ -50,6 +50,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import hub_inventory  # noqa: E402
 import hub_data  # noqa: E402
 import hub_negatives  # noqa: E402
 
@@ -4006,12 +4007,12 @@ def main(argv: list[str] | None = None) -> int:
     existing_graph = staging_dir / "data" / "semantic-graph.jsonld"
     if existing_graph.is_file():
         try:
-            g_obj = json.loads(existing_graph.read_bytes().decode("utf-8"))
+            g_obj = hub_inventory.load_json_unique(existing_graph.read_bytes(), "data/semantic-graph.jsonld")
             check_ijson_bounds(g_obj, "data/semantic-graph.jsonld", errors)
-        except UnicodeDecodeError as exc:
-            errors.append(not_utf8("data/semantic-graph.jsonld", exc))
-        except json.JSONDecodeError as exc:
-            errors.append(f"data/semantic-graph.jsonld: invalid JSON ({exc})")
+        except hub_inventory.InventoryError as exc:
+            errors.append(str(exc))
+        except (OSError, RecursionError) as exc:
+            errors.append(f"data/semantic-graph.jsonld: cannot read existing graph ({exc})")
 
     rel_paths = collect_staged_files(staging_dir)
     if not rel_paths:
@@ -4063,7 +4064,13 @@ def main(argv: list[str] | None = None) -> int:
         elif rel.endswith((".json", ".jsonld")):
             reported = len(errors)
             try:
-                parsed = json.loads(raw.decode("utf-8"))
+                # Schema readers run the strict parser below, even on files with
+                # other findings. Unregistered data has no second pass.
+                text = raw.decode("utf-8")
+                if rel in hub_data.SCHEMAS or rel in hub_negatives.DATA_PATHS:
+                    parsed = json.loads(text)
+                else:
+                    parsed = hub_inventory.decode_json(text)
                 check_ijson_bounds(parsed, rel, errors)
                 if rel in hub_data.SCHEMAS or rel in hub_negatives.DATA_PATHS:
                     errors.extend(hub_data.scope_errors(rel, parsed, args.challenge, benchmarks, args.guide))
@@ -4080,6 +4087,9 @@ def main(argv: list[str] | None = None) -> int:
                 unread.add(rel)
             except json.JSONDecodeError as exc:
                 errors.append(f"{rel}: invalid JSON ({exc})")
+                unread.add(rel)
+            except hub_inventory.InventoryError as exc:
+                errors.append(f"{rel}: {exc}")
                 unread.add(rel)
             except ValueError as exc:  # such as an integer longer than Python converts (4300 digits)
                 errors.append(f"{rel}: cannot be read as JSON ({exc})")
