@@ -133,10 +133,23 @@ class PublicationTerms(unittest.TestCase):
             rc, err = T.run_builder(self.stage, self.root / "fork", *args)
             self.assertEqual(rc, 1, err)
             self.assertIn("concurrent identity claims", err)
-            C.write_statement(store, T.SIGNER, "retracts", {"of": other})
-            claim(T.SIGNER, seq=99)
+            # Neither a detached nor a chained retraction resolves these
+            # concurrent claims. The next amendment must name both.
+            C.write_statement(store, T.SIGNER, "retracts", {"of": other}, seq=99)
+            rc, err = T.run_builder(self.stage, self.root / "detached", *args)
+            self.assertEqual(rc, 1, err)
+            self.assertIn("concurrent identity claims", err)
+            recall = C.write_statement(store, T.SIGNER, "retracts", {"of": other}, after=other)
+            rc, err = T.run_builder(self.stage, self.root / "retracted", *args)
+            self.assertEqual(rc, 1, err)
+            self.assertIn("concurrent identity claims", err)
+            resolved = claim(T.SIGNER, [second, other], after=recall)
+            claim(T.SIGNER, seq=100, after=resolved)
             plan = self.build("clean", *args)
-            self.assertEqual(plan["amendments"]["README.md"], {identity: second})
+            self.assertEqual(plan["amendments"]["README.md"], {identity: resolved})
+            C.write_statement(store, T.SIGNER, "retracts", {"of": resolved}, after=resolved)
+            plan = self.build("still-current", *args)
+            self.assertEqual(plan["amendments"]["README.md"], {identity: resolved})
 
     def test_raw_envelope_cannot_claim_a_controller_identity(self):
         store = self.root / "store"

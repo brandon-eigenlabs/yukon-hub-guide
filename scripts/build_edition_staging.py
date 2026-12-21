@@ -3131,8 +3131,8 @@ class StoreView:
     # signer -> statement ID -> (seq, prev, merges, kind) of every statement read; seq is -1 where the line
     # cannot be placed in a log (no whole-number seq, or a prev or merges of the wrong type)
     logs: dict[str, dict[str, tuple[int, str | None, tuple[str, ...], str]]] = field(default_factory=dict)
-    # signer -> the IDs of the statements their `retracts` statements name
-    retracted: dict[str, set[str]] = field(default_factory=dict)
+    # Contributor recall policy needs both the retraction and its target.
+    retractions: dict[str, dict[str, str]] = field(default_factory=dict)
     # this hub's keys: the signer of the collection's genesis and the keys its controllers name. A key that signs
     # an `edition` of the collection is none of them: commons reads an edition by any other key as unauthorized.
     hub_signers: set[str] = field(default_factory=set)
@@ -3211,7 +3211,7 @@ def read_store(store_dir: Path, collection: str) -> StoreView:
                         (seq if placeable else -1, sp.name, body)
                     )
             elif kind == "retracts" and isinstance(body.get("of"), str):
-                view.retracted.setdefault(signer, set()).add(body["of"])
+                view.retractions.setdefault(signer, {})[sp.name] = body["of"]
             elif kind == "genesis" and sp.name == collection:
                 view.genesis_held = True
                 view.hub_signers.add(signer)
@@ -3283,7 +3283,9 @@ def claims_for_hub(
                 continue
             if signer not in view.placed:
                 view.placed[signer] = placed_lines(view.logs[signer])
-            if sid not in view.placed[signer] or sid in view.retracted.get(signer, ()):
+            # Commons displays a retraction beside the claim. Only an explicit
+            # amendment supersedes an identity claim (claims model, section 13).
+            if sid not in view.placed[signer]:
                 continue
             identity = hub_actor(view, store, signer, sid)
             if identity is None:
@@ -3355,12 +3357,6 @@ def take_contribution(
             f"{head}: the previous edition took its bytes under {credited}'s `authored` statement, and the store holds "
             f"{signer}'s alone. Pass the hub store checkout, pulled."
         )
-    retracted = sorted(sid for _seq, sid, _body in statements if sid in view.retracted.get(signer, set()))
-    if retracted:
-        return None, (
-            f"{head}: its contributor {signer} retracted their `authored` statement for it ({', '.join(retracted)}), "
-            "which asks that it be recalled. Leave it out of this edition."
-        )
     log = view.logs.get(signer, {})
     cut = sorted(sid for sid, (_seq, _prev, _merges, kind) in log.items() if kind in ("revoke_key", "rotate_key"))
     if cut:
@@ -3370,6 +3366,21 @@ def take_contribution(
             "Write the page in the hub's words instead (docs/05, What Was Sent to the Hub)."
         )
     placed = placed_lines(log)
+    # A contributor's recall is a hub admission decision. A detached notice
+    # needs reconciliation before the hub can safely take the file.
+    ids = {sid for _seq, sid, _body in statements}
+    recalls = {rid: target for rid, target in view.retractions.get(signer, {}).items() if target in ids}
+    retracted = sorted({target for rid, target in recalls.items() if rid in placed})
+    if retracted:
+        return None, (
+            f"{head}: its contributor {signer} retracted their `authored` statement for it ({', '.join(retracted)}), "
+            "which asks that it be recalled. Leave it out of this edition."
+        )
+    if recalls:
+        return None, (
+            f"{head}: detached `retracts` by {signer} ({', '.join(sorted(recalls))}). "
+            "Pull the missing log history and check the recall before including this contribution."
+        )
     detached = sorted(sid for _seq, sid, _body in statements if sid not in placed)
     if detached:
         return None, (
@@ -3940,7 +3951,6 @@ def generate_publish_script(
     # A completed replay already advanced the collection. A new folder has no such receipt.
     lines.extend([
         'if ! step_done "$EDITION_STEP"; then',
-        '  command -v jq >/dev/null || { echo "error: jq is required to verify the predecessor" >&2; exit 1; }',
         f'  if ! "$COMMONS" verify {plan["collection"]} --json | jq -se '
         f'--arg collection {plan["collection"]} --arg previous {plan["prev_edition"]} '
         f'--arg digest {shlex.quote(plan["previous_inventory"] or "")} {shlex.quote(CHECK_CURRENT)} >/dev/null; then',

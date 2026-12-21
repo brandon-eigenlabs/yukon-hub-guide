@@ -244,6 +244,9 @@ class ContributedFileTests(unittest.TestCase):
         sid = merged_contribution(self.root / "retracted", self.data)
         write_statement(self.root / "retracted", CONTRIBUTOR, "retracts", {"of": sid})
         self.assertIn("retracted their `authored` statement", refused_by("retracted"))
+        sid = merged_contribution(self.root / "uncertain", self.data)
+        write_statement(self.root / "uncertain", CONTRIBUTOR, "retracts", {"of": sid}, seq=99)
+        self.assertIn("detached `retracts`", refused_by("uncertain"))
 
         # Their log as commons reads it: each branch of a fork has a current statement, and branches that give
         # the file different terms make them `contested`; a statement that does not chain counts for nothing; a
