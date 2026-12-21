@@ -59,7 +59,7 @@ MAX_SAFE_INT = 9007199254740991  # 2^53 - 1 (I-JSON / RFC 7493)
 HEX64_RE = re.compile(r"^[0-9a-f]{64}\Z")
 DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}\Z")
 GITHUB_WIKI_ID_RE = re.compile(r"https?://github\.com/[^/]+/[^/]+/blob/wiki")
-MD_LINK_RE = re.compile(r"(?<!!)\[[^\]]*\]\(([^)]+)\)")
+MD_LINK_RE = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 SHORTENED_UUID_RE = re.compile(r"^[0-9a-f]{8}[0-9a-f-]{0,28}$")  # a UUID, or its first eight characters or more
 ABSOLUTE_REL_RE = re.compile(r"^(https?://|urn:)\S+$")
@@ -1117,7 +1117,8 @@ def _misplaced_frontmatter(lines: list[str]) -> str | None:
     # examples in code fences and rules following a paragraph break alone.
     prefix = not fence(lines[first])
     if prefix:
-        if lines[first].lstrip().startswith(("```", "~~~", "<!--")):
+        top = lines[first].lstrip()
+        if top.startswith(("```", "~~~")) or (top.startswith("<!--") and "-->" not in top):
             return None
         first += 1
         if first >= len(lines) or not fence(lines[first]):
@@ -1951,35 +1952,56 @@ def check_ijson_bounds(value: Any, loc: str, errors: list[str]) -> None:
             check_ijson_bounds(v, f"{loc}.{k}", errors)
 
 
+# Read spans in source order. A comment opener in inline code is literal,
+# and backticks inside an HTML comment cannot open a code span.
+MD_EXAMPLE_RE = re.compile(
+    r"^ {0,3}(?P<fence>`{3,}|~{3,})[^\n]*"
+    r"|^(?P<indent> {4}|\t)[^\n]*"
+    r"|(?P<comment><!--)"
+    r"|(?<!`)(?P<ticks>`+)(?!`)(?:(?!\n[ \t]*\n).)*?(?<!`)(?P=ticks)(?!`)",
+    re.M | re.S,
+)
+REF_START_RE = re.compile(r" {0,3}\[[^\]\n]+\]:[ \t]*")
+
+
 def visible_markdown(text: str) -> str:
     """Skip examples and comments before collecting destinations from a page."""
-    lines = []
-    fence = ""
-    comment = False
-    for line in text.splitlines():
-        if fence:
-            marker = line.strip()
-            if marker.startswith(fence) and not marker.strip(fence[0]) and not line.startswith(("    ", "\t")):
-                fence = ""
-            continue
-        if not comment:
-            opening = re.match(r" {0,3}(`{3,}|~{3,})", line)
-            if opening:
-                fence = opening[1]
-                continue
-            if line.startswith(("    ", "\t")):
-                continue
-        visible = ""
-        while line:
-            if comment:
-                _, end, line = line.partition("-->")
-                comment = not end
-            else:
-                before, start, line = line.partition("<!--")
-                visible += before
-                comment = bool(start)
-        lines.append(visible)
-    return re.sub(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)", "", "\n".join(lines), flags=re.S)
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    visible = []
+    pos = 0
+    while match := MD_EXAMPLE_RE.search(text, pos):
+        visible.append(text[pos:match.start()])
+        pos = match.end()
+        if fence := match["fence"]:
+            close = re.compile(r"^ {0,3}" + fence + fence[0] + r"*[ \t]*$", re.M).search(text, pos)
+            if not close:
+                break
+            pos = close.end()
+        elif match["comment"]:
+            # An unmatched opener alone must not hide every subsequent link.
+            end = text.find("-->", pos)
+            if end != -1:
+                pos = end + 3
+        elif match["indent"] and match.start():
+            # A reference destination can be indented on the following line.
+            end = match.start() - 1
+            previous = text[text.rfind("\n", 0, end) + 1:end]
+            if REF_START_RE.fullmatch(previous):
+                visible.append(match[0].lstrip(" \t"))
+    else:
+        visible.append(text[pos:])
+    return "".join(visible)
+
+
+def srcset_targets(value: str) -> list[str]:
+    """Read image candidates, keeping commas inside data URLs."""
+    urls = []
+    while parts := value.lstrip(" \t\n\r\f,").split(None, 1):
+        urls.append(parts[0].rstrip(","))
+        if len(parts) == 1:
+            break
+        value = parts[1] if parts[0].endswith(",") else parts[1].partition(",")[2]
+    return urls
 
 
 class HTMLTargets(HTMLParser):
@@ -1988,9 +2010,11 @@ class HTMLTargets(HTMLParser):
         self.targets: list[str] = []
 
     def handle_starttag(self, tag, attrs):
-        key = {"a": "href", "img": "src"}.get(tag)
-        if key:
-            self.targets.extend(value.strip() for name, value in attrs if name == key and value)
+        keys = {"a": ("href",), "area": ("href",), "img": ("src", "srcset"),
+                "audio": ("src",), "video": ("src", "poster"), "source": ("src", "srcset")}
+        for name, value in attrs:
+            if value and name in keys.get(tag, ()):
+                self.targets.extend(srcset_targets(value) if name == "srcset" else [value.strip()])
 
 
 def markdown_targets(text: str) -> list[str]:
@@ -2004,7 +2028,7 @@ def markdown_targets(text: str) -> list[str]:
         if target:
             targets.append(target[1:].partition(">")[0] if target.startswith("<") else target.split()[0])
     # A reference definition can put its destination on the following line.
-    for match in re.finditer(r"^ {0,3}\[[^\]\n]+\]:[ \t]*(?:\n {0,3})?(?:<([^>\n]+)>|(\S+))", clean, re.M):
+    for match in re.finditer(r"^ {0,3}\[[^\]\n]+\]:[ \t]*(?:\n[ \t]*)?(?:<([^>\n]+)>|(\S+))", clean, re.M):
         targets.append(match[1] or match[2])
     return targets
 
@@ -2013,7 +2037,7 @@ def validate_markdown_links(targets: set[str], rel_path: str, text: str, errors:
     """Resolve against the edition tree, including generated files and their parent directories."""
     parent = Path(rel_path).parent
     for raw_target in markdown_targets(text):
-        if not raw_target or raw_target.lower().startswith(("#", "http://", "https://", "mailto:")):
+        if not raw_target or raw_target.lower().startswith(("#", "http://", "https://", "mailto:", "data:")):
             continue
         target_path = raw_target.split("#", 1)[0].split("?", 1)[0]
         if not target_path:

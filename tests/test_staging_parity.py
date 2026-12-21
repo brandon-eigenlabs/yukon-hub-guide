@@ -61,6 +61,32 @@ licence: MIT
 """)
         self.assertEqual(T.run_builder(self.staging, self.out), (0, ""))
 
+    def test_inline_examples_do_not_hide_later_links(self):
+        for example in ("A stray <!--", "Use `<!--` to start a comment.", "``a ` <!--``",
+                        "A `line\n<!--` next.", "<!-- ` -->", "`<!--` <!-- ` -->"):
+            with self.subTest(example=example):
+                text = example + "\n[missing](nope.md)\n[hidden](.hidden.md)"
+                errors = []
+                T.bes.validate_markdown_links(set(), "README.md", text, errors)
+                self.assertEqual(len(errors), 2, errors)
+        self.assertEqual(T.bes.markdown_targets("`<!--`\r\n<a href='hidden.md'>bad</a>"), ["hidden.md"])
+        self.assertEqual(T.bes.markdown_targets(
+            "<!-- ` [comment](hidden.md)\n```\n-->\n`[example](gone.md)` [live](ok.md)"
+        ), ["ok.md"])
+
+    def test_indented_references_and_embedded_media(self):
+        for link in ("[ref]:\n\t.hidden.md", "[ref]:\n    <.hidden.md>", "![alt](.hidden.md)",
+                     '<video poster=".hidden.md">', '<audio src=".hidden.md">',
+                     '<area href=".hidden.md">', '<source src=".hidden.md">',
+                     '<img srcset="data:image/png;base64,AA== 1x, .hidden.md 2x">',
+                     '<source srcset="inventory.json, .hidden.md 2x">'):
+            with self.subTest(link=link):
+                T.write_text(self.staging / "README.md", link)
+                self.refused("broken relative link")
+        T.write_text(self.staging / "README.md", '<img src="data:image/svg+xml;utf8,<svg/>" '
+                     'srcset="data:image/png;base64,AA== 1x, inventory.json 2x">')
+        self.assertEqual(T.run_builder(self.staging, self.out), (0, ""))
+
     def test_generated_directory_collides(self):
         T.write_text(self.staging / "Data/guide.md", "# Guide")
         self.refused("Data, data")
@@ -86,7 +112,7 @@ relations:
                           "experiments/other.md": "synthesis"})
 
     def test_frontmatter_boundaries_and_spelling(self):
-        for opening in ("Draft\n---", "----", "\u200b---", "---\ufeff"):
+        for opening in ("Draft\n---", "<!-- banner -->\n---", "----", "\u200b---", "---\ufeff"):
             T.write_text(self.staging / "README.md", opening + "\nstatus: verified\n----\n# A")
             self.refused("frontmatter must start on line 1")
         for other in ("", "licence: NOASSERTION\n"):
