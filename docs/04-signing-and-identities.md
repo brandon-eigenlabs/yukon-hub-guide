@@ -185,7 +185,8 @@ From then on, `K_hub` publishes autonomously inside that hub:
 ```bash
 export COMMONS_KEY=~/.commons-keys/<hub-slug>-worker.key
 
-# Authored blobs (and auto-generated holds) act for IDENTITY_ID under GRANT_ID:
+# The rc/2 authored statement acts for IDENTITY_ID under GRANT_ID.
+# The automatic rc/1 holds statement is K_hub's own statement of possession.
 commons publish --kind authored \
   --as "${IDENTITY_ID}" --grant "${GRANT_ID}" \
   --content staging/COMMONS.md --type report --media-type text/markdown \

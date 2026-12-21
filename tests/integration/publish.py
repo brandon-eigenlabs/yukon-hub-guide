@@ -1,0 +1,228 @@
+"""Offline integration check for the guide. Run from a clean guide checkout.
+All keys, stores, and inputs are disposable. No push, no remotes and no network calls.
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+src = Path(__file__).resolve().parents[2]
+assert (src / "scripts/build_edition_staging.py").is_file()
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp).resolve()
+    assert not any((a / ".git").exists() for a in root.parents), (
+        "Use a checkout whose parent is outside Git"
+    )
+    store, staging = root / "store", root / "staging"
+    store.mkdir()
+    staging.mkdir()
+    key = root / "dummy.key"
+    env = dict(PATH=os.environ["PATH"], HOME=str(root), COMMONS_KEY=str(key), LC_ALL="C")
+
+    def run(*cmd):
+        result = subprocess.run(cmd, cwd=store, env=env, text=True, capture_output=True)
+        if result.returncode:
+            raise RuntimeError((cmd[0], result.returncode, result.stderr[-1000:], result.stdout[-500:]))
+        return result.stdout
+
+    def load(path):
+        return json.loads(path.read_text())
+
+    print("Tier", 2 if "--tier2" in sys.argv else 1)
+    run("commons", "init")
+    run("git", "init", "-b", "next")
+    run("git", "config", "user.name", "Fixture")
+    run("git", "config", "user.email", "fixture@example.invalid")
+    run("commons", "key", "new", "--out", key)
+    signer = next(
+        line.split()[1]
+        for line in run("commons", "key", "show", key).splitlines()
+        if line.startswith("signer:")
+    )
+    tier2 = "--tier2" in sys.argv
+    controllers = [signer]
+    if tier2:
+        admin, admin_key, recovery = root / "admin", root / "admin.key", root / "cold.key"
+        run("commons", "init", admin)
+        for fresh in (admin_key, recovery):
+            run("commons", "key", "new", "--out", fresh)
+        cold = next(
+            line.split()[1]
+            for line in run("commons", "key", "show", recovery).splitlines()
+            if line.startswith("signer:")
+        )
+        identity = json.loads(
+            run("commons", "identity", "new", "--store", admin, "--key", admin_key, "--json")
+        )["statements"][0]["statement"]
+        controllers = [{"identity": identity}, {"key": cold}]
+    draft = root / "genesis.json"
+    draft.write_text(
+        json.dumps(
+            dict(
+                kind="genesis",
+                body=dict(
+                    type="collection",
+                    name="Disposable test",
+                    controllers=controllers,
+                    rule={"any_one": True},
+                ),
+            )
+        )
+    )
+    collection = json.loads(run("commons", "publish", "--draft", draft, "--json"))["statements"][0][
+        "statement"
+    ]
+    if tier2:
+        permissions = [
+            dict(kind="authored", targets=dict(any_content=True), amend="own"),
+            dict(kind="holds", targets=dict(any_content=True)),
+            dict(kind="edition", targets=dict(resources=[collection])),
+            dict(kind="withdraw_approval", targets=dict(resources=[collection])),
+        ]
+        grant = json.loads(
+            run(
+                "commons",
+                "identity",
+                "grant",
+                "--store",
+                admin,
+                "--key",
+                admin_key,
+                "--identity",
+                identity,
+                "--delegate",
+                signer,
+                "--delegate-inception",
+                collection,
+                "--permissions",
+                json.dumps(permissions),
+                "--json",
+            )
+        )["statements"][0]["statement"]
+        run("commons", "pull", admin)
+        env.update(IDENTITY_ID=identity, GRANT_ID=grant)
+    template = src / "templates/hub-control-plane"
+    for name in [".gitattributes", "hub-policy.json", ".github/workflows/hub-check.yml"]:
+        (store / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(template / name, store / name)
+
+    run("git", "add", ".gitattributes", "rc-store", ".github", "hub-policy.json")
+    run("git", "commit", "-m", "Initialize store")
+
+    def build(n, prev=None, inv=None, licence="NOASSERTION"):
+        out = root / f"drafts-{n}-{licence}"
+        args = [
+            sys.executable,
+            src / "scripts/build_edition_staging.py",
+            "--staging-dir",
+            staging,
+            "--collection",
+            collection,
+            "--challenge",
+            "demo/test",
+            "--tag",
+            f"edition-{n:03d}",
+            "--out-drafts",
+            out,
+            "--store",
+            store,
+            "--licence-data",
+            "NOASSERTION",
+            "--licence-prose",
+            licence,
+            "--redistribution",
+            "restricted",
+        ]
+        if prev:
+            args.extend(["--prev-edition", prev, "--prev-inventory", inv])
+        run(*args)
+        return out
+
+    def publish(out):
+        run("bash", out / "publish-commands.sh")
+        snapshot = set(store.glob("statements/*/*"))
+        run("bash", out / "publish-commands.sh")
+        assert snapshot == set(store.glob("statements/*/*"))
+        run("commons", "fsck")
+        report = json.loads(run("commons", "verify", collection, "--json"))
+        view = report["resource_view"]
+        digest = next(
+            x["member"] for x in view["membership"]["members"] if x.get("member_role") == "inventory"
+        )
+        assert digest == load(out / "publish-plan.json")["inventory_digest"]
+        approval = load(out / "receipts/edition.json")["statements"][0]["statement"]
+        run("commons", "verify", approval)
+        return view["current"], store / "blobs/sha256" / digest.split(":")[1], approval
+
+    def check_changes(approval):
+        (store / "README.md").write_text(f"# Fixture\nApproval {approval}\n")
+        for paths in (["README.md"], ["blobs", "statements"]):
+            run("git", "add", *paths)
+            run("git", "commit", "-m", f"Update {paths[0]}")
+            run("commons", "hub", "check", "--base", "HEAD~1")
+
+    def audit(pin, name):
+        wiki = root / name
+        run(
+            sys.executable,
+            src / "scripts/render_wiki_tree.py",
+            "--store",
+            store,
+            "--pin",
+            pin,
+            "--out",
+            wiki,
+            "--clean",
+        )
+        report = json.loads(
+            run(
+                sys.executable,
+                src / "scripts/verify_hub_and_wiki.py",
+                "--store",
+                store,
+                "--pin",
+                pin,
+                "--wiki-dir",
+                wiki,
+                "--json",
+            )
+        )
+        assert report["result"] == "pass", report
+
+
+    readme = staging / "README.md"
+    readme.write_text("# First edition\n")
+    (staging / "COMMONS.md").write_text("# Test fixture\n")
+    first = publish(build(1))
+    check_changes(first[2])
+    audit(first[2], "first")
+    readme.write_text("# Second edition\n")
+    second = publish(build(2, *first[:2]))
+    check_changes(second[2])
+    audit(second[2], "current")
+    audit(first[2], "previous")
+
+    if tier2:
+        statements = list(map(load, store.glob("statements/*/*")))
+        for kind in ("authored", "holds", "describes", "edition"):
+            delegated = kind in ("authored", "edition")
+            records = [st for st in statements if st["kind"] == kind]
+            assert records, kind
+            for st in records:
+                assert st["signer"] == signer
+                assert st["rc"] == ("rc/2" if delegated else "rc/1")
+                assert (identity in json.dumps(st)) == delegated
+
+    # A dry run succeeds with a warning if an approval is used as predecessor.
+    readme.write_text("# Third edition\n")
+    out = build(3, second[2], second[1])
+    before = set(store.glob("statements/*/*"))
+    result = subprocess.run(["bash", out / "publish-commands.sh"], cwd=store, env=env,
+                            text=True, capture_output=True)
+    assert result.returncode == 1, result
+    assert load(out / "receipts/preflight-edition.json")["warnings"]
+    assert before == set(store.glob("statements/*/*"))

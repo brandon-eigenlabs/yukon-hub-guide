@@ -40,3 +40,38 @@ jobs:
 
       - name: run helper script unit tests
         run: python3 -m unittest discover -s tests -v
+
+      - name: read the hub template's Commons revision
+        run: |
+          pin=$(sed -nE 's/^ +TOOL_REF: "([0-9a-f]{40})"$/\1/p' templates/hub-control-plane/.github/workflows/hub-check.yml)
+          [[ "$pin" =~ ^[0-9a-f]{40}$ ]]
+          echo "TOOL_REF=$pin" >> "$GITHUB_ENV"
+
+      - name: checkout research-commons tool (pinned)
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          repository: research-common/research-commons
+          ref: ${{ env.TOOL_REF }}
+          path: tool
+          persist-credentials: false
+
+      - name: set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: tool/go.mod
+          cache: false
+
+      - name: build commons binary
+        working-directory: tool
+        env:
+          CGO_ENABLED: "0"
+          GOFLAGS: -mod=readonly
+        run: |
+          go build -trimpath -o "$RUNNER_TEMP/commons" ./cmd/commons
+          test "$(git rev-parse HEAD)" = "$TOOL_REF"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+
+      - name: publish, verify and audit two editions in both signing tiers
+        run: |
+          python3 tests/integration/publish.py
+          python3 tests/integration/publish.py --tier2
