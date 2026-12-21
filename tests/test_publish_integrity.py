@@ -23,7 +23,15 @@ T = P.T
 # Like commons, the fake keeps the kind and body of a signed draft in its statement file, where the script reads
 # the predecessors of an edition statement. After a step whose draft or content path has FAKE_THEN_EDIT_AT in it is
 # signed, the fake adds a line to the file that FAKE_THEN_EDIT names: a file changed while the script was running.
-FAKE = P.FAKE_COMMONS + r'''
+FAKE = P.FAKE_COMMONS.replace('args = sys.argv[1:]', r'''
+args = sys.argv[1:]
+if args[0] == "verify":
+    inventory = Path.cwd().parent / "prev-inventory.json"
+    digest = "sha256:" + __import__("hashlib").sha256(inventory.read_bytes()).hexdigest()
+    print(json.dumps({"resource_view": {"resource": args[1], "current": "OTHER_EDITION",
+                      "membership": {"members": [{"member_role": "inventory", "member": digest}]}}}))
+    sys.exit(0)
+'''.replace("OTHER_EDITION", P.OTHER_EDITION)) + r'''
 if "--draft" in args:
     draft = json.loads(Path(subject).read_text(encoding="utf-8"))
     (log / statement).write_text(

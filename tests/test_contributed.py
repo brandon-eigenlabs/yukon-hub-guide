@@ -10,6 +10,7 @@ import os
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 from typing import Any
 
@@ -119,7 +120,9 @@ class ContributedFileTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def build(self, name: str, *extra: str, tag: str = "edition-001") -> tuple[int, str]:
-        return T.run_builder(self.staging, self.root / name, *extra, tag=tag)
+        # These synthetic stores have no real approvals. Real predecessor checks run in integration tests.
+        with mock.patch.object(T.bes, "verify_predecessor"):
+            return T.run_builder(self.staging, self.root / name, *extra, tag=tag)
 
     def plan(self, name: str) -> dict[str, Any]:
         return json.loads((self.root / name / "publish-plan.json").read_text(encoding="utf-8"))
@@ -402,7 +405,7 @@ class ContributedFileTests(unittest.TestCase):
         plan = self.plan("rewritten")
         self.assertEqual(plan["contributed"], [])
         page = next(item for item in plan["publish_blobs"] if item["path"] == PAGE)
-        self.assertEqual((page["licence"], page["supersedes"]), ("CC-BY-4.0", self.digest))
+        self.assertEqual((page["licence"], page["supersedes"]), ("NOASSERTION", self.digest))
         self.assertNotIn("author", page)
 
     def test_the_hub_signs_its_own_bytes_again_and_never_anyone_elses(self) -> None:

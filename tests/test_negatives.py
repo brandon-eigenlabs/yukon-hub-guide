@@ -41,7 +41,7 @@ def unaccepted() -> dict[str, Any]:
         "schema": "yukon-commons-unaccepted/1",
         "challenge": "eigenlabs/demo",
         "captured_at": "2026-12-15T00:00:00Z",
-        "licence": "CC0-1.0",
+        "licence": "NOASSERTION",
         "rights_notice": "Facts extracted from public Yukon records.",
         "source": "The public listing, yukon submissions eigenlabs/demo --all --json, at the snapshot.",
         "submission_url_template": "https://example.org/submissions/{submission_id}",
@@ -87,7 +87,7 @@ def register() -> dict[str, Any]:
         "schema": "yukon-commons-negatives/1",
         "challenge": "eigenlabs/demo",
         "as_of": "2026-12-15",
-        "licence": "CC0-1.0",
+        "licence": "NOASSERTION",
         "negatives": [
             entry(
                 id="example-dead-end", title="Why the example route costs too much", kind="resource-bound",
@@ -115,7 +115,7 @@ def register() -> dict[str, Any]:
 def leads(*states: tuple[str, str]) -> dict[str, Any]:
     """data/leads.json with one lead per (id, state)."""
     return {
-        "schema": "yukon-commons-leads/1", "challenge": "eigenlabs/demo", "as_of": "2026-12-15", "licence": "CC0-1.0",
+        "schema": "yukon-commons-leads/1", "challenge": "eigenlabs/demo", "as_of": "2026-12-15", "licence": "NOASSERTION",
         "leads": [
             {
                 "id": lead, "title": "Example lead", "state": state, "hypothesis": "A cheaper encoding fits.",
