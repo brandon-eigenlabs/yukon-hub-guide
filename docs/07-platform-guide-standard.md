@@ -6,7 +6,7 @@ Use a single challenge hub for the research record, including multiple tracks. K
 
 Pass `--guide --challenge yukon/solver-guide` with a stable editorial slug. Record the ranking method, capture time and coverage in `COMMONS.md`. The inventory declares `scope: platform`. Logical references use `urn:rc:yukon:platform:<slug>:…`. Content digests work as in any other hub.
 
-Use [data/priorities.json](../schemas/priorities.schema.json) for the index. Its `ranked` and `not_accepting` arrays list the covered challenges. Each ``rank`` must be an integer from 1 through 9,007,199,254,740,991, including when written in exponent notation. The schema checks the common fields and leaves room for the hub’s scoring details. Put short reports in `briefs/` and link each to the relevant challenge hub and edition. Keep full submission records, proofs and negative results with the challenge. An example index follows.
+Use [data/priorities.json](../schemas/priorities.schema.json) for the index. Its `ranked` and `not_accepting` arrays list the covered challenges. Each `rank` must be an integer from 1 through 9,007,199,254,740,991, including when written in exponent notation. The schema checks the common fields and leaves room for the hub’s scoring details. Put short reports in `briefs/` and link each to the relevant challenge hub and edition. Keep full submission records, proofs and negative results with the challenge. An example index follows.
 
 ```json
 {
