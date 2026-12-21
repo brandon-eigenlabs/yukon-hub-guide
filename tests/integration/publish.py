@@ -113,8 +113,8 @@ with tempfile.TemporaryDirectory() as temp:
     run("git", "add", ".gitattributes", "rc-store", ".github", "hub-policy.json")
     run("git", "commit", "-m", "Initialize store")
 
-    def build(n, prev=None, inv=None, licence="NOASSERTION"):
-        out = root / f"drafts-{n}-{licence}"
+    def build(n, prev=None, inv=None, *, offline=False):
+        out = root / f"drafts-{n}"
         args = [
             sys.executable,
             src / "scripts/build_edition_staging.py",
@@ -128,15 +128,15 @@ with tempfile.TemporaryDirectory() as temp:
             f"edition-{n:03d}",
             "--out-drafts",
             out,
-            "--store",
-            store,
             "--licence-data",
             "NOASSERTION",
             "--licence-prose",
-            licence,
+            "NOASSERTION",
             "--redistribution",
             "restricted",
         ]
+        if not offline:
+            args.extend(["--store", store])
         if prev:
             args.extend(["--prev-edition", prev, "--prev-inventory", inv])
         run(*args)
@@ -215,11 +215,11 @@ with tempfile.TemporaryDirectory() as temp:
             for st in records:
                 assert st["signer"] == signer
                 assert st["rc"] == ("rc/2" if delegated else "rc/1")
-                assert (identity in json.dumps(st)) == delegated
+                assert (st.get("x_actor_v1", {}).get("identity") == identity) == delegated
 
     # A dry run succeeds with a warning if an approval is used as predecessor.
     readme.write_text("# Third edition\n")
-    out = build(3, second[2], second[1])
+    out = build(3, second[2], second[1], offline=True)
     before = set(store.glob("statements/*/*"))
     result = subprocess.run(["bash", out / "publish-commands.sh"], cwd=store, env=env,
                             text=True, capture_output=True)
