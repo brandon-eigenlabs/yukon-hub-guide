@@ -433,7 +433,7 @@ def run_commons_report(store_dir: Path, target: str, commons_bin: str | None = N
     """
     binary = commons_bin or shutil.which("commons")
     if not binary:
-        raise InventoryError("no commons binary found: pass --commons-bin, or pass --pin-report with a saved report")
+        raise InventoryError("no commons binary found: put the pinned commons executable on PATH")
     report = _run_commons(binary, store_dir, ["verify", target, "--json"])
     pinned = report.get("pinned_edition")
     if (

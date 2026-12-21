@@ -50,6 +50,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import hub_inventory  # noqa: E402
 import hub_data  # noqa: E402
 import hub_negatives  # noqa: E402
 
@@ -2911,10 +2912,8 @@ def check_out_drafts(out_drafts: Path) -> None:
     and it skips a step whose receipt holds. These are the receipts of the drafts
     that were signed, and a build here would write over those drafts.
 
-    The script of a new build stops before signing anything only when its
-    receipts folder holds the receipt of an edition statement signed from another
-    draft: once the edition step of the earlier build is signed, and only if the
-    new script runs with the same receipts folder. If only authored or describes
+    The script also checks the authorized predecessor in the publication
+    store, including when this receipts folder is new. If only authored or describes
     steps were signed, it signs the new drafts, and what was signed from the old
     ones and the new ones do not repeat stays in the store, in no edition. Then
     the refusal says to finish that edition with its own script and the same
@@ -2937,15 +2936,16 @@ def check_out_drafts(out_drafts: Path) -> None:
             # wrote the drafts: say so now.
             raise ArgumentError(
                 f"{receipts} is not a folder, so publish-commands.sh could keep no receipt there, and this script "
-                f"cannot tell whether a step of {out_drafts} is signed. Nothing was written. Pass a new --out-drafts "
-                "directory, or remove it if it holds no receipt."
+                f"cannot tell whether a step of {out_drafts} is signed. Nothing was written. "
+                "Restore the original receipts and check the signing store before resuming. Signing a competing edition can fork the collection."
             )
         return
 
     def unreadable(what: Path, exc: OSError) -> ArgumentError:
         return ArgumentError(
             f"{what} cannot be read ({exc.strerror or exc}), so this script cannot tell whether a step of "
-            f"{out_drafts} is signed. Nothing was written. Make it readable, or pass a new --out-drafts directory."
+            f"{out_drafts} is signed. Nothing was written. Make it readable and check the store first. "
+            "Signing a competing edition can fork the collection."
         )
 
     try:
@@ -2961,7 +2961,7 @@ def check_out_drafts(out_drafts: Path) -> None:
             if not stat.S_ISREG(entry.stat().st_mode):
                 raise ArgumentError(
                     f"{entry} is not a file, so this script cannot tell whether a step of {out_drafts} is signed. "
-                    "Nothing was written. Pass a new --out-drafts directory, or remove it if it holds no receipt."
+                    "Nothing was written. Restore the original receipts and check the signing store before resuming. Signing a competing edition can fork the collection."
                 )
             text = entry.read_bytes().decode("utf-8", errors="replace")
         except OSError as exc:
@@ -2989,9 +2989,8 @@ def check_out_drafts(out_drafts: Path) -> None:
         raise ArgumentError(
             f"part of {out_drafts} is signed: {receipts} holds the receipt of a committed step ({signed[0]}{more}). "
             "Nothing was written. To finish that edition, run its own publish-commands.sh again with the same "
-            f"receipts folder, {receipts}: it skips what is signed. To build again, pass a new --out-drafts "
-            "directory: the receipts here are those of the drafts that were signed, and a build here would write "
-            f"over those drafts. {rehearsal}"
+            f"receipts folder, {receipts}: it skips what is signed. Preserve those drafts. Check the store for "
+            f"an existing approval before considering a replacement. Signing a competing edition can fork the collection. {rehearsal}"
         )
 
 
@@ -3006,6 +3005,32 @@ class PreviousInventory:
     # path to the row of a file its contributor signed (a row with "author"): its content, author, type,
     # media type and licence. The next edition finds the file by its content and checks it against the store.
     contributed: dict[str, dict[str, str]] = field(default_factory=dict)
+
+
+def verify_predecessor(store: Path, collection: str, edition: str, digest: str | None) -> None:
+    """Check even genesis and full builds, which have no inventory to compare."""
+    try:
+        report = hub_inventory.run_commons_report(store, collection, os.getenv("COMMONS"))
+        view = report.get("resource_view")
+        if not isinstance(view, dict):
+            raise ArgumentError(f"no resource_view for collection {collection}")
+        if view.get("resource") != collection:
+            raise ArgumentError(f"expected collection {collection}, got resource_view.resource {view.get('resource')!r}")
+        if view.get("current") != edition:
+            raise ArgumentError(
+                f"expected predecessor {edition}, got resource_view.current {view.get('current')!r} for {collection}. "
+                "Check for an existing approval before rebuilding. Signing a competing edition can fork the collection."
+            )
+        if digest is None:
+            return
+        selection = hub_inventory.selection_from_report(report)
+        if selection.edition != edition:
+            raise ArgumentError(f"expected inventory of {edition}, got membership for {selection.edition}")
+        expected = hub_inventory.inventory_digest_of(selection)
+    except hub_inventory.InventoryError as exc:
+        raise ArgumentError(f"cannot verify predecessor {edition} for {collection} in {store}: {exc}") from exc
+    if expected != digest:
+        raise ArgumentError(f"--prev-inventory digest {digest} differs from {expected} selected by {edition}")
 
 
 def read_previous_inventory(path: Path, collection: str) -> PreviousInventory:
@@ -3347,6 +3372,29 @@ def stopped(out_drafts: Path) -> int:
     return 1
 
 
+# The publisher runs away from the guide checkout. Check the live collection
+# report with jq, even for an offline plan or a new receipts directory.
+CHECK_CURRENT = r"""
+if length != 1 or (.[0].resource_view | type) != "object" then
+  error("expected one collection report for \($collection)")
+else .[0] end
+| if has("exit") and .exit != 0 then error("commons reported exit \(.exit)") else .resource_view end
+| if .resource != $collection then
+    error("expected collection \($collection), got \(.resource | tojson)")
+  else . end
+| [(.membership.members // [])[] | select(.by == "content" and .member_role == "inventory") | .member] as $held
+| if .current != $previous then
+    error("expected predecessor \($previous), got resource_view.current \(.current | tojson). "
+          + "Current inventories \($held | tojson). "
+          + (if $held == [$planned] then
+               "This inventory is already selected. Check the approval and receipts before doing anything else."
+             else "Signing a competing edition can fork the collection." end))
+  elif $digest != "" and $held != [$digest] then
+    error("expected previous inventory \($digest) for \($previous), got \($held | tojson)")
+  else true end
+""".strip()
+
+
 def generate_publish_script(
     staging_dir: Path,
     drafts_dir: Path,
@@ -3390,7 +3438,9 @@ def generate_publish_script(
     predecessors with those of the edition draft: the same predecessors make it
     another build of this edition, which must not be signed twice.
 
-    The script first dry-runs the edition statement, so an edition too large to
+    The script checks the current predecessor and any previous inventory in
+    the publication store before signing and again before edition approval.
+    It first dry-runs the edition statement, so an edition too large to
     sign is refused before any other statement is signed. After the last step it
     checks that the store holds the bytes of every file in `listed`, the (path,
     digest) of each file the edition lists, the inventory among them.
@@ -3563,6 +3613,20 @@ def generate_publish_script(
         "",
         'command -v jq >/dev/null || { echo "error: jq is required to read publish receipts" >&2; exit 1; }',
         '',
+        'check_predecessor() {',
+        '  local report',
+        f'  if ! report=$("$COMMONS" verify {plan["collection"]} --json); then',
+        f'    echo "error: commons could not verify collection {plan["collection"]} for predecessor {plan["prev_edition"]}. Check the store before resuming." >&2',
+        '    exit 1',
+        '  fi',
+        f'  if ! jq -se --arg collection {plan["collection"]} --arg previous {plan["prev_edition"]} \\',
+        f'      --arg digest {shlex.quote(plan["previous_inventory"] or "")} --arg planned {plan["inventory_digest"]} \\',
+        f'      {shlex.quote(CHECK_CURRENT)} <<< "$report" >/dev/null; then',
+        '    echo "error: publication stopped. Preserve the drafts, receipts and store. See docs/05, When Something Goes Wrong." >&2',
+        '    exit 1',
+        '  fi',
+        '}',
+        '',
         '# Parse the whole receipt before returning any IDs. A failed parse is not a refusal.',
         'receipt_ids() {',
         '  jq -ser \'select(length == 1) | .[0] | select(type == "object" and .committed == true)',
@@ -3656,6 +3720,8 @@ def generate_publish_script(
         "    fi",
         "    exit 1",
         "  fi",
+        '  # Another publisher may have advanced the collection while we signed the files.',
+        '  if [ "$name" = "$EDITION_STEP" ]; then check_predecessor; fi',
         "  local rc=0",
         '  can_write "$RECEIPTS/$name.partial"',
         '  "$@" > "$RECEIPTS/$name.partial" || rc=$?',
@@ -3836,6 +3902,7 @@ def generate_publish_script(
         "  else",
         '    echo "preflight ok: the edition statement is $PRE_BYTES of $PRE_LIMIT signed bytes"',
         "  fi",
+        "  check_predecessor",
         "fi",
         "",
     ]
@@ -3980,7 +4047,8 @@ def main(argv: list[str] | None = None) -> int:
         "--store",
         type=Path,
         default=None,
-        help="The hub store checkout (the directory holding rc-store), with the contributors' pull requests merged "
+        help="Check the current predecessor and any --prev-inventory with commons verify before writing drafts. "
+        "The hub store checkout (the directory holding rc-store), with the contributors' pull requests merged "
         "and pulled. Pass it on every build: a new or changed file whose bytes a key other than the hub's has signed "
         "is then taken only with --contributed, and never signed by this hub. The hub's keys are the signer of the "
         "collection's genesis and the keys its controllers name. Needed with --contributed, and when "
@@ -4064,6 +4132,8 @@ def main(argv: list[str] | None = None) -> int:
             previous = read_previous_inventory(args.prev_inventory, args.collection)
             prev_map, prev_roles, prev_inv_digest = previous.contents, previous.roles, previous.digest
             prev_contributed = previous.contributed
+            if args.store is None:
+                print("note: predecessor inventory unchecked offline. The publisher verifies it before signing.", file=sys.stderr)
             if previous.tag == args.tag:
                 print(
                     f"warning: --prev-inventory {args.prev_inventory} carries the tag '{previous.tag}', which is the "
@@ -4072,6 +4142,8 @@ def main(argv: list[str] | None = None) -> int:
                     "directory, files that changed since the last edition are taken for unchanged and are not published.",
                     file=sys.stderr,
                 )
+        if args.store is not None:
+            verify_predecessor(args.store, args.collection, prev_edition, prev_inv_digest)
     except ArgumentError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -4442,6 +4514,8 @@ def main(argv: list[str] | None = None) -> int:
         "signed_string_limit": SIGNED_STRING_LIMIT,
         "publish_blobs": publish_blobs,
         "skipped_unchanged": skipped_unchanged,
+        "previous_inventory": prev_inv_digest,
+        "predecessor_checked": args.store is not None,
         "contributed": taken_as_signed,
         "describes_drafts": emitted_describes,
         "reannotated": [{"path": path, "because": reannotated[path]} for path in sorted(reannotated)],
