@@ -28,6 +28,7 @@ import subprocess
 import unicodedata
 from collections import Counter
 from dataclasses import dataclass, field
+from decimal import Decimal, InvalidOperation
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -59,7 +60,7 @@ def _not_a_number(name: str) -> Any:
     raise InventoryError(f"{name} is not a JSON number (RFC 8259)")
 
 
-def load_json_unique(data: bytes, what: str) -> Any:
+def load_json_unique(data: bytes, what: str, *, exact: bool = False) -> Any:
     """Parse JSON, refusing a repeated key in any object, and NaN and Infinity.
 
     A JSON parser that keeps the last of two equal keys and one that keeps the
@@ -75,12 +76,13 @@ def load_json_unique(data: bytes, what: str) -> Any:
     except UnicodeDecodeError as exc:
         raise InventoryError(f"{what} is not UTF-8: {exc}") from exc
     try:
-        return json.loads(text, object_pairs_hook=_unique_object, parse_constant=_not_a_number)
+        return json.loads(text, object_pairs_hook=_unique_object, parse_constant=_not_a_number,
+                          parse_float=Decimal if exact else float)
     except InventoryError as exc:
         raise InventoryError(f"{what}: {exc}") from exc
     except json.JSONDecodeError as exc:
         raise InventoryError(f"{what} is not valid JSON: {exc}") from exc
-    except ValueError as exc:
+    except (ValueError, InvalidOperation) as exc:
         raise InventoryError(f"{what} cannot be read as JSON: {exc}") from exc
 
 

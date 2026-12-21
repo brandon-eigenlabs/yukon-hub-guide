@@ -46,6 +46,7 @@
           "id": { "type": "string", "minLength": 8 },
           "short_id": { "type": "string", "minLength": 6, "maxLength": 16 },
           "title": { "type": "string" },
+          "benchmark_id": { "type": "string", "minLength": 1 },
           "track": { "type": "string", "minLength": 1 },
           "status": {
             "type": "string",
@@ -56,6 +57,8 @@
             "description": "The promotion outcome, kept apart from `status`. Record the value that was captured from Yukon and do not fold one into another: a row captured as `superseded` stays `superseded`, and one captured as `failed` stays `failed`, not `unpromoted`. `queued` (which the Yukon CLI shows as \"verifying\") and `promoting` are not settled yet.",
             "enum": ["promoted", "superseded", "unpromoted", "failed", "queued", "promoting", "pareto-frontier", "pareto-dominated", "baseline", "none"]
           },
+          "commit_source": { "enum": ["platform", "branch-derived"] },
+          "attribution_http_status": { "type": "integer", "minimum": 100, "maximum": 599 },
           "evaluated_commit": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
           "created_at": { "type": "string", "format": "date-time" },
           "author": { "type": "string" },

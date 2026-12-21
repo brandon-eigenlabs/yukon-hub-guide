@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/brandon-eigenlabs/yukon-hub-guide/schemas/priorities.schema.json",
+  "title": "Yukon platform priorities (yukon-commons-priorities/1)",
+  "type": "object",
+  "required": ["schema", "scope", "captured_at", "ranked", "not_accepting"],
+  "properties": {
+    "schema": { "const": "yukon-commons-priorities/1" },
+    "scope": { "const": "platform" },
+    "captured_at": { "type": "string", "format": "date-time" },
+    "licence": { "type": "string", "minLength": 2 },
+    "ranked": {
+      "type": "array",
+      "items": {
+        "type": "object", "required": ["challenge", "rank"],
+        "properties": {
+          "challenge": { "type": "string", "minLength": 1 },
+          "rank": { "type": "integer", "minimum": 1 }
+        }
+      }
+    },
+    "not_accepting": {
+      "type": "array",
+      "items": {
+        "type": "object", "required": ["challenge"],
+        "properties": { "challenge": { "type": "string", "minLength": 1 } }
+      }
+    }
+  }
+}

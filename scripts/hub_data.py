@@ -51,7 +51,9 @@ DATA_PATHS = (FRONTIER_PATH, SUBMISSIONS_PATH, LEADS_PATH, BIBLIOGRAPHY_PATH)
 # (hub_negatives.SCHEMAS), a published version is never tightened: a change that would refuse a file it
 # accepts gets a new version and a new file, added here, so that a signed edition is always read against
 # the version it declares.
+PRIORITIES_PATH = "data/priorities.json"
 SCHEMAS = {
+    PRIORITIES_PATH: {"yukon-commons-priorities/1": "priorities.schema.json"},
     INVENTORY_PATH: {"yukon-commons-inventory/1": "inventory.schema.json"},
     FRONTIER_PATH: {"yukon-commons-frontier/1": "frontier.schema.json"},
     SUBMISSIONS_PATH: {"yukon-commons-submissions/1": "submissions.schema.json"},
@@ -91,7 +93,7 @@ def file_findings(path: str, raw: bytes, strict: bool = False) -> tuple[list[Fin
     InventoryError for whatever it cannot read, and RecursionError for nesting deeper than Python follows.
     """
     try:
-        doc = load_json_unique(raw, path)
+        doc = load_json_unique(raw, path, exact=True)
     except InventoryError as exc:
         return [("data-json-invalid", str(exc), {"path": path})], None
     except RecursionError:
@@ -113,6 +115,13 @@ def file_findings(path: str, raw: bytes, strict: bool = False) -> tuple[list[Fin
         return [("data-json-invalid", f"{path} is nested too deeply to be checked", {"path": path})], None
     if path == INVENTORY_PATH:
         problems = [_row_of(problem, doc) for problem in problems]
+    if strict and path == FRONTIER_PATH and not problems:
+        for idx, row in enumerate(doc["accepted_submissions"]):
+            if row["status"] not in ("accepted", "baseline"):
+                problems.append(
+                    f"$.accepted_submissions[{idx}].status ({row['submission_id']}): "
+                    f"{row['status']} belongs in the lineage or unaccepted capture, outside the frontier"
+                )
     return [
         ("data-schema-invalid", f"{path} does not match schemas/{SCHEMAS[path][declared]}: {problem}", {"path": path})
         for problem in problems
@@ -164,3 +173,26 @@ def check(paths: Iterable[str], read: Callable[[str], bytes | None], strict: boo
     if unread:
         said.append(f"not read, since the store does not hold {'it' if len(unread) == 1 else 'them'}: {', '.join(unread)}")
     return found, "; ".join(said)
+
+
+def scope_errors(path: str, doc: Any, challenge: str, benchmarks: set[str], guide: bool) -> list[str]:
+    """Check new captures against the editorial scope. The schema reader handles malformed rows."""
+    if path == PRIORITIES_PATH:
+        return [] if guide else [f"{path} requires --guide for a cross-challenge hub"]
+    if not isinstance(doc, dict):
+        return []
+    if "challenge" in doc and doc["challenge"] != challenge:
+        return [f"{path}: challenge {_short(doc.get('challenge'))} differs from --challenge {challenge}"]
+    if not benchmarks:
+        return []
+    problems = []
+    for key in ("tracks", "accepted_submissions", "nodes", "rows"):
+        rows = doc.get(key)
+        if not isinstance(rows, list):
+            continue
+        for idx, row in enumerate(rows):
+            if isinstance(row, dict):
+                bid = row.get("benchmark_id")
+                if not isinstance(bid, str) or bid not in benchmarks:
+                    problems.append(f"{path}: {key}[{idx}].benchmark_id {_short(bid)} missing or outside --family-benchmark")
+    return problems

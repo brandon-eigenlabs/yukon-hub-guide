@@ -592,6 +592,10 @@ class ChallengeTests(unittest.TestCase):
             )
             for n, challenge in enumerate(accepted):
                 with self.subTest(challenge=challenge):
+                    for path in (staging / "data").glob("*.json"):
+                        doc = json.loads(path.read_text())
+                        doc["challenge"] = challenge
+                        path.write_text(json.dumps(doc))
                     rc, _out, err = build(staging, root / f"accepted-{n}", challenge=challenge)
                     self.assertEqual(rc, 0, err)
                     graph = json.loads((staging / "data" / "semantic-graph.jsonld").read_text(encoding="utf-8"))

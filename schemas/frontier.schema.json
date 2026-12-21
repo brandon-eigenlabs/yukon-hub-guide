@@ -97,6 +97,8 @@
           },
           "created_at": { "type": "string", "format": "date-time" },
           "evaluated_at": { "type": "string", "format": "date-time" },
+          "commit_source": { "enum": ["platform", "branch-derived"] },
+          "attribution_http_status": { "type": "integer", "minimum": 100, "maximum": 599 },
           "evaluated_commit": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
           "evaluation_source_ref": { "type": "string" },
           "solver": { "type": "string" },

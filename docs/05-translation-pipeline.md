@@ -43,6 +43,8 @@ Written for `commons` at `9acf9885ec22147fa160745b83bc6400daf23ac4` (`next`). Wh
 
 ## Step 1 — Extract Yukon Competition Ground Truth (Read-Only)
 
+For benchmark families and cross-challenge indexes, follow [the scope rules](07-platform-guide-standard.md). Use exactly the same `challenge` in the six standard datasets as in `--challenge`. Keep only accepted and baseline rows in the frontier, regardless of promotion outcome. Put other statuses in the unaccepted capture and, when needed, lineage. Exact metric validation reads decimal tokens before conversion to binary floats. A register naming a lead requires its catalogue in `data/leads.json`. Auditing an earlier edition reports when this check was skipped.
+
 Work in `work/` (see above). Never execute untrusted submission code or commit raw private API tokens.
 
 ```bash

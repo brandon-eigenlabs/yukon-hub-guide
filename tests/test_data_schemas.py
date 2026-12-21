@@ -337,7 +337,7 @@ class SchemaReaderTests(unittest.TestCase):
 
     def test_every_node_uses_only_what_the_reader_reads(self) -> None:
         names = sorted({name for versions in (*hd.SCHEMAS.values(), *hn.SCHEMAS.values()) for name in versions.values()})
-        self.assertEqual(len(names), 7, names)
+        self.assertEqual(len(names), 8, names)
         for name in names:
             nodes = dict(schema_nodes(json.loads((hn.SCHEMA_DIR / name).read_text(encoding="utf-8"))))
             for where, node in nodes.items():
@@ -414,7 +414,7 @@ class BuilderTests(unittest.TestCase):
             staging = staged(root, docs)
             # The negative results' problems come in the same list.
             for rel, body in N.negatives_files().items():
-                if rel != hn.INDEX_PATH:
+                if rel not in (hn.INDEX_PATH, hd.LEADS_PATH):
                     T.write_text(staging / rel, body.decode("utf-8").replace("[All negative results](README.md)", "All negative results"))
             rc, _out, err = N.build(staging, root / "drafts")
             lines = stopped_on(err)
@@ -574,6 +574,8 @@ class AuditorTests(unittest.TestCase):
         with contextlib.ExitStack() as stack:
             stack.enter_context(mock.patch.object(bes.hub_data, "file_findings", return_value=([], None)))
             if loose:
+                # Simulate the historical builder that skipped the lead cross-check.
+                stack.enter_context(mock.patch.object(bes.hub_negatives, "check", return_value=([], "legacy")))
                 stack.enter_context(mock.patch.object(bes, "check_ijson_bounds", lambda *args: None))
                 stack.callback(sys.set_int_max_str_digits, sys.get_int_max_str_digits())
                 sys.set_int_max_str_digits(0)
@@ -632,7 +634,7 @@ class AuditorTests(unittest.TestCase):
         # An integer longer than Python converts stopped the audit (`audit-stopped`), and NaN and Infinity passed. The
         # negative results read data/leads.json too, for the leads their register names.
         for name, docs, said in (
-            ("an integer longer than Python converts", {hd.LEADS_PATH: LONG, **N.negatives_files()}, "data/leads.json cannot be read as JSON: "),
+            ("an integer longer than Python converts", {**N.negatives_files(), hd.LEADS_PATH: LONG}, "data/leads.json cannot be read as JSON: "),
             ("NaN", {hd.FRONTIER_PATH: with_constant(frontier(), "NaN")}, "data/frontier.json: NaN is not a JSON number (RFC 8259)"),
             ("Infinity", {hd.FRONTIER_PATH: with_constant(frontier(), "Infinity")}, "data/frontier.json: Infinity is not a JSON number (RFC 8259)"),
         ):
