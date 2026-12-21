@@ -362,10 +362,15 @@ class SchemaTests(unittest.TestCase):
             problems = hn.schema_problems(schema, doc)
             self.assertEqual(len(problems), 1, problems)
             self.assertIn(said, problems[0])
-        # RFC 3339 allows a lower-case t and z.
-        doc = unaccepted()
-        doc["rows"][0]["created_at"] = "2026-12-10t00:00:00z"
-        self.assertEqual(hn.schema_problems(schema, doc), [])
+        # RFC 3339 allows a lower-case t and z, and offsets from -23:59 to +23:59.
+        for value in ("2026-12-10t00:00:00z", "2026-12-10T05:30:00+05:30", "2026-12-10T00:00:00-23:59"):
+            doc = unaccepted()
+            doc["rows"][0]["created_at"] = value
+            self.assertEqual(hn.schema_problems(schema, doc), [], value)
+        for value in ("2026-12-10T00:00:00+24:00", "2026-12-10T00:00:00-05:60", "2026-12-10T00:00:00+99:99"):
+            doc = unaccepted()
+            doc["rows"][0]["created_at"] = value
+            self.assertEqual(hn.schema_problems(schema, doc), [f'$.rows[0].created_at: "{value}" is not a date-time'])
         # A pattern's `$` is the end of the string: an id cannot end in a line feed.
         doc = unaccepted()
         doc["classes"][0]["id"] = "packaging\n"
@@ -484,6 +489,14 @@ class CheckTests(unittest.TestCase):
             ("JSON with a repeated key", lambda files: files.update({hn.REGISTER_PATH: b'{"schema": 1, "schema": 2}'}), "negatives-json-invalid", 1),
             ("bytes that are not JSON", lambda files: files.update({hn.UNACCEPTED_PATH: b"rows: none"}), "negatives-json-invalid", 1),
             ("JSON nested too deeply to be checked", nested, "negatives-json-invalid", 1),
+            # Read as the other data files are (hub_inventory.load_json_unique): RFC 8259 has no NaN, and an integer longer
+            # than Python converts stopped the auditor.
+            ("NaN, which is not JSON", with_unaccepted(lambda doc: doc["rows"][0].update(claimed=float("nan"))), "negatives-json-invalid", 1),
+            (
+                "an integer longer than Python converts",
+                lambda files: files.update({hn.UNACCEPTED_PATH: files[hn.UNACCEPTED_PATH].replace(b'"claimed": null', b'"claimed": ' + b"1" * 5000, 1)}),
+                "negatives-json-invalid", 1,
+            ),
             ("a row Yukon accepted", with_unaccepted(lambda doc: doc["rows"][0].update(status="accepted")), "negatives-schema-invalid", 1),
             ("a float in the register", with_register(lambda doc: doc["negatives"][2].update(rows=1.0)), "negatives-schema-invalid", 1),
             (

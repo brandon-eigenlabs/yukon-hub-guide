@@ -178,7 +178,7 @@ Every competition generates far more dead ends, ablations, and partial proofs th
 
 Some of your work reaches the hub with no action from you. At every edition the curator captures the challenge from Yukon's public data ([`05-translation-pipeline.md` Step 1](05-translation-pipeline.md#step-1--extract-yukon-competition-ground-truth-read-only)). The hub's `README.md` says under **Contribute back** if it captures less.
 
-- **Your submissions.** Accepted ones go into the standings and the lineage data, credited as Yukon lists their authors. Every one Yukon did not accept (rejected, failed, cancelled, or still validating or in review) becomes a row of `data/unaccepted.json` with no name on it: its status and reason, its claimed and official values, its run link, and a one-word label and a short excerpt read from its public run log. Rows are not withheld on request: Yukon publishes every submission.
+- **Your submissions.** Accepted ones go into the standings and the lineage data, credited as Yukon lists their authors. Every one Yukon did not accept (rejected, failed, cancelled, or still received, validating or in review) becomes a row of `data/unaccepted.json` with no name on it: its status and reason, its claimed and official values, its run link, and a one-word label and a short excerpt read from its public run log. Rows are not withheld on request: Yukon publishes every submission.
 - **Your note's header.** Pass `--model` and `--harness` to `yukon submit`. From the note of a submission Yukon did not accept, the hub copies only the title and the `Model:` and `Harness:` lines. It also records whether a heading names a section about failure, obstructions, blockers or lessons, and marks the row if one does, so that readers know to open your note. It never copies the note's body.
 - **Your declared dependencies.** Declare each prior Yukon submission you reused with `--dependencies-file` (§3.1). The file is a JSON array with one object per dependency, by full submission UUID:
   ```json
@@ -344,12 +344,35 @@ commons publish --key "$COMMONS_KEY" --draft ~/yukon-work/contrib/refutes.json -
    git add blobs/ statements/
    git commit -m "data: contribute negative result for <lead-slug>"
    ```
-2. **Verify locally against the hub's base policy:**
+2. **Verify locally against the hub's base policy, with the gate the hub's CI runs.** `hub_gate` is that gate by hand, as defined in [`03-hub-standard.md` §3](03-hub-standard.md#3-control-plane--hub-policyjson-defaults). It needs `jq`. Define it first:
+   ```bash
+   hub_gate() {
+     local report bad
+     commons hub check --base "$1" || return
+     report=$(commons hub check --base "$1" --json) || return
+     bad=$(printf '%s\n' "$report" | jq -r --arg labels "${2-unreferenced,FORK,detached}" '
+       ($labels | split(",") | map(select(length > 0))) as $ban |
+       [(.objects // [])[] |
+         select(
+           ((.labels // []) | any(. as $l | $ban | index($l) != null))
+           or
+           (.actor != null and (.actor.state == "denied" or .actor.state == "unknown"))
+         ) |
+         "\(.path): labels=\(.labels // []) actor=\(.actor.state // "none")"
+       ] | join("\n")
+     ') || return
+     if [ -n "$bad" ]; then
+       printf 'hub_gate: these objects fail the gate:\n%s\n' "$bad" >&2
+       return 1
+     fi
+   }
+   ```
+   Then fetch the hub's store branch, so that the base is the branch as it is now, and run:
    ```bash
    commons fsck
-   commons hub check --base upstream/next
+   git fetch upstream next && hub_gate upstream/next
    ```
-   Confirm exit code `0` and zero `unreferenced`, `FORK`, or `detached` labels.
+   `hub_gate` returns `0` only when `commons hub check` exits `0` and no object carries an `unreferenced`, `FORK` or `detached` label or a `denied` or `unknown` `rc/2` actor. Otherwise it lists the objects that fail.
 3. **Push with plain `git push`:**
    ```bash
    git push -u origin contrib/<short-topic>
@@ -357,7 +380,7 @@ commons publish --key "$COMMONS_KEY" --draft ~/yukon-work/contrib/refutes.json -
    *(Do not use `commons push`: it refuses an `authored` statement without provenance unless an `anchors` statement by the same signer covers it, and a hub's anchors never cover your statements. You need no anchor: the hub's check does not require one ([`03-hub-standard.md` §7.4](03-hub-standard.md#74-timestamp-anchors)).)*
 4. **Open a Pull Request** against `upstream/next` using the hub's PR template (`Data surface only`), naming the suggested wiki path (e.g., `negatives/<slug>.md`), the new blob digest (`sha256:...`), any related Yukon submission UUIDs, the licence if it differs from the hub's confirmed terms, how to credit you (§4.2), and your signer ID. `commons key show "$COMMONS_KEY"` prints it, and it is public: it lets the hub tie your key to you.
 
-> **Why local `commons hub check` matters:** On public repositories GitHub does not automatically start `pull_request_target` workflows by default. Running `commons hub check --base upstream/next` yourself catches policy, size, and log-continuity errors before the maintainer reviews your PR. The PR's own check then shows a startup failure: that is expected, and the maintainer runs the check by hand before merging.
+> **Why the local check matters:** On public repositories GitHub does not automatically start `pull_request_target` workflows by default. Running `hub_gate upstream/next` yourself catches policy, size, log-continuity and actor errors before the maintainer reviews your PR. The PR's own check then shows a startup failure: that is expected, and the maintainer runs the same gate by hand before merging.
 
 #### Step 5: How the Maintainer Endorses Your PR
 

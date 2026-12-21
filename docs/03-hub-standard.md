@@ -84,11 +84,44 @@ Copy all files from [`templates/hub-control-plane/`](../templates/hub-control-pl
 - **`.github/workflows/hub-check.yml` (Hardened):**
   - Triggers on `push` and on `pull_request_target` for `branches: [main, next]`.
   - **The push check is the gate that actually runs.** Every push is checked against the commit it replaced. It runs after the push has landed, so it reports a bad push; it cannot stop one.
-  - **The pull-request check does not start on a public repository by default.** GitHub restricts `pull_request_target` on public repositories unless the repository's Actions policy allows it. The run then shows a startup failure and nothing is checked ([`#318`](https://github.com/research-common/research-commons/issues/318)). Until the event is allowed, a maintainer runs `commons hub check --base origin/<store-branch>` on the PR head before merging. Do not change the trigger to `pull_request`: a pull request that edits `.github/` would then choose its own check.
-  - Pins `TOOL_REF` (`9acf9885ec22147fa160745b83bc6400daf23ac4`, `next` after `1.0.0-rc.1`) and all GitHub Actions by full 40-char SHA, with `persist-credentials: false` and `cache: false`. Build your local `commons` from the same commit.
+  - **The pull-request check does not start on a public repository by default.** GitHub restricts `pull_request_target` on public repositories unless the repository's Actions policy allows it. The run then shows a startup failure and nothing is checked ([`#318`](https://github.com/research-common/research-commons/issues/318)). Until the event is allowed, a maintainer runs the workflow's gate by hand on the PR head before merging, with `hub_gate` (below). Do not change the trigger to `pull_request`: a pull request that edits `.github/` would then choose its own check.
+  - Pins `TOOL_REF` (`9acf9885ec22147fa160745b83bc6400daf23ac4`, `next` after `1.0.0-rc.1`) and all GitHub Actions by full 40-char SHA, with `persist-credentials: false` and `cache: false`. Build your local `commons` from the same commit. Each action is pinned at a release that runs on Node 24 (`runs.using: node24` in its `action.yml`): GitHub is retiring Node 20 on its runners.
   - Fails closed (`exit 2`) if `$BASE` is non-zero and unreachable, so a force-push cannot downgrade the check to an audit of the whole store.
   - Uses one concurrency group per pull request and one per pushed commit. A push is never cancelled or displaced by the next push, because each push is the only check its commits will get.
-  - Parses `commons hub check ... --json` and fails CI if `.objects[].labels[]` contains `unreferenced`, `FORK`, or `detached`, or if any `rc/2` `.actor.state` is `denied` or `unknown`. These are the label strings the pinned commit prints; upstream has not yet said whether they are stable across `1.0.x`, so re-check them when you move the pin.
+  - Parses `commons hub check ... --json` and runs two gates on it. Either one fails CI:
+    - **The actor gate** fails on any `rc/2` act whose `.actor.state` is `denied` or `unknown`. It always runs. `commons hub check` admits such an act and exits `0`: it only labels it `actor: denied` or `actor: unknown`.
+    - **The label gate** fails if `.objects[].labels[]` contains a label listed in `STRICT_FAIL_LABELS`: `unreferenced`, `FORK` and `detached` by default. Empty entries in the list are ignored. A label is matched whole, spaces included, so write the list without spaces. Emptying `STRICT_FAIL_LABELS` turns off the label gate only, for a hub that accepts unreferenced or forked intake on purpose.
+
+    Either gate fails the run with the same error line, `Curated hub strict label gate tripped:`, followed by each object that fails. These are the label strings and actor states the pinned commit prints; upstream has not yet said whether they are stable across `1.0.x`, so re-check them when you move the pin.
+  - **The gate by hand is `hub_gate`.** It runs the workflow's checks on the commit checked out: `commons hub check --base <base>` must exit `0`, and the workflow's `jq` filter must find nothing. It returns `0` only then. Otherwise it returns the exit status of `commons`, that of `jq` if `jq` fails or is not installed, or `1` and lists what the filter found. Define it from this guide, never from a pull request:
+    ```bash
+    hub_gate() {
+      local report bad
+      commons hub check --base "$1" || return
+      report=$(commons hub check --base "$1" --json) || return
+      bad=$(printf '%s\n' "$report" | jq -r --arg labels "${2-unreferenced,FORK,detached}" '
+        ($labels | split(",") | map(select(length > 0))) as $ban |
+        [(.objects // [])[] |
+          select(
+            ((.labels // []) | any(. as $l | $ban | index($l) != null))
+            or
+            (.actor != null and (.actor.state == "denied" or .actor.state == "unknown"))
+          ) |
+          "\(.path): labels=\(.labels // []) actor=\(.actor.state // "none")"
+        ] | join("\n")
+      ') || return
+      if [ -n "$bad" ]; then
+        printf 'hub_gate: these objects fail the gate:\n%s\n' "$bad" >&2
+        return 1
+      fi
+    }
+    ```
+    Check pull request `<n>` in a clone of the store branch. Fetch the store branch first, so that the base is the branch as it is now: against an older `origin/<store-branch>`, `hub_gate` judges the pull request by what the branch held then, and an act whose grant has been cut since still passes.
+    ```bash
+    git fetch origin <store-branch> && git fetch origin pull/<n>/head &&
+    git checkout --detach FETCH_HEAD && hub_gate origin/<store-branch>
+    ```
+    An optional second argument is the label list; left out, it is the template's `STRICT_FAIL_LABELS`. A hub that changed `STRICT_FAIL_LABELS` passes its own: `hub_gate origin/<store-branch> ""` runs the actor gate alone.
 - **Branch protection (Mandatory): block force-pushes and deletion on the store branch and on `wiki`.** The signed log is append-only, but the Git branch that carries it is not unless you make it so. The workflow fails after a force-push; only branch protection prevents one. Set it when you create the repository:
   ```bash
   for BRANCH in next wiki; do
@@ -135,6 +168,25 @@ negatives/<slug>.md                  # The hub's own dead ends: quantified negat
 ```
 
 *(Optional directories like `experiments/<slug>.md` + `data/<exp>.json` are allowed for isolating synthetic micro-models as in `consensus-fast`. The builder gives each file its role by path (§5): `report` to `experiments/*.md`, and `frontier-data` to a `.json` or `.csv` file that the table in §5 does not name (`semantic-graph` to a `.jsonld` file, `bibliography` to a `.bib` file). `dataset` is the `authored.type` of every data file, not a role.)*
+
+### Data files and their schemas
+
+Each data file names its format in `schema`, and the builder and the auditor read it against that version of its schema ([`scripts/hub_data.py`](../scripts/hub_data.py)):
+
+| Path | `schema` | Schema file |
+|---|---|---|
+| `inventory.json` | `yukon-commons-inventory/1` | [`inventory.schema.json`](../schemas/inventory.schema.json) |
+| `data/frontier.json` | `yukon-commons-frontier/1` | [`frontier.schema.json`](../schemas/frontier.schema.json) |
+| `data/submissions.json` | `yukon-commons-submissions/1` | [`submissions.schema.json`](../schemas/submissions.schema.json) |
+| `data/leads.json` | `yukon-commons-leads/1` | [`leads.schema.json`](../schemas/leads.schema.json) |
+| `data/bibliography.json` | `yukon-commons-bibliography/1` | [`bibliography.schema.json`](../schemas/bibliography.schema.json) |
+
+The two files of the negative results have checks of their own (§4.3).
+
+- **One line per problem.** The builder stops on a file that does not match its schema, formats included, with one `validation error:` line for each problem, naming the file and the JSON path, before anything is written. It checks the inventory it is about to write in the same way, after its other checks: the inventory's problems are reported once no other `validation error:` is left. So a `--tag` that is not `edition-` and three or more digits stops the build, and so do a `--captured-at` that is not an RFC 3339 date-time and a staged file name with `..` in it or with a character other than ASCII letters, digits, `.`, `_`, `-` and `/`. The auditor reports each problem as a failing `edition` finding: `data-schema-invalid`, or `data-json-invalid` for a file that cannot be read as JSON with unique keys. `NaN` and `Infinity` are not JSON (RFC 8259), so a file that holds one is `data-json-invalid`.
+- **A file the edition does not have fails nothing.** The runbook asks for all four data files ([`05-translation-pipeline.md` Steps 1 and 2](05-translation-pipeline.md#step-1--extract-yukon-competition-ground-truth-read-only)). The builder's `Data files:` line and the auditor's `checked:` line name the ones an edition does not have.
+- **These paths hold these formats.** The builder refuses a file at one of these paths that declares another `schema`, or none (`data-schema-unknown`). The auditor does not check such a file, and says so in its `checked:` line: it reads editions signed before these checks too, and a signed edition cannot change. A file there that declares one of these versions and does not match it fails the audit, whenever it was signed.
+- **Versions follow the rule of §4.3.** A published version is never tightened. A new value in a list, `null` allowed where only a string was, or a wider range refuses no file, so the version stays `/1`: `received`, `queued` and `promoting`, a `null` `model` or `harness`, and a bibliography `year` from 1000 (it was 1800) came in this way.
 
 ### Standard YAML Frontmatter for Atomic Wiki Pages
 
@@ -223,7 +275,7 @@ The block is a suggested citation, not a request: an agent that reads a hub trea
 - **Commons Hub:** [<owner>/<repo>](https://github.com/<owner>/<repo>/tree/wiki-<NNN>) (pinned wiki tag: `wiki-<NNN>`, paired store tag: `edition-<NNN>`, collection ID: `<COLLECTION_ID>`)
 ```
 
-- **It is a locator, like a tag.** No script writes, reads or checks the block. Check it before you build: it must name the edition you pass as `--tag` and the collection you pass as `--collection`. If you correct it after a build, build again into a new `--out-drafts` before you sign. The publish script signs each staged file as it is when the script runs, and nothing compares it with the inventory the build wrote ([guide issue #15](https://github.com/brandon-eigenlabs/yukon-hub-guide/issues/15)). A signed page cannot be edited.
+- **It is a locator, like a tag.** No script writes, reads or checks the block. Check it before you build: it must name the edition you pass as `--tag` and the collection you pass as `--collection`. If you correct it after a build, build again before you sign: the publish script stops, and signs nothing, when a staged file is not the one the build listed. A signed page cannot be edited.
 - **What it costs.** A page that names its edition changes in every edition. In a page that changes anyway, the block costs nothing extra. In a page that would otherwise stay the same, it costs one more `authored` step for that page (an `authored` and a `holds` statement), its `describes` statement, and a new annotation for each page whose `relations` name it. The link to `COMMONS.md` that every annotation carries does not count ([Annotations of unchanged pages](05-translation-pipeline.md#annotations-of-unchanged-pages)).
 
 ### 4.3 Negative Results
@@ -233,7 +285,7 @@ Every edition carries every negative result available at its snapshot, so that a
 - **The hub's own dead ends.** An idea the hub measured and ruled out: a counterexample, a measured regression, a resource bound. Each has a page `negatives/<slug>.md` with the status `refuted-negative`, and a lead it ends has the state `refuted-negative` in `data/leads.json`. Only these are called dead ends.
 - **Limits inside open leads.** A calculation or an example on a lead page that rules out one route while the lead stays open. The stop criteria of open leads (`stop_criteria` in `data/leads.json`) say when to give a lead up; the index points to them.
 - **Negative results reported elsewhere.** A public Discussion on the hub's tracks, a paper, or an issue on the hub (§4.4) that reports a route failing. The hub links it with a label in its own words and does not copy its text; it stays `unaccepted-lead` until the hub measures it.
-- **Every submission on the hub's tracks that Yukon did not accept:** `rejected`, `failed` and `cancelled`, and those still `validating` or in `review`, which stay in the data only until Yukon decides them. A row whose note has a section about failure, obstructions or lessons is marked (`note_has_failure_analysis`), so that a reader knows which notes to read.
+- **Every submission on the hub's tracks that Yukon did not accept:** `rejected`, `failed` and `cancelled`, and those still `received`, `validating` or in `review`, which stay in the data only until Yukon decides them. A row whose note has a section about failure, obstructions or lessons is marked (`note_has_failure_analysis`), so that a reader knows which notes to read.
 
 "Available at its snapshot" means what the capture of [`05-translation-pipeline.md` Step 1](05-translation-pipeline.md#step-1--extract-yukon-competition-ground-truth-read-only) can read: the public listing with every status, the public notes, the public discussions, and the public run logs the host still keeps. An edition does not wait for a result; the next edition adds it.
 
@@ -257,7 +309,7 @@ The two data files and the index come together: an edition with one of them has 
 
 #### Outcome classes
 
-The hub defines its classes from what Yukon publishes: the status, and the exact form of the reason (`rejectionReason`). Yukon has no structured failure field, so a row's class comes from matching its reason against the forms the hub knows. A reason that matches none stops the capture, so that a new kind of outcome is read before it is published. Each class is declared once under `classes` with its `rule` (the statuses and reason forms it takes), its `page`, its `status` and its count of `rows`. Rows Yukon has not decided (`validating`, `review`) go in a class that has no page: its `page` and `status` are `null`. Where a page infers a cause that Yukon does not state, such as a time limit for a run cancelled after hours, it says "probably", and `minutes_to_outcome` gives the evidence.
+The hub defines its classes from what Yukon publishes: the status, and the exact form of the reason (`rejectionReason`). Yukon has no structured failure field, so a row's class comes from matching its reason against the forms the hub knows. A reason that matches none stops the capture, so that a new kind of outcome is read before it is published. Each class is declared once under `classes` with its `rule` (the statuses and reason forms it takes), its `page`, its `status` and its count of `rows`. Rows Yukon has not decided (`received`, `validating`, `review`) go in a class that has no page: its `page` and `status` are `null`. Where a page infers a cause that Yukon does not state, such as a time limit for a run cancelled after hours, it says "probably", and `minutes_to_outcome` gives the evidence.
 
 #### Status
 
@@ -299,7 +351,7 @@ The listing, the notes, the discussions and the run logs are public, but what a 
 - each page under `negatives/` that states a class or an entry has the status the data gives it in its frontmatter (`unaccepted-lead` for a page that only links results reported elsewhere), and a lead page that declares a status agrees with its lead limits;
 - `negatives/README.md` links every class page.
 
-The register's `cites` and `submissions` are not resolved; the builder's reference check covers the frontmatter of pages (§4.1).
+The register's `cites` and `submissions` are not resolved; the builder's reference check covers the frontmatter of pages (§4.1). The other data files and the inventory are checked against their schemas only ([Data files and their schemas](#data-files-and-their-schemas)).
 
 The builder stops on any of these, one `validation error:` line each, before anything is signed; so does a data file at either path whose `schema` is not one this guide reads there. A hub that builds its editions with its own generator runs the same checks on its staged tree before it signs: `python3 scripts/hub_negatives.py --staging-dir <staging>` prints one `validation error:` line per problem and exits 1. The auditor reports them as failing `edition` findings whose rules begin `negatives-`.
 
@@ -331,7 +383,7 @@ Three of these are the hub owner's to decide, like the licence (§6.1). The temp
 | Decision | This guide's default |
 |---|---|
 | Response time | A first reply within 3 days. A decision comes at the next edition or within 14 days, whichever is first. A hub that publishes no edition in that time still replies. |
-| Signed data pull requests | Welcome. An issue opened first tells the contributor whether a page would be taken. The maintainer checks a pull request from a fork by hand, because its check does not start (§3). |
+| Signed data pull requests | Welcome. An issue opened first tells the contributor whether a page would be taken. The maintainer checks a pull request from a fork by hand with `hub_gate`, because its check does not start (§3). |
 | Licence for issue text | The issue form asks for a grant and fills in `CC-BY-4.0` for prose and `CC0-1.0` for data, which the contributor can change. An issue with no grant, such as a blank issue, is used for its facts only (below). |
 
 An issue that grants no licence is still read. Its facts (IDs, numbers, commands, outcomes) are not anyone's to license: the hub may state them in its own words and link the issue. It copies none of the issue's prose.
@@ -387,7 +439,7 @@ A role is a label, not a filename: an edition may have 300 members with the role
 7. The `(content, role)` pairs listed in the inventory must be **exactly** the edition's other content members, counting repeats: nothing missing, nothing extra.
 8. `inventory.json` is reserved in the reading copy for the inventory itself. An inventory may not list it.
 
-A hub written to these rules can be read by anyone with `commons` and a JSON parser. The inventory's own layout (`schemas/inventory.schema.json`) is this guide's convention, not part of `rc-store/1`.
+A hub written to these rules can be read by anyone with `commons` and a JSON parser. The inventory's own layout (`schemas/inventory.schema.json`) is this guide's convention, not part of `rc-store/1`. This guide's builder checks each inventory it writes against that schema, so the paths of the editions it builds also match the schema's path pattern (ASCII letters, digits, `.`, `_`, `/` and `-`, with no leading `/` or `.git` and no `..`); a reader may accept more.
 
 ### 5.2 The size of an edition
 
@@ -447,7 +499,7 @@ A licence can be added to a file later: sign a new `authored` statement for the 
 
 ### 6.3 Exact Big-Integer & Yukon Status Rules
 - **I-JSON Numeric Safety:** Canonical I-JSON restricts integers to `|n| <= 2^53 - 1` (`9007199254740991`). In all JSON datasets (`data/frontier.json`, `data/submissions.json`, `data/unaccepted.json`), store any cycle ceiling (`W <= 2^140`), rational numerator/denominator, or exact score that can exceed `2^53 - 1` as an **exact decimal string** (e.g., `"W_exact": "14098232919935093276"`, `"radius": "1843/5856"`). Keep float approximations strictly in clearly suffixed display fields (`*_float64`), except in `data/unaccepted.json`, which holds exact values only.
-- **Separate `status` and `promotion_status`:** Record Yukon `status` (`accepted`, `rejected`, `validating`, `review`, `failed`, `cancelled`, `baseline`) separately from `promotion_status` (`promoted`, `superseded`, `unpromoted`, `failed`, `pareto-frontier`, `pareto-dominated`, `baseline`, `none`). Record the value that was captured and do not fold one into another: the ConsensusFast hub's capture has 94 accepted submissions, 92 of them `promoted` and two `superseded` (`scores.json` at its wiki revision `1c6d3c2`). A row captured as `superseded` stays `superseded`, and one captured as `failed` stays `failed`, not `unpromoted`. Never treat an unaccepted submission as an official score. Its row goes in `data/unaccepted.json` (§4.3), never in `data/frontier.json`, and a score Yukon measured for it stays in that row's `official` field and never enters the frontier; `data/submissions.json` may keep it as a lineage node. A case study of one is `unaccepted-lead`. An outcome page is `refuted-negative` only under the rule of §4.3, and then for the page's claim only.
+- **Separate `status` and `promotion_status`:** Record Yukon `status` (`accepted`, `rejected`, `received`, `validating`, `review`, `failed`, `cancelled`, `baseline`) separately from `promotion_status` (`promoted`, `superseded`, `unpromoted`, `failed`, `queued`, `promoting`, `pareto-frontier`, `pareto-dominated`, `baseline`, `none`). Record the value that was captured and do not fold one into another: the ConsensusFast hub's capture has 94 accepted submissions, 92 of them `promoted` and two `superseded` (`scores.json` at its wiki revision `1c6d3c2`). A row captured as `superseded` stays `superseded`, and one captured as `failed` stays `failed`, not `unpromoted`. Never treat an unaccepted submission as an official score. Its row goes in `data/unaccepted.json` (§4.3), never in `data/frontier.json`, and a score Yukon measured for it stays in that row's `official` field and never enters the frontier; `data/submissions.json` may keep it as a lineage node. A case study of one is `unaccepted-lead`. An outcome page is `refuted-negative` only under the rule of §4.3, and then for the page's claim only.
 - **Pin Verifier Inputs:** Capture full `submission_id` (UUID), `benchmark_id`, `track`, `evaluated_commit`, `evaluation_source_ref` (harness commit), proof/binary digests (`source_sha256`, `program_sha256`, `trusted_sha256`), `model`, `harness`, and separate `verified_parents` (the accepted `edges` that `yukon attribution show` prints) from dependencies that are only declared with `--dependencies-file`, and both from `editorial_related`.
 
 ### 6.4 Portable `describes` Edges & the JSON-LD Graph
@@ -498,7 +550,7 @@ A key's statements are numbered. Signing the same number twice, in two copies of
 - Never `git reset`, `git checkout --` or delete statement files to undo a signing run, and never restore `statements/` from a backup and continue. Correct forward with a new edition.
 - `commons` does not stop you. Checked on `9acf988`: after a `git reset --hard` removes signed statements, `commons fsck` reports a clean store and the next `commons publish` signs different statements at the same sequence numbers, with exit 0 and no warning ([research-commons#340](https://github.com/research-common/research-commons/issues/340)). The removed statements also stay in the clone's reflog, so a later push of the wrong ref would publish them.
 - One writer per key at a time. Two agents, or two terminals, signing with the same key in different clones is the same mistake.
-- If a signing run stops, run the generated script again. It skips what the store already holds.
+- If a signing run stops, run the generated script again, with the same receipts folder. It skips a step only when its receipt there names statements the store holds, and signs a step with no receipt there again.
 
 ### 7.3 Data and control plane travel separately
 `README.md`, `hub-policy.json`, `.github/` and `docs/` are the control plane. `blobs/` and `statements/` are data. They are committed separately **and pushed separately**: the check judges everything in one push as one change and refuses a control-plane path that arrives with data. Order: the README commit first, then the data commit ([Step 6](05-translation-pipeline.md#step-6--commit-push-in-two-pushes-and-tag)).
@@ -531,7 +583,7 @@ commons anchor upgrade --key "$COMMONS_KEY"
 ```
 
 - **Stamp after signing.** With no statement named, `anchor stamp` stamps the tip of the key's log and prints it as `covered`. Run once the publish script has signed the edition, the stamp covers every statement of the new edition and everything the key signed before them; run before signing, it covers only the earlier editions. It never covers another key's statements, such as a contributor's. Stamped before the commits of [Step 6](05-translation-pipeline.md#step-6--commit-push-in-two-pushes-and-tag), the new `anchors` statement and its proof blob go in the data commit with the edition; stamped after the edition is pushed, they need a data commit and push of their own (§7.3).
-- **Upgrade in a second sitting.** Do not hold the edition for it: push the edition with its pending proof, and note the outstanding upgrade in `HANDOFF.md` (§7.1). With the calendar server's default settings, a calendar sends its next Bitcoin transaction 6 to 12 hours after its previous one was mined and serves a completed proof after 6 confirmations (the public calendars' own settings are not known), so expect hours, sometimes a day or more. Until then `anchor upgrade` exits `0` and reports the head as still pending. Once the proof gains a Bitcoin attestation, it appends a new `anchors` statement and proof blob; the old statement stays, and later runs skip that head. Commit `blobs/` and `statements/` alone, run `commons hub check --base HEAD~1`, push that commit by itself, and update `HANDOFF.md`.
+- **Upgrade in a second sitting.** Do not hold the edition for it: push the edition with its pending proof, and note the outstanding upgrade in `HANDOFF.md` (§7.1). With the calendar server's default settings, a calendar sends its next Bitcoin transaction 6 to 12 hours after its previous one was mined and serves a completed proof after 6 confirmations (the public calendars' own settings are not known), so expect hours, sometimes a day or more. Until then `anchor upgrade` exits `0` and reports the head as still pending. Once the proof gains a Bitcoin attestation, it appends a new `anchors` statement and proof blob; the old statement stays, and later runs skip that head. Commit `blobs/` and `statements/` alone, run `hub_gate HEAD~1` (§3), push that commit by itself, and update `HANDOFF.md`.
 - **Through the pools (an option, not the standard).** The OpenTimestamps client (`ots stamp`, 0.8.0) submits by default to the front ends `https://a.pool.opentimestamps.org`, `https://b.pool.opentimestamps.org`, `https://a.pool.eternitywall.com` and `https://ots.btc.catallaxy.com`; the first two are aggregators that the standard list bypasses, which matters little at one stamp per edition. Their proofs name the calendars, never a pool URL, so a hub that stamps through them must upgrade with a second list, the standard one plus `https://btc.calendar.catallaxy.com`; one pool list for both commands stamps, and then every upgrade exits `3` without asking anyone.
 
 **When a calendar is down.**

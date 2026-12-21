@@ -13,6 +13,9 @@ Validates:
     an http(s) or urn URI.
   - The negative results (docs/03 §4.3): when data/unaccepted.json or data/negatives.json is
     staged, both are, with negatives/README.md, and they pass the checks of hub_negatives.py.
+  - The data files (docs/03 §4): data/frontier.json, data/submissions.json, data/leads.json and
+    data/bibliography.json, when staged, and the inventory this build writes match the version of
+    their schema that they declare (hub_data.py), one `validation error:` line per problem.
 
 Generates inside --staging-dir:
   - data/semantic-graph.jsonld (with portable urn:rc:sha256:<hex> @ids)
@@ -47,6 +50,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import hub_data  # noqa: E402
 import hub_negatives  # noqa: E402
 
 MAX_SAFE_INT = 9007199254740991  # 2^53 - 1 (I-JSON / RFC 7493)
@@ -2904,10 +2908,23 @@ def check_out_drafts(out_drafts: Path) -> None:
 
     publish-commands.sh keeps each step's output in receipts/, as <step>.json or,
     when it was stopped before the receipt was put in place, as <step>.partial,
-    and it skips a step whose receipt holds. A `describes` step and the edition
-    step are named without the digest of their draft. So a draft that is built
-    again in the same directory is skipped under the receipt of the draft that
-    was signed, and the script still exits 0.
+    and it skips a step whose receipt holds. These are the receipts of the drafts
+    that were signed, and a build here would write over those drafts.
+
+    The script of a new build stops before signing anything only when its
+    receipts folder holds the receipt of an edition statement signed from another
+    draft: once the edition step of the earlier build is signed, and only if the
+    new script runs with the same receipts folder. If only authored or describes
+    steps were signed, it signs the new drafts, and what was signed from the old
+    ones and the new ones do not repeat stays in the store, in no edition. Then
+    the refusal says to finish that edition with its own script and the same
+    receipts folder, or to build again into a new directory.
+
+    Once the edition step is signed, that edition must never be signed again: a
+    build of it run with a new drafts directory or a new receipts folder would
+    sign a second edition statement with the same predecessor and fork the
+    collection. Then the refusal says so, and that a correction goes into the
+    next edition.
 
     The dry run of the edition statement signs nothing, and neither does any
     other output that does not report a committed publish. Receipts that the
@@ -2951,14 +2968,30 @@ def check_out_drafts(out_drafts: Path) -> None:
             raise unreadable(entry, exc) from exc
         if COMMITTED_RE.search(text):
             signed.append(entry.name)
+    rehearsal = (
+        "Receipts of a rehearsal in a scratch store count as well, because this script cannot tell which store a "
+        "receipt is from."
+    )
+    # The receipt of the edition step, under the names publish-commands.sh reads for another edition's:
+    # edition-<12 hex>.json and its copy edition.json (edition.json alone from a script built before the step was
+    # named by its draft's digest), and the .partial output of either.
+    edition = [name for name in signed if name in ("edition.json", "edition.partial") or name.startswith("edition-")]
+    if edition:
+        raise ArgumentError(
+            f"the edition in {out_drafts} is signed: {receipts} holds the receipt of its edition statement "
+            f"({edition[0]}). Nothing was written. Never sign that edition again: a build of it run with a new "
+            "--out-drafts directory or a new receipts folder would sign a second edition statement with the same "
+            "predecessor and fork the collection. Put a correction in the next edition: build it into a new "
+            f"--out-drafts directory with --prev-edition and --prev-inventory. {rehearsal}"
+        )
     if signed:
         more = f" and {len(signed) - 1} more" if len(signed) > 1 else ""
         raise ArgumentError(
             f"part of {out_drafts} is signed: {receipts} holds the receipt of a committed step ({signed[0]}{more}). "
-            "Nothing was written. To finish that edition, run its own publish-commands.sh again: it skips what is "
-            "signed. To build again, pass a new --out-drafts directory: a draft that is rebuilt here would be skipped "
-            "under the old receipt of its step and never signed. Receipts of a rehearsal in a scratch store count as "
-            "well, because this script cannot tell which store a receipt is from."
+            "Nothing was written. To finish that edition, run its own publish-commands.sh again with the same "
+            f"receipts folder, {receipts}: it skips what is signed. To build again, pass a new --out-drafts "
+            "directory: the receipts here are those of the drafts that were signed, and a build here would write "
+            f"over those drafts. {rehearsal}"
         )
 
 
@@ -3320,6 +3353,8 @@ def generate_publish_script(
     plan: dict[str, Any],
     attribution: str,
     redistribution: str = "permitted",
+    *,
+    listed: list[tuple[str, str]],
 ) -> str:
     """Write the ordered `commons publish` commands for one edition.
 
@@ -3336,16 +3371,59 @@ def generate_publish_script(
     a `holds` statement, two such pairs), which `commons fsck` and
     `commons verify` accept.
 
+    Each step signs one file: an `authored` step a staged file, a `describes`
+    step or the edition step a draft in `drafts_dir`, which this reads for its
+    digest. The script holds the SHA-256 the build gave each file. Before it
+    signs anything it checks every file that a step still to be done signs, and
+    it checks each one again just before its step: a file that changed or is
+    missing stops it (guide issue #15). When earlier runs signed part of the
+    edition, it says how many steps they signed and does not advise a new build:
+    the edition is finished with the bytes the build listed. An `authored` step
+    is named by its file's digest, and a `describes` step and the edition step
+    by their draft's, so a receipt counts only for what it was made for. The
+    edition's receipt is also kept as edition.json in the receipts folder, where
+    docs/05 reads the approval ID.
+
+    The script stops before signing anything if its receipts folder holds the
+    receipt of another edition statement: each edition needs a folder of its own.
+    It reads the statement that receipt names from the store and compares its
+    predecessors with those of the edition draft: the same predecessors make it
+    another build of this edition, which must not be signed twice.
+
     The script first dry-runs the edition statement, so an edition too large to
-    sign is refused before any other statement is signed.
+    sign is refused before any other statement is signed. After the last step it
+    checks that the store holds the bytes of every file in `listed`, the (path,
+    digest) of each file the edition lists, the inventory among them.
     """
     avail = json.dumps({"obtainable": True, "redistribution": redistribution}, separators=(",", ":"))
+
+    def short(digest: str) -> str:
+        return digest[len("sha256:") :][:12]
+
     authored = [
-        (f"authored-{idx:04d}-{item['content'][len('sha256:'):][:12]}", item)
+        (f"authored-{idx:04d}-{short(item['content'])}", item)
         for idx, item in enumerate(plan["publish_blobs"], start=1)
     ]
-    describes = [("describes-" + Path(drel).stem, drel) for drel in plan["describes_drafts"]]
-    steps = [name for name, _item in authored] + [name for name, _drel in describes] + ["edition"]
+    # A draft's step is named by its digest: the receipt of an earlier draft with the same number and path is
+    # not this draft's receipt.
+    draft_bytes = {drel: (drafts_dir / drel).read_bytes() for drel in [*plan["describes_drafts"], "edition.json"]}
+    draft_digest = {drel: sha256_bytes(data) for drel, data in draft_bytes.items()}
+    # The edition draft's predecessors, written as `commons` writes them in a signed statement.
+    predecessors = '"predecessors":' + json.dumps(
+        json.loads(draft_bytes["edition.json"])["body"]["predecessors"], separators=(",", ":")
+    )
+    describes = [
+        (f"describes-{Path(drel).name.split('-', 1)[0]}-{short(draft_digest[drel])}", drel)
+        for drel in plan["describes_drafts"]
+    ]
+    edition_step = f"edition-{short(draft_digest['edition.json'])}"
+    steps = [name for name, _item in authored] + [name for name, _drel in describes] + [edition_step]
+    # The file each step signs, as the script names it, and the SHA-256 the build gave it.
+    inputs = (
+        [(name, f'"$STAGING"/{shlex.quote(item["path"])}', item["content"]) for name, item in authored]
+        + [(name, f'"$DRAFTS"/{shlex.quote(drel)}', draft_digest[drel]) for name, drel in describes]
+        + [(edition_step, '"$DRAFTS"/edition.json', draft_digest["edition.json"])]
+    )
     lines = [
         "#!/usr/bin/env bash",
         "set -euo pipefail",
@@ -3353,6 +3431,13 @@ def generate_publish_script(
         "# Run from inside the hub store checkout (directory holding rc-store).",
         "# Tier 1 (bare key):  COMMONS_KEY=~/.commons-keys/<hub>.key bash publish-commands.sh",
         "# Tier 2 (rc/2 ID):   COMMONS_KEY=~/.commons-keys/<hub>-worker.key IDENTITY_ID=<id> GRANT_ID=<grant> bash publish-commands.sh",
+        "#",
+        "# It signs each file as the build wrote it. Before it signs anything, and again just",
+        "# before each step, it checks the file's SHA-256 against the build's, and it stops if a",
+        "# file changed or is missing. Change nothing in the staging tree or the drafts until it has",
+        "# finished. Once part of the edition is signed, put a changed file back and run it again.",
+        "# Its receipts are this edition's alone: it stops before signing anything if the receipts",
+        "# folder holds the receipt of another edition statement. Give each edition a folder of its own.",
         "#",
         "# COMMONS_ALLOW_WARNINGS=1 signs the edition even when the dry run of it warns. Leave it",
         "# unset: a warning there usually means the edition would be signed and would not become the",
@@ -3367,7 +3452,7 @@ def generate_publish_script(
         "# terminal, Ctrl-C, a kill) can be signed a second time: the store then holds two",
         "# identical statements, which `commons fsck` and `commons verify` accept.",
         "# Do not run build_edition_staging.py again with this directory as --out-drafts once a",
-        "# step is signed: it refuses, because a rebuilt draft would be skipped under its old receipt.",
+        "# step is signed: it refuses, because the receipts here are those of the drafts that were signed.",
         "# Never run it in a copy of the store and then again in the real one: that signs",
         "# the same sequence numbers twice and forks the key's log (research-commons#336).",
         "",
@@ -3401,8 +3486,32 @@ def generate_publish_script(
         'trap \'rmdir "$RECEIPTS/.lock" 2>/dev/null || true\' EXIT',
         "",
         "# Each step's receipt goes to <step>.json, and its output is kept as <step>.partial until it is one.",
+        "# An `authored` step is named by the SHA-256 of its file, and a `describes` step and the edition",
+        "# step by that of their draft, so a receipt counts only for the file or draft it was made for.",
         "STEPS=(",
         *[f"  {shlex.quote(name)}" for name in steps],
+        ")",
+        f"EDITION_STEP={edition_step}",
+        "# The predecessors of the edition draft, as a signed edition statement in the store writes them.",
+        f"PREDECESSORS={shlex.quote(predecessors)}",
+        "",
+        "# What to do about a file that is not the one the build listed: while no step of this edition is signed,",
+        "# build again; once one is, finish the edition with the bytes the build listed.",
+        'BUILD_AGAIN="Build again and run the publish-commands.sh that build writes, or put back what the build wrote and run this script again (docs/05, When Something Goes Wrong)."',
+        'PUT_BACK="Put back the bytes the build listed and run this script again to finish this edition; a change you want goes into the next edition (docs/05, When Something Goes Wrong)."',
+        "",
+        "# step_input <step>: set FILE to the file the step signs, and DIGEST to the SHA-256 the build gave it.",
+        "step_input() {",
+        '  case "$1" in',
+        *[f"    {name}) FILE={path}; DIGEST={digest} ;;" for name, path, digest in inputs],
+        '    *) echo "error: this script has no step $1" >&2; exit 1 ;;',
+        "  esac",
+        "}",
+        "",
+        "# Each file the edition lists, by its SHA-256 and its path: once the edition is signed, the store",
+        "# has to hold the bytes of every one of them.",
+        "LISTED=(",
+        *[f"  {digest} {shlex.quote(path)}" for path, digest in listed],
         ")",
         "",
         "# check_receipt <file>: stop before anything is signed if <file> is there but is no file this script can",
@@ -3427,10 +3536,30 @@ def generate_publish_script(
         '  check_receipt "$RECEIPTS/$name.json"',
         '  check_receipt "$RECEIPTS/$name.partial"',
         "done",
+        "# The edition's receipt is kept at edition.json as well, where docs/05 reads the approval ID.",
+        'check_receipt "$RECEIPTS/edition.json"',
         'if [ -e "$RECEIPTS/preflight-edition.json" ] && [ ! -f "$RECEIPTS/preflight-edition.json" ]; then',
         '  echo "error: $RECEIPTS/preflight-edition.json is not a file, so nothing was signed: remove it and run this script again." >&2',
         "  exit 1",
         "fi",
+        "",
+        "# The SHA-256 of a file, with sha256sum or shasum, whichever is installed.",
+        "if command -v sha256sum > /dev/null 2>&1; then",
+        "  SHA256=(sha256sum)",
+        "elif command -v shasum > /dev/null 2>&1; then",
+        "  SHA256=(shasum -a 256)",
+        "else",
+        '  echo "error: neither sha256sum nor shasum is installed, so this script cannot check that each file it signs is the one the build listed. Nothing was signed. Install either one and run this script again." >&2',
+        "  exit 1",
+        "fi",
+        "",
+        "# same_bytes <a> <b>: true when both are files this script can read, with the same SHA-256.",
+        "same_bytes() {",
+        "  local a b",
+        '  [ -f "$1" ] && [ -r "$1" ] && [ -f "$2" ] && [ -r "$2" ] || return 1',
+        '  a=$("${SHA256[@]}" < "$1") && b=$("${SHA256[@]}" < "$2") || return 1',
+        '  [ "${a%% *}" = "${b%% *}" ]',
+        "}",
         "",
         "# True when a receipt records a committed publish whose statements are all in this store.",
         "receipt_holds() {",
@@ -3444,6 +3573,32 @@ def generate_publish_script(
         '  [ "$found" -eq 1 ]',
         "}",
         "",
+        "# step_done <step>: true when the step's receipt holds, or the output it left as <step>.partial does.",
+        "step_done() {",
+        '  receipt_holds "$RECEIPTS/$1.json" || receipt_holds "$RECEIPTS/$1.partial"',
+        "}",
+        "",
+        "# input_is_built <step>: true when the file the step signs has the SHA-256 the build gave it. It sets",
+        "# FILE and DIGEST, and GOT to the file's SHA-256 now, or to nothing if it is missing or cannot be read.",
+        "input_is_built() {",
+        "  local out",
+        '  step_input "$1"',
+        '  GOT=""',
+        '  if [ -f "$FILE" ] && [ -r "$FILE" ] && out=$("${SHA256[@]}" < "$FILE"); then',
+        '    GOT="sha256:${out%% *}"',
+        "  fi",
+        '  [ "$GOT" = "$DIGEST" ]',
+        "}",
+        "",
+        "# said_input: one line on how the file input_is_built last looked at differs from the build's.",
+        "said_input() {",
+        '  if [ -z "$GOT" ]; then',
+        '    echo "  $FILE: missing, or not a file this script can read (the build listed $DIGEST)"',
+        "  else",
+        '    echo "  $FILE: its SHA-256 is $GOT, and the build listed $DIGEST"',
+        "  fi",
+        "}",
+        "",
         "# can_write <file>: stop before commons runs if its output cannot be written to <file>.",
         "can_write() {",
         '  : > "$1" || { echo "error: cannot write $1, so commons was not run" >&2; exit 1; }',
@@ -3454,15 +3609,19 @@ def generate_publish_script(
         "# something the operator needs to read (yukon-hub-guide#44). Whitespace goes first, so the answer is",
         "# read whole however it is laid out and an array of spaces counts as empty; grep alone reads one line",
         "# and would pass over an array written across several. Only the first character after the bracket is",
-        "# tested, so a warning holding a bracket of its own is still found.",
+        "# tested, so a warning holding a bracket of its own is still found. awk takes the whitespace out rather",
+        "# than tr, to add no tool to the few this script runs.",
         "warnings_in() {",
         '  [ -s "$1" ] || return 1',
-        '  tr -d \'[:space:]\' < "$1" | grep -q \'"warnings":\\[[^]]\'',
+        '  awk \'{gsub(/[[:space:]]/, ""); printf "%s", $0}\' "$1" | grep -q \'"warnings":\\[[^]]\'',
         "}",
         "",
-        "# run_step <name> <command...>: run one publish and keep its JSON output as the receipt.",
+        "# run_step <name> <command...>: run one publish and keep its JSON output as the receipt. The steps run in",
+        "# the order of STEPS, and STEP_NO counts them: the ones before this one are signed.",
+        "STEP_NO=0",
         "run_step() {",
         '  local name="$1"; shift',
+        "  STEP_NO=$((STEP_NO + 1))",
         '  if receipt_holds "$RECEIPTS/$name.json"; then',
         '    echo "skip $name (already published)"',
         "    return 0",
@@ -3473,6 +3632,17 @@ def generate_publish_script(
         '    mv "$RECEIPTS/$name.partial" "$RECEIPTS/$name.json"',
         '    echo "skip $name (finished in an earlier run; its receipt was put in place)"',
         "    return 0",
+        "  fi",
+        "  # The file is checked again just before commons reads it: it can have changed since the script started.",
+        '  if ! input_is_built "$name"; then',
+        '    echo "error: a file changed while this script was running, so $name and the steps after it were not signed:" >&2',
+        "    said_input >&2",
+        '    if [ "$STEP_NO" -eq 1 ]; then',
+        '      echo "No step of this edition is signed. $BUILD_AGAIN" >&2',
+        "    else",
+        '      echo "The steps before it are signed, $((STEP_NO - 1)) of the edition\'s ${#STEPS[@]}. $PUT_BACK" >&2',
+        "    fi",
+        "    exit 1",
         "  fi",
         "  local rc=0",
         '  can_write "$RECEIPTS/$name.partial"',
@@ -3491,12 +3661,86 @@ def generate_publish_script(
         '  echo "done $name"',
         "}",
         "",
+        "# another_edition <receipt>: stop before anything is signed, and say whose receipt it is. The edition",
+        "# statement it names, read from this store, has the predecessors of this edition's draft when it is",
+        "# another build of this edition, which must not be signed twice.",
+        "another_edition() {",
+        '  local sid="" st place=""',
+        "  for sid in $(grep -o '\"statement\":\"[0-9a-f]\\{64\\}\"' \"$1\" | cut -d'\"' -f4); do",
+        '    for st in statements/*/"$sid"; do',
+        '      if [ -f "$st" ] && [ -r "$st" ]; then',
+        "        place=$(grep -o '\"predecessors\":\\[[^]]*]' \"$st\") || place=\"\"",
+        "        break 2",
+        "      fi",
+        "    done",
+        "  done",
+        '  if [ -n "$place" ] && [ "$place" = "$PREDECESSORS" ]; then',
+        '    echo "error: $1 is the receipt of another build of this edition, so nothing was signed. The edition statement it names, $sid, has the same predecessor as this edition and is signed: do not sign this one. Publish any change this build makes as the next edition (docs/05, When Something Goes Wrong)." >&2',
+        '  elif [ -n "$place" ]; then',
+        '    echo "error: $1 is the receipt of another edition, so nothing was signed: the edition statement it names, $sid, has another predecessor than this edition. Each edition keeps its receipts in a folder of its own: run this script again with RECEIPTS set to a new folder, or unset for $DRAFTS/receipts (docs/05, When Something Goes Wrong)." >&2',
+        "  else",
+        '    echo "error: $1 is the receipt of another edition statement, so nothing was signed. This script cannot read that statement from this store, so it cannot tell whether it is another build of this edition, which must not be signed twice, or another edition. Pull the store branch into this checkout and run this script again: it then says which. If the store branch does not hold that statement, the receipt is from another store: run this script again with RECEIPTS set to a new folder, or unset for $DRAFTS/receipts (docs/05, When Something Goes Wrong)." >&2',
+        "  fi",
+        "  exit 1",
+        "}",
+        "",
+        "# One edition per receipts folder. The receipt of another edition statement here means that the",
+        "# folder's other receipts can be that edition's, and that this run would sign a second edition",
+        "# statement from it: stop before anything is signed.",
+        'for f in "$RECEIPTS"/edition.json "$RECEIPTS"/edition.partial "$RECEIPTS"/edition-*.json "$RECEIPTS"/edition-*.partial; do',
+        '  case "$f" in "$RECEIPTS/$EDITION_STEP".json | "$RECEIPTS/$EDITION_STEP".partial) continue ;; esac',
+        '  [ -f "$f" ] || continue',
+        "  # A copy of this edition's own receipt.",
+        '  if [ "$f" = "$RECEIPTS/edition.json" ] && { same_bytes "$f" "$RECEIPTS/$EDITION_STEP.json" || same_bytes "$f" "$RECEIPTS/$EDITION_STEP.partial"; }; then',
+        "    continue",
+        "  fi",
+        '  if [ ! -r "$f" ]; then',
+        '    echo "error: $f cannot be read, so this script cannot tell whether it is the receipt of another edition statement. Nothing was signed: make it readable and run this script again." >&2',
+        "    exit 1",
+        "  fi",
+        "  if grep -Eq '\"committed\"[[:space:]]*:[[:space:]]*true' \"$f\"; then",
+        '    another_edition "$f"',
+        "  fi",
+        "done",
+        "",
+        "# Before anything is signed: the file of each step still to be done has to be the one the build listed.",
+        "# What earlier runs signed is counted from the receipts.",
+        "signed=0",
+        "changed=0",
+        'report=""',
+        'for name in "${STEPS[@]}"; do',
+        '  if step_done "$name"; then',
+        "    signed=$((signed + 1))",
+        '  elif ! input_is_built "$name"; then',
+        '    report="$report$(said_input)',
+        '"',
+        "    changed=$((changed + 1))",
+        "  fi",
+        "done",
+        'if [ "$changed" -gt 0 ]; then',
+        '  if [ "$changed" -eq 1 ]; then',
+        '    files="this file is not the one the build listed"',
+        "  else",
+        '    files="these files are not the ones the build listed"',
+        "  fi",
+        '  if [ "$signed" -eq 0 ]; then',
+        '    echo "error: $files, so nothing was signed:" >&2',
+        "    printf '%s' \"$report\" >&2",
+        '    echo "$BUILD_AGAIN" >&2',
+        "  else",
+        '    echo "error: $files, so this run signed none of the steps left:" >&2',
+        "    printf '%s' \"$report\" >&2",
+        '    echo "Earlier runs signed $signed of the edition\'s ${#STEPS[@]} steps, and their receipts are in $RECEIPTS. $PUT_BACK" >&2',
+        "  fi",
+        "  exit 1",
+        "fi",
+        "",
         "# Preflight: refuse now, before anything is signed, if the edition statement is over the",
         "# 65,536-byte limit (research-commons#333). A dry run writes nothing to the store.",
         f"# commons 9acf988 and later also report the exact size, and this script keeps {SIZE_MARGIN_BYTES} bytes clear",
         "# of the limit. An older commons (v1.0.0-rc.1) refuses an edition over the limit but does not",
         "# report the size, so only the builder's count stands for the margin.",
-        'if ! receipt_holds "$RECEIPTS/edition.json" && ! receipt_holds "$RECEIPTS/edition.partial"; then',
+        'if ! step_done "$EDITION_STEP"; then',
         "  # bash 3.2 gives a program it cannot run with its output redirected the exit status 1, as if it refused.",
         '  if ! command -v "$COMMONS" > /dev/null 2>&1; then',
         '    echo "error: cannot run $COMMONS (not found, or not a program), so nothing was signed: set COMMONS to the commons program, or put commons on PATH." >&2',
@@ -3584,12 +3828,43 @@ def generate_publish_script(
     lines.append("")
     lines.append("# Curated collection edition approval (uses --as/--grant in Tier 2).")
     lines.append(
-        'run_step edition "$COMMONS" publish --key "$COMMONS_KEY" ${ACTOR_ARGS[@]+"${ACTOR_ARGS[@]}"} '
+        f'run_step {edition_step} "$COMMONS" publish --key "$COMMONS_KEY" ${{ACTOR_ARGS[@]+"${{ACTOR_ARGS[@]}}"}} '
         '--draft "$DRAFTS/edition.json" --json'
     )
-    lines.append("")
-    lines.append('echo "approval statement: $(grep -o \'"statement":"[0-9a-f]\\{64\\}"\' "$RECEIPTS/edition.json" | cut -d\'"\' -f4)"')
-    lines.append("")
+    lines += [
+        "",
+        "# The edition's receipt is kept at edition.json as well, where docs/05 reads the approval ID.",
+        'if ! { rm -f "$RECEIPTS/edition.json.tmp" && cat "$RECEIPTS/$EDITION_STEP.json" > "$RECEIPTS/edition.json.tmp" &&',
+        '  mv -f "$RECEIPTS/edition.json.tmp" "$RECEIPTS/edition.json"; }; then',
+        '  echo "error: the edition is signed and its receipt is $RECEIPTS/$EDITION_STEP.json, but this script could not copy it to $RECEIPTS/edition.json, where docs/05 reads the approval ID: copy it there." >&2',
+        "  exit 1",
+        "fi",
+        'echo "approval statement: $(grep -o \'"statement":"[0-9a-f]\\{64\\}"\' "$RECEIPTS/$EDITION_STEP.json" | cut -d\'"\' -f4)"',
+        "",
+        "# After the last step: the store has to hold the bytes of every file the edition lists.",
+        "missing=0",
+        'report=""',
+        "i=0",
+        'while [ "$i" -lt "${#LISTED[@]}" ]; do',
+        '  if [ ! -f "blobs/sha256/${LISTED[$i]#sha256:}" ]; then',
+        '    report="$report  ${LISTED[$((i + 1))]} (${LISTED[$i]})',
+        '"',
+        "    missing=$((missing + 1))",
+        "  fi",
+        "  i=$((i + 2))",
+        "done",
+        'if [ "$missing" -gt 0 ]; then',
+        '  if [ "$missing" -eq 1 ]; then',
+        '    echo "error: the edition is signed, and the store holds no blob for this file it lists:" >&2',
+        "  else",
+        '    echo "error: the edition is signed, and the store holds no blob for these files it lists:" >&2',
+        "  fi",
+        "  printf '%s' \"$report\" >&2",
+        '  echo "A reader cannot read a file whose blob the store does not hold, and the auditor fails on it. Do not commit. Bring each blob into this store, a contributed file\'s with the merge of its pull request, and run this script again: it signs nothing more (docs/05, When Something Goes Wrong)." >&2',
+        "  exit 1",
+        "fi",
+        "",
+    ]
     return "\n".join(lines)
 
 
@@ -3804,6 +4079,7 @@ def main(argv: list[str] | None = None) -> int:
     bibliography_keys: set[str] | None = None
     ledger: dict[str, list[str]] | None = None
     refused: set[str] = set()  # data files this loop already reported, which the negatives check does not report again
+    unread: set[str] = set()  # those of them it could not decode or parse, which the schema check does not report again
 
     for rel in rel_paths:
         full = staging_dir / rel
@@ -3840,8 +4116,16 @@ def main(argv: list[str] | None = None) -> int:
                         ledger.setdefault(uid, []).append(rel)
             except UnicodeDecodeError as exc:
                 errors.append(not_utf8(rel, exc))
+                unread.add(rel)
             except json.JSONDecodeError as exc:
                 errors.append(f"{rel}: invalid JSON ({exc})")
+                unread.add(rel)
+            except ValueError as exc:  # such as an integer longer than Python converts (4300 digits)
+                errors.append(f"{rel}: cannot be read as JSON ({exc})")
+                unread.add(rel)
+            except RecursionError:
+                errors.append(f"{rel}: nested too deeply to be read")
+                unread.add(rel)
             if len(errors) > reported:
                 refused.add(rel)
 
@@ -3916,6 +4200,13 @@ def main(argv: list[str] | None = None) -> int:
         message for rule, message, detail in negatives
         if not (rule in ("negatives-json-invalid", "negatives-schema-invalid") and detail.get("path") in refused)
     )
+    # So are the other data files, against their schemas: one line per problem. A file the loop above could not
+    # read as JSON is reported there once; one it refused for a number is still checked here, a repeated key included.
+    data_found, data_checked = hub_data.check(rel_paths, lambda rel: (staging_dir / rel).read_bytes(), strict=True)
+    errors.extend(
+        message for rule, message, detail in data_found
+        if not (rule == "data-json-invalid" and detail.get("path") in unread)
+    )
 
     if errors:
         for err in errors:
@@ -3966,6 +4257,14 @@ def main(argv: list[str] | None = None) -> int:
     inventory_bytes = canonical_json_bytes(inventory_obj)
     inventory_path = staging_dir / "inventory.json"
     inventory_digest = sha256_bytes(inventory_bytes)
+
+    # The inventory is checked against its schema before it is written: a --tag or --captured-at it does not
+    # take, or a staged path, title or licence it does not allow, stops the build here.
+    inventory_found, _declared = hub_data.file_findings(hub_data.INVENTORY_PATH, inventory_bytes, strict=True)
+    if inventory_found:
+        for _rule, message, _detail in inventory_found:
+            print(f"validation error: {message}", file=sys.stderr)
+        return stopped(args.out_drafts)
 
     # The two files this build writes are the hub's own: no other key may have signed their bytes either.
     if view is not None:
@@ -4118,7 +4417,9 @@ def main(argv: list[str] | None = None) -> int:
                 f"Curated Yukon Research Commons Hub. Original metadata is {args.licence_data} and prose syntheses "
                 f"are {args.licence_prose}; cited papers and Yukon submissions remain under their respective authors' terms."
             )
-    script_text = generate_publish_script(staging_dir, out_drafts, plan, attribution, args.redistribution)
+    # Every file the edition lists: the script checks at its end that the store holds each one's bytes.
+    listed = [(inv_rec["path"], inv_rec["content"])] + [(r["path"], r["content"]) for r in file_records]
+    script_text = generate_publish_script(staging_dir, out_drafts, plan, attribution, args.redistribution, listed=listed)
     script_path = out_drafts / "publish-commands.sh"
     script_path.write_text(script_text, encoding="utf-8")
     os.chmod(script_path, 0o755)
@@ -4144,6 +4445,7 @@ def main(argv: list[str] | None = None) -> int:
             '("refresh_annotations" is true in publish-plan.json).'
         )
     print(f"Negative results: {negatives_checked}.")
+    print(f"Data files: {data_checked}.")
     for line in reference_report(references):
         print(line, file=sys.stderr)
     print(

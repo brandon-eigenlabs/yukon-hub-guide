@@ -118,7 +118,8 @@
             "description": "Stable name of the check, e.g. `authored-licence-undeclared`, `log-fork`, `wiki-file-unsigned`. Every name the auditor can print is listed. `audit-stopped` is the last resort: the audit met an input it does not handle, what it found before that is in the report, and nothing after it was checked.",
             "enum": [
               "audit-stopped", "authored-availability-undeclared", "authored-content-unreadable", "authored-licence-undeclared",
-              "authored-type-missing", "blob-hash-mismatch", "blob-name-invalid", "blob-unreferenced", "edition-inventory-member",
+              "authored-type-missing", "blob-hash-mismatch", "blob-name-invalid", "blob-unreferenced", "data-json-invalid",
+              "data-schema-invalid", "data-schema-unknown", "edition-inventory-member",
               "edition-member-rules-unmet", "edition-not-chosen", "edition-selects-unlisted-file", "gitattributes-missing", "hub-check-missing",
               "hub-policy-invalid", "hub-policy-missing", "inventory-collection-mismatch", "inventory-digest-invalid", "inventory-digest-mismatch",
               "inventory-file-not-held", "inventory-invalid", "inventory-lists-unselected-file", "inventory-not-held",

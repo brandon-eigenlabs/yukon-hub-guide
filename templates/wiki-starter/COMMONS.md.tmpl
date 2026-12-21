@@ -73,7 +73,7 @@ To report a dead end you measured, a lead you tested, why a run failed, or a cor
 | Availability | `{"redistribution":"{{REDISTRIBUTION}}","obtainable":true}` |
 | Forbidden keys / PII | All API keys, bearer tokens, private traces, and local filesystem paths stripped before staging |
 | Growth · size | Immutable snapshot per edition linked via `supersedes`; exact metrics `> 2^53 - 1` serialized as decimal strings |
-| Known DQ issues / errata | Explicitly distinguishes `status` from `promotion_status` and marks validating/unaccepted rows separately |
+| Known DQ issues / errata | Explicitly distinguishes `status` from `promotion_status` and marks undecided (`received`, `validating`, `review`) and other unaccepted rows separately |
 | Status | ready |
 
 ### `negative-results` (`data/unaccepted.json`, `data/negatives.json`)
@@ -82,7 +82,7 @@ To report a dead end you measured, a lead you tested, why a run failed, or a cor
 | Path(s) · writer | `data/unaccepted.json` (normalized read-only extract at `{{CAPTURED_AT}}`, one row per line), `data/negatives.json` (curated register) |
 | Statement kind | `authored` (`type: "dataset"`) |
 | Provenance (authored) | Extracted via network CLI and curated; no offline rerunnable workflow claim (per R12) |
-| Replication | `protocol` for `data/unaccepted.json` (Yukon decides `validating` and `review` rows later); not declared for the register, like `data/leads.json` |
+| Replication | `protocol` for `data/unaccepted.json` (Yukon decides `received`, `validating` and `review` rows later); not declared for the register, like `data/leads.json` |
 | Sampling | Every unaccepted submission on the hub's tracks visible at `{{CAPTURED_AT}}`, all statuses |
 | Shelf life | `data/unaccepted.json`: `7` days while competition is open (`365` days once closed) |
 | Licence | `{{LICENCE_DATA}}` (factual outcomes; solver code and notes retain their authors' terms and are linked, not copied) |

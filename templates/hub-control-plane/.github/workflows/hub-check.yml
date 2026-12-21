@@ -8,9 +8,11 @@ name: hub-check
 #   base branch, never the PR's own. On a PUBLIC repository GitHub does not start
 #   this event unless the repository's Actions policy allows it: the run shows a
 #   startup failure and nothing is checked (research-commons#318). Until you allow
-#   it, check a pull request by hand before merging:
-#       git fetch origin pull/<n>/head && git checkout --detach FETCH_HEAD
-#       commons hub check --base origin/<store-branch>
+#   it, check a pull request by hand before merging, with this workflow's gate:
+#   `hub_gate`, defined in yukon-hub-guide docs/03-hub-standard.md section 3.
+#   Fetch the store branch first, so that the base is the branch as it is now:
+#       git fetch origin <store-branch> && git fetch origin pull/<n>/head &&
+#       git checkout --detach FETCH_HEAD && hub_gate origin/<store-branch>
 #   Do not switch the trigger to `pull_request`: a pull request that edits
 #   .github/ would then choose its own check.
 #
@@ -23,8 +25,9 @@ name: hub-check
 #   force-pushes on the store branch as well (see the hub standard).
 # - A push is judged as one change. Data and control-plane files in the same
 #   push are refused, even in separate commits: push them separately.
-# - Curated label gate fails loudly on accidental unreferenced blobs, log FORKs,
-#   detached statements, or denied/unknown rc/2 identity actors.
+# - Curated label gate fails loudly on accidental unreferenced blobs, log FORKs
+#   and detached statements (STRICT_FAIL_LABELS). The actor gate fails on any
+#   denied or unknown rc/2 identity actor, whatever STRICT_FAIL_LABELS holds.
 on:
   pull_request_target:
     branches: [main, next]
@@ -50,7 +53,10 @@ jobs:
       # Build your local `commons` from the same commit.
       TOOL_REF: "9acf9885ec22147fa160745b83bc6400daf23ac4"
       # Comma-separated labels treated as hard CI failures for this curated hub.
+      # No spaces: each label is matched whole, so " FORK" would match nothing.
       # Set empty ("") only if this hub intentionally accepts unreferenced/forked intake.
+      # Emptying it turns off only this label gate: a denied or unknown rc/2 actor
+      # still fails the check.
       STRICT_FAIL_LABELS: "unreferenced,FORK,detached"
     steps:
       - name: validate tool pin
@@ -65,7 +71,7 @@ jobs:
           [ "${#TOOL_REF}" -eq 40 ] || { echo "::error::TOOL_REF must be 40 hex characters"; exit 1; }
 
       - name: checkout research-commons tool (pinned)
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: research-common/research-commons
           ref: ${{ env.TOOL_REF }}
@@ -89,7 +95,7 @@ jobs:
           "$RUNNER_TEMP/commons" --version
 
       - name: checkout hub (PR head as DATA only)
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           path: hub
           fetch-depth: 0
@@ -145,21 +151,22 @@ jobs:
             exit "$JSON_RC"
           fi
 
-          if [ -n "$STRICT_FAIL_LABELS" ]; then
-            BAD=$(jq -r --arg labels "$STRICT_FAIL_LABELS" '
-              ($labels | split(",")) as $ban |
-              [(.objects // [])[] |
-                select(
-                  ((.labels // []) | any(. as $l | $ban | index($l) != null))
-                  or
-                  (.actor != null and (.actor.state == "denied" or .actor.state == "unknown"))
-                ) |
-                "\(.path): labels=\(.labels // []) actor=\(.actor.state // "none")"
-              ] | join("\n")
-            ' "$RUNNER_TEMP/hub-check.json")
-            if [ -n "$BAD" ]; then
-              echo "::error::Curated hub strict label gate tripped:"
-              printf '%s\n' "$BAD"
-              exit 1
-            fi
+          # The actor gate always runs; STRICT_FAIL_LABELS sets the label gate, and
+          # its empty entries are ignored. hub_gate runs this same filter by hand.
+          # The one error line below reports either gate.
+          BAD=$(jq -r --arg labels "$STRICT_FAIL_LABELS" '
+            ($labels | split(",") | map(select(length > 0))) as $ban |
+            [(.objects // [])[] |
+              select(
+                ((.labels // []) | any(. as $l | $ban | index($l) != null))
+                or
+                (.actor != null and (.actor.state == "denied" or .actor.state == "unknown"))
+              ) |
+              "\(.path): labels=\(.labels // []) actor=\(.actor.state // "none")"
+            ] | join("\n")
+          ' "$RUNNER_TEMP/hub-check.json")
+          if [ -n "$BAD" ]; then
+            echo "::error::Curated hub strict label gate tripped:"
+            printf '%s\n' "$BAD"
+            exit 1
           fi

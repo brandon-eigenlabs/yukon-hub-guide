@@ -50,7 +50,7 @@
           "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
           "title": { "type": "string", "minLength": 1 },
           "rule": { "type": "string", "minLength": 1, "description": "Which rows the class holds, in the platform's terms: the statuses and the exact forms of the reason it matches." },
-          "page": { "type": ["string", "null"], "pattern": "^negatives/[a-z0-9][a-z0-9-]*\\.md$", "description": "The class's outcome page, `negatives/outcome-<id>.md` by convention. Null only for a class that holds no decided row (status `validating` or `review`)." },
+          "page": { "type": ["string", "null"], "pattern": "^negatives/[a-z0-9][a-z0-9-]*\\.md$", "description": "The class's outcome page, `negatives/outcome-<id>.md` by convention. Null only for a class that holds no decided row (status `received`, `validating` or `review`)." },
           "status": { "type": ["string", "null"], "enum": ["refuted-negative", "unaccepted-lead", null], "description": "The page's status (docs/03 §4.3). `refuted-negative` only for a class whose rows are all decided and carry an official value, so that the platform's outcome settles the page's claim, and then for that claim only. The checks refuse it otherwise." },
           "rows": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
         }
@@ -74,7 +74,7 @@
         "allOf": [
           {
             "description": "A row Yukon has not decided has no outcome time.",
-            "if": { "required": ["status"], "properties": { "status": { "enum": ["validating", "review"] } } },
+            "if": { "required": ["status"], "properties": { "status": { "enum": ["received", "validating", "review"] } } },
             "then": { "properties": { "outcome_at": { "type": "null" }, "minutes_to_outcome": { "type": "null" } } }
           },
           {
@@ -109,8 +109,8 @@
           "benchmark_id": { "type": "string", "minLength": 8 },
           "status": {
             "type": "string",
-            "enum": ["rejected", "failed", "cancelled", "validating", "review"],
-            "description": "Yukon's status, as captured. `validating` and `review` are undecided: their rows are data only, in a class without a page."
+            "enum": ["rejected", "failed", "cancelled", "received", "validating", "review"],
+            "description": "Yukon's status, as captured. `received`, `validating` and `review` are undecided: their rows are data only, in a class without a page."
           },
           "outcome_class": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$", "description": "The `id` of one entry of `classes`." },
           "reason": { "type": ["string", "null"], "description": "Yukon's reason for the outcome (`rejectionReason`) as published, or null when it gave none." },
