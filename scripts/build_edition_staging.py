@@ -4014,14 +4014,15 @@ def main(argv: list[str] | None = None) -> int:
             errors.append(f"data/semantic-graph.jsonld: invalid JSON ({exc})")
 
     rel_paths = collect_staged_files(staging_dir)
+    if not rel_paths:
+        print(f"error: no files found in staging directory {staging_dir}", file=sys.stderr)
+        return stopped(args.out_drafts)
+
     if args.guide and hub_data.PRIORITIES_PATH not in rel_paths:
         errors.append("--guide requires data/priorities.json with the covered challenges")
     benchmarks = set(args.family_benchmark)
     if any(not bid.strip() for bid in benchmarks):
         errors.append("--family-benchmark needs a nonempty benchmark ID")
-    if not rel_paths:
-        print(f"error: no files found in staging directory {staging_dir}", file=sys.stderr)
-        return stopped(args.out_drafts)
 
     if any(p in prev_map for p in hub_negatives.DATA_PATHS) and not any(p in rel_paths for p in hub_negatives.DATA_PATHS):
         print(
