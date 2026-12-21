@@ -386,7 +386,7 @@ wait_for_check() {
     fi
     tries=$((tries + 1))
     sleep 5
-    id=$(gh run list --commit "$1" --workflow hub-check --json databaseId -q '.[0].databaseId')
+    id=$(gh run list --commit "$1" --workflow hub-check --json databaseId -q '.[0].databaseId // empty') || return $?
   done
   gh run watch "$id" --exit-status
 }
@@ -398,7 +398,7 @@ git push origin HEAD:refs/heads/next &&
 wait_for_check "$(git rev-parse HEAD)"
 ```
 
-The `&&` between the lines stops the data push when the README commit's check fails, even when the commands run as one block. Do not rely on `set -e` for that: some agent harnesses run a command block as `eval '<block>' && …`, and zsh does not stop on a failed command there. `wait_for_check` gives up after five minutes without a run, which is what happens when the store branch has no `hub-check` workflow: add `.github/workflows/hub-check.yml` from [`templates/hub-control-plane/`](../templates/hub-control-plane/) first.
+The `&&` between the lines stops the data push when the README commit's check fails, even when the commands run as one block. Do not rely on `set -e` for that: some agent harnesses run a command block as `eval '<block>' && …`, and zsh does not stop on a failed command there. `wait_for_check` stops immediately if GitHub cannot list runs. If the query succeeds but the run has not appeared, it polls for up to five minutes. Install the full [`templates/hub-control-plane/`](../templates/hub-control-plane/) in Step 3, including `.github/workflows/hub-check.yml`.
 
 Between the two pushes the README names an edition the branch does not hold yet. That lasts as long as one CI run or, when the README check fails, until a fixed README passes and the data commit follows. The other order leaves the README at every `edition-NNN` tag describing the previous edition for good.
 

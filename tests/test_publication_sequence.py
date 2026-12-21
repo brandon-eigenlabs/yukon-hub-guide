@@ -25,8 +25,12 @@ hub_gate() {
 sleep() { :; }
 gh() {
   case "$2" in
-    list) echo 42 ;;
-    watch) [ "$fail" != remote ] ;;
+    list)
+      echo "poll $tries" >&2
+      if [ "$fail" = list ]; then return 4; fi
+      if [ "$tries" -gt 1 ]; then echo 42; fi
+      ;;
+    watch) [ "$3" = 42 ] && [ "$fail" != remote ] ;;
   esac
 }
 wait_for_check() { [ "$fail" != remote ]; }
@@ -48,6 +52,8 @@ class PublicationSequence(unittest.TestCase):
                 stages += ["1", "2"]
             if "git push" in snippet:
                 stages.append("remote")
+            if "gh run list" in snippet:
+                stages.append("list")
             for shell in ("bash", "zsh"):
                 if not shutil.which(shell):
                     continue
@@ -55,11 +61,15 @@ class PublicationSequence(unittest.TestCase):
                     with self.subTest(shell=shell, fail=fail, snippet=snippet[:25]):
                         cmd = [shell, "-c", STUBS + '\nfail="$1"\n' + snippet, "example", fail]
                         result = subprocess.run(cmd, text=True, capture_output=True, timeout=5)
-                        self.assertEqual(result.returncode, int(fail != "none"), result.stderr)
+                        self.assertEqual(result.returncode, 4 if fail == "list" else int(fail != "none"), result.stderr)
                         log = result.stderr
                         if fail in ("workflow", "1"):
                             self.assertNotIn("git add blobs", log)
                         if fail == "workflow":
                             self.assertNotIn("git add README", log)
-                        expected = 1 if fail == "remote" else 2 if fail == "none" and "git push" in snippet else 0
+                        if fail == "list":
+                            self.assertEqual(log.count("poll "), 1, log)
+                        if fail == "none" and "gh run list" in snippet:
+                            self.assertEqual(re.findall(r"poll (\d+)", log), ["1", "2", "1", "2"])
+                        expected = 1 if fail in ("remote", "list") else 2 if fail == "none" and "git push" in snippet else 0
                         self.assertEqual(log.count("git push"), expected, log)
