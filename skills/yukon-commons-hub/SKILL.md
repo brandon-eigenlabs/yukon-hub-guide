@@ -53,6 +53,7 @@ A signed statement cannot be edited, and once pushed it cannot be withdrawn. Sto
    - Serialize any metric, cycle ceiling, or rational value exceeding `2^53 - 1` (`9007199254740991`) as an **exact decimal string**. Keep Yukon `status` separate from `promotion_status`, and keep the promotion value that was captured: `superseded` and `failed` are values of their own, not `unpromoted`.
    - Mint JSON-LD `@id`s as `urn:rc:sha256:<hex>` — never hardcode mutable `github.com/.../blob/wiki` URLs.
    - One edition statement may not exceed 65,536 signed bytes: `521 + digits(seq) + Σ(96 + len(role))` per file, plus one byte from about 10,000 bytes on: about 600 files. The builder refuses an edition that cannot fit; `commons publish --dry-run --json` prints the exact `signed_bytes`.
+   - **Check the predecessor before signing an update.** Compare the draft against `resource_view.current` from `commons show <collection> --json` in the up-to-date store. A superseded edition or the collection ID can pass silently and signing can cause a `FORK`. An approval ID triggers a warning even though the dry run exits 0. The script prints dry-run warnings and stops unless `COMMONS_ALLOW_WARNINGS=1`. Keep the same drafts and receipts if any steps are already signed. Check the warnings in `${RECEIPTS:-$W/drafts-001/receipts}` for this edition and verify the new approval directly. An orphan exits 3 even when `commons fsck` passes.
    - **Every edition carries every negative result** available at its snapshot: the hub's own dead ends, the limits inside open leads, the negative results others reported in public (linked, with the hub's own labels), and every submission on the hub's tracks that Yukon did not accept, as rows of `data/unaccepted.json` in outcome classes with one page per class that holds a decided row, never one page per submission ([`docs/03-hub-standard.md` §4.3](https://github.com/brandon-eigenlabs/yukon-hub-guide/blob/main/docs/03-hub-standard.md#43-negative-results)). An outcome page is `refuted-negative` only when every row carries an official value and the platform's outcome settles its claim, and then for that claim only; it is `unaccepted-lead` otherwise. At every capture, read the run logs of failed runs while the host keeps them: a one-word `failure_label` and a short, scanned `failure_excerpt` of the failing step go in the row; the full logs stay private with the capture copies, never in a build or a wiki. Copy only structured fields and short, scanned note fields (title, `Model:`, `Harness:`), never note bodies; name no solver on a failure row; list every captured row, whoever made it, and withhold none on request. A hub with its own generator runs `scripts/hub_negatives.py --staging-dir` before it signs.
    - **Data files match their schemas.** The builder stops on a `data/frontier.json`, `data/submissions.json`, `data/leads.json` or `data/bibliography.json` that does not match its schema, one `validation error:` line per problem with its JSON path, and on an inventory its schema refuses: a `--tag` that is not `edition-NNN`, or a staged file name with `..` in it or with a character other than ASCII letters, digits, `.`, `_`, `-` and `/`. The inventory's lines come only once the others are corrected. The auditor reports the same problems as `data-*` findings ([`docs/03-hub-standard.md` §4](https://github.com/brandon-eigenlabs/yukon-hub-guide/blob/main/docs/03-hub-standard.md#data-files-and-their-schemas)). `received` is undecided, like `validating` and `review`; `queued` (the CLI's "verifying") and `promoting` are promotions not settled yet; a `model` or `harness` the note does not give is `null` or left out.
 5. **Naming, Branches, Control Plane & Tags:**
@@ -144,7 +145,8 @@ How the builder reads these ([`docs/03-hub-standard.md` §4 and §4.1](https://g
      --licence-prose "<owner's choice>" --licence-data "<owner's choice>" \
      --redistribution "<permitted|restricted>" \
      --out-drafts "$W/drafts-001"
-   # edition-002+: a new --out-drafts, and BOTH --prev-edition and --prev-inventory (reuses unchanged blobs,
+   # edition-002+: a new --out-drafts, and BOTH --prev-edition (= resource_view.current, NOT the approval ID)
+   #              and --prev-inventory (reuses unchanged blobs,
    # sets --supersedes, and drafts a new annotation for an unchanged file whose links moved or may have moved)
    # --store . stops the build before the hub signs bytes another key signed
    # a file a contributor signed, taken as it is: --contributed <path> (no hub `authored`; found by its bytes later)
@@ -153,7 +155,7 @@ How the builder reads these ([`docs/03-hub-standard.md` §4 and §4.1](https://g
    commons fsck
    commons verify "$COLLECTION_ID" --json > "$W/drafts-001/collection-report.json"        # exit 0 required
    EDITION_ID=$(jq -r '.resource_view.current' "$W/drafts-001/collection-report.json")
-   APPROVAL_ID=$(grep -o '"statement":"[0-9a-f]\{64\}"' "${RECEIPTS:-$W/drafts-001/receipts}/edition.json" | cut -d'"' -f4)
+   APPROVAL_ID=$(jq -er '.statements[0].statement // empty' "${RECEIPTS:-$W/drafts-001/receipts}/edition.json")
    BUILD_INVENTORY=$(jq -er .inventory_digest "$W/drafts-001/publish-plan.json")             # this build's inventory
    ```
    Do not commit yet.
