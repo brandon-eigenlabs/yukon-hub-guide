@@ -23,15 +23,7 @@ T = P.T
 # Like commons, the fake keeps the kind and body of a signed draft in its statement file, where the script reads
 # the predecessors of an edition statement. After a step whose draft or content path has FAKE_THEN_EDIT_AT in it is
 # signed, the fake adds a line to the file that FAKE_THEN_EDIT names: a file changed while the script was running.
-FAKE = P.FAKE_COMMONS.replace('args = sys.argv[1:]', r'''
-args = sys.argv[1:]
-if args[0] == "verify" and (Path.cwd().parent / "prev-inventory.json").is_file():
-    inventory = Path.cwd().parent / "prev-inventory.json"
-    digest = "sha256:" + __import__("hashlib").sha256(inventory.read_bytes()).hexdigest()
-    print(json.dumps({"resource_view": {"resource": args[1], "current": "OTHER_EDITION",
-                      "membership": {"members": [{"member_role": "inventory", "member": digest}]}}}))
-    sys.exit(0)
-'''.replace("OTHER_EDITION", P.OTHER_EDITION)) + r'''
+FAKE = P.FAKE_COMMONS + r'''
 if "--draft" in args:
     draft = json.loads(Path(subject).read_text(encoding="utf-8"))
     (log / statement).write_text(
@@ -515,18 +507,40 @@ class PublishIntegrityTests(unittest.TestCase):
             d2 / "receipts" / f"edition-{'a' * 12}.partial",
             '{"class":"reader policy","committed":false,"exit":2,"title":"refused: fake"}\n',
         )
-        done = hub.publish(d2)
+        done = hub.publish(d2, FAKE_CURRENT=P.OTHER_EDITION, FAKE_INVENTORY=digest_of(prev_inventory))
         self.assertEqual((done.returncode, done.stderr), (0, ""), done.stdout)
         lines = done.stdout.splitlines()
         self.assertIn(f"done {step_names(d2)[-1]}", lines)
         self.assertNotEqual(lines[-1], first)
 
+    def test_check_predecessor_before_signing_and_again_before_approval(self):
+        drafts = self.root / "drafts"
+        plan = self.hub.build(drafts)
+        self.assertFalse(plan["predecessor_checked"])
+        # Even a well-formed report cannot override a failed verification.
+        failed = self.hub.publish(drafts, FAKE_VERIFY_EXIT="3")
+        self.assertEqual((failed.returncode, self.hub.signed()), (1, 0), failed.stderr)
+        self.assertIn("could not verify collection", failed.stderr)
+
+        current = "f" * 64
+        result = self.hub.publish(drafts, FAKE_ADVANCE=current)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(current, result.stderr)
+        self.assertIn(T.COLLECTION_ID, result.stderr)
+        self.assertEqual(self.hub.signed(), len(step_names(drafts)) - 1)
+        self.assertFalse((drafts / "receipts/edition.json").exists())
+        # On a retry, matching inventory alone cannot serve as an approval receipt.
+        retry = self.hub.publish(drafts, FAKE_CURRENT=current, FAKE_INVENTORY=plan["inventory_digest"])
+        self.assertEqual(retry.returncode, 1, retry.stderr)
+        self.assertIn("already selected", retry.stderr)
+        self.assertEqual(self.hub.signed(), len(step_names(drafts)) - 1)
+
     def test_fresh_receipts_cannot_publish_against_a_superseded_genesis(self):
         for name, options in (("first", ()), ("refresh", ("--prev-edition", P.OTHER_EDITION))):
-            with self.subTest(name):
+            with self.subTest(name=name):
                 drafts = self.root / name
                 self.hub.build(drafts, *options)
-                done = self.hub.publish(drafts, FAKE_CURRENT="f" * 64)
+                done = self.hub.publish(drafts, FAKE_CURRENT="f" * 64, COMMONS_ALLOW_WARNINGS="1")
                 self.assertEqual(done.returncode, 1, done.stderr)
                 self.assertIn("resource_view.current", done.stderr)
                 self.assertEqual(self.hub.signed(), 0)

@@ -1,4 +1,4 @@
-"""Terms and predecessor checks before signing."""
+"""Publication terms and disclosure amendments."""
 import json
 import tempfile
 import unittest
@@ -68,31 +68,6 @@ class PublicationTerms(unittest.TestCase):
                     self.assertNotIn("supersedes", item)
         script = (self.root / "0/publish-commands.sh").read_text()
         self.assertIn("--replication protocol --shelf-life-days 365", script)
-        self.assertFalse(plan["predecessor_checked"])
-
-    def test_predecessor_binding(self):
-        collection, edition, digest = T.COLLECTION_ID, "d" * 64, "sha256:" + "e" * 64
-        view = {"resource": collection, "current": edition,
-                "membership": {"members": [{"by": "content", "member": digest, "member_role": "inventory"}]}}
-        with mock.patch.object(T.hi, "run_commons_report", return_value={"resource_view": view}):
-            T.bes.verify_predecessor(self.root, collection, edition, digest)
-            for prev, inv in ((edition, "sha256:" + "f" * 64), ("b" * 64, digest)):
-                with self.assertRaises(T.bes.ArgumentError):
-                    T.bes.verify_predecessor(self.root, collection, prev, inv)
-
-    def test_current_required_without_inventory(self):
-        collection, current = T.COLLECTION_ID, "e" * 64
-        store = self.root / "store"
-        C.hub_genesis(store)
-        report = {"resource_view": {"resource": collection, "current": current}}
-        with mock.patch.object(T.hi, "run_commons_report", return_value=report):
-            for extra in ((), ("--prev-edition", "b" * 64)):
-                rc, err = T.run_builder(self.stage, self.root / "out", "--store", str(store), *extra)
-                self.assertEqual(rc, 2, err)
-                self.assertIn("resource_view.current", err)
-                self.assertFalse((self.root / "out").exists())
-                self.assertFalse((self.stage / "inventory.json").exists())
-            self.assertTrue(self.build("good", "--store", str(store), "--prev-edition", current)["predecessor_checked"])
 
     def test_verified_identity_amends_across_workers(self):
         store = self.root / "store"
