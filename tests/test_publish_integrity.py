@@ -385,6 +385,24 @@ class PublishIntegrityTests(unittest.TestCase):
         self.assertEqual((hub.calls(), hub.signed()), (calls, signed))
         self.assertEqual({p.name: p.read_bytes() for p in receipts.iterdir()}, {k: v for k, v in first.items() if k != "edition.json"})
 
+    def test_bad_success_receipt_stops_and_cannot_be_replayed(self):
+        hub, drafts = self.hub, self.root / "interrupted"
+        hub.build(drafts)
+        first = hub.publish(drafts, FAKE_TRUNCATE="1")
+        self.assertEqual(first.returncode, 1, first.stderr)
+        self.assertEqual(hub.signed(), 1)
+        calls = hub.calls()
+        receipt = drafts / "receipts" / (step_names(drafts)[0] + ".partial")
+        self.assertEqual(receipt.read_text(), "{\n")
+        for data in ("{", "{}", '{"committed":true,"statements":[1]}',
+                     '{"committed":true,"statements":[{}]}', '{}\n{"committed":false}'):
+            receipt.write_text(data)
+            retry = hub.publish(drafts)
+            self.assertEqual(retry.returncode, 1, retry.stderr)
+            self.assertIn(str(receipt), retry.stderr)
+            self.assertEqual((hub.calls(), hub.signed()), (calls, 1))
+            self.assertEqual(receipt.read_text(), data)
+
     def test_size_pair_cannot_be_split_or_overridden(self) -> None:
         hub, drafts = self.hub, self.root / "sizes"
         hub.build(drafts)

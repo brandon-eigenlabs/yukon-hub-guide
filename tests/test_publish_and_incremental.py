@@ -775,6 +775,9 @@ log.mkdir(parents=True, exist_ok=True)
 signed = {"committed": True, "statements": [{"kind": "fake", "statement": statement}]}
 if os.environ.get("FAKE_WARN") and os.environ["FAKE_WARN"] in subject:
     signed["warnings"] = [WARNING]
+if os.environ.get("FAKE_TRUNCATE"):
+    print("{")
+    sys.exit(0)
 print(json.dumps(signed, separators=(",", ":")))
 '''
 
@@ -1324,10 +1327,18 @@ class PublishScriptTests(unittest.TestCase):
             # Nothing was signed, not even previewed, and the receipts are where a finished run leaves them.
             self.assertEqual((len(calls()), signed(), kept()), (len(steps) + 1, len(steps), first))
 
-            # Output that is not the receipt of statements this store holds is not taken for one: nothing
-            # at all (commons was stopped before it reported), a dry run, and a receipt from another store.
+            # A committed receipt from another store needs reconciliation before retrying.
+            missing = receipts / f"{describes[5]}.json"
             elsewhere = '{"committed":true,"statements":[{"kind":"fake","statement":"' + "9" * 64 + '"}]}\n'
-            again = {authored[0]: "", describes[0]: DRY_RUN, describes[5]: elsewhere}
+            missing.write_text(elsewhere)
+            blocked = subprocess.run([bash, str(script)], cwd=store, env=env, capture_output=True, text=True)
+            self.assertEqual(blocked.returncode, 1, blocked.stderr)
+            self.assertIn(str(missing), blocked.stderr)
+            self.assertEqual((len(calls()), signed()), (len(steps) + 1, len(steps)))
+            missing.write_bytes(first[missing.name])
+
+            # Empty interrupted output or a dry run may be retried.
+            again = {authored[0]: "", describes[0]: DRY_RUN}
             for step, text in again.items():
                 (receipts / f"{step}.json").unlink()
                 (receipts / f"{step}.partial").write_text(text, encoding="utf-8")
@@ -1335,9 +1346,9 @@ class PublishScriptTests(unittest.TestCase):
             self.assertEqual(
                 lines[:-1], [f"done {step}" if step in again else f"skip {step} (already published)" for step in steps]
             )
-            self.assertEqual((len(calls()), signed()), (len(steps) + 1 + 3, len(steps) + 3))
+            self.assertEqual((len(calls()), signed()), (len(steps) + 1 + 2, len(steps) + 2))
             self.assertEqual(sorted(kept()), sorted(first))
-            self.assertEqual([call.split()[0] for call in calls()[-3:]], ["publish"] * 3)
+            self.assertEqual([call.split()[0] for call in calls()[-2:]], ["publish"] * 2)
 
             # The builder does not build into this directory again: its edition is signed, and is never signed again.
             before = snapshot(staging, drafts)
