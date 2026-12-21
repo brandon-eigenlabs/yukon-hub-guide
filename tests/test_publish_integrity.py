@@ -56,7 +56,7 @@ NO_BLOB_THEN = (
     "again: it signs nothing more (docs/05, When Something Goes Wrong)."
 )
 # The tools the script runs besides a SHA-256 tool and commons. It does not need cmp.
-TOOLS = ("awk", "cat", "cut", "grep", "head", "ls", "mkdir", "mv", "readlink", "rm", "rmdir")
+TOOLS = ("awk", "cat", "cut", "grep", "head", "jq", "ls", "mkdir", "mv", "readlink", "rm", "rmdir")
 
 
 def digest_of(path: Path) -> str:
@@ -384,6 +384,21 @@ class PublishIntegrityTests(unittest.TestCase):
         )
         self.assertEqual((hub.calls(), hub.signed()), (calls, signed))
         self.assertEqual({p.name: p.read_bytes() for p in receipts.iterdir()}, {k: v for k, v in first.items() if k != "edition.json"})
+
+    def test_pretty_json_preserves_size_margin_and_resume(self) -> None:
+        hub, drafts = self.hub, self.root / "spaced"
+        hub.build(drafts)
+        fake = self.root / "fake_commons.py"
+        fake.write_text(fake.read_text().replace('separators=(",", ":")', 'indent=2'))
+        self.assertEqual(hub.publish(drafts, FAKE_SIGNED_BYTES="65521").returncode, 1)
+        self.assertEqual(hub.signed(), 0)
+        first = hub.publish(drafts)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertIn(approval_in(drafts / "receipts/edition.json"), first.stdout)
+        before = hub.calls()
+        replay = hub.publish(drafts)
+        self.assertEqual(replay.returncode, 0, replay.stderr)
+        self.assertEqual(before, hub.calls())
 
     def test_the_next_edition_with_the_receipts_folder_of_the_last_stops_before_anything_is_signed(self) -> None:
         hub, receipts = self.hub, self.root / "kept"
