@@ -38,8 +38,8 @@ COMMITTED = (
     '"signer":"' + SIGNER + '","statement":"' + "5" * 64 + '","ts_signer_declared":"2026-12-15T00:00:00Z"}]}\n'
 )
 DRY_RUN = (
-    '{"committed":false,"dry_run":true,"note":"dry run: nothing was written","signed_bytes":1255,'
-    '"signed_bytes_limit":65536,"statements":[{"kind":"edition","seq":29,"statement":"' + "6" * 64 + '"}]}\n'
+    '{"committed":false,"dry_run":true,"note":"dry run: nothing was written","statements":[{"kind":"edition",'
+    '"signed_bytes":1255,"signed_bytes_limit":65536,"seq":29,"statement":"' + "6" * 64 + '"}]}\n'
 )
 
 
@@ -711,8 +711,7 @@ if dry:
     # FAKE_DRY_RUN: "sized" answers as commons 9acf988 and later do, "unsized" as v1.0.0-rc.1 does
     # (no signed_bytes), "refused" as either does for an edition over the limit.
     # "refused-cut" is "refused" without the line feed at the end of the answer.
-    # "warned" is accepted, with the warning commons gives an edition whose predecessor is not the
-    # resource's current edition: exit 0, nothing refused, and the edition would never become current.
+    # "warned" is accepted with the warning for an approval ID used as the predecessor.
     # "warned-lines" is the same answer written across several lines, as a wrapper that reformats it would.
     # "empty-warnings" carries an array holding only a space, which is no warning at all.
     answer = os.environ.get("FAKE_DRY_RUN", "sized")
@@ -720,9 +719,23 @@ if dry:
         said = json.dumps({"class": "operational", "committed": False, "exit": 2, "peer_text": "operational: size limit (size limit 65536)", "title": "refused: size limit"}, separators=(",", ":"))
         sys.stdout.write(said if answer == "refused-cut" else said + "\n")
         sys.exit(2)
-    body = {"committed": False, "dry_run": True}
-    if answer in ("sized", "warned", "warned-lines", "empty-warnings"):
-        body.update(signed_bytes=int(os.environ.get("FAKE_SIGNED_BYTES", "1255")), signed_bytes_limit=65536)
+    # The pinned CLI writes sizes on the edition statement, warnings on the envelope.
+    edition = {"kind": "edition"}
+    body = {"committed": False, "dry_run": True, "statements": [edition]}
+    if answer != "unsized":
+        size = int(os.environ.get("FAKE_SIGNED_BYTES", "1255"))
+        edition.update(signed_bytes=size, signed_bytes_limit=65536)
+        if answer == "top-level":
+            body.update(edition)
+            del body["statements"]
+        elif answer == "split":
+            body["signed_bytes_limit"] = edition.pop("signed_bytes_limit")
+        elif answer == "conflicting":
+            body.update(signed_bytes=1, signed_bytes_limit=65536)
+        elif answer == "bad-type":
+            edition["signed_bytes"] = str(size)
+        elif answer == "partial":
+            del edition["signed_bytes_limit"]
     if answer in ("warned", "warned-lines"):
         body["warnings"] = [WARNING]
     if answer == "empty-warnings":
@@ -762,6 +775,9 @@ log.mkdir(parents=True, exist_ok=True)
 signed = {"committed": True, "statements": [{"kind": "fake", "statement": statement}]}
 if os.environ.get("FAKE_WARN") and os.environ["FAKE_WARN"] in subject:
     signed["warnings"] = [WARNING]
+if os.environ.get("FAKE_TRUNCATE"):
+    print("{")
+    sys.exit(0)
 print(json.dumps(signed, separators=(",", ":")))
 '''
 
@@ -1063,7 +1079,7 @@ class PublishScriptTests(unittest.TestCase):
             self.assertEqual(len(list((store / "statements" / "ed25519-fake").iterdir())), steps + 1)
 
     def test_a_warned_dry_run_stops_the_run_before_anything_is_signed(self) -> None:
-        """commons accepts an edition whose predecessor is not the resource's current edition: exit 0, with the
+        """commons accepts an approval ID as predecessor: exit 0, with the
         reason in `warnings`. Signed, it is never current, and no later step and no check of the store says so.
         The dry run already holds that answer, so the script stops there, with nothing signed to undo."""
         bash = shutil.which("bash")
@@ -1089,24 +1105,13 @@ class PublishScriptTests(unittest.TestCase):
             def run(**more: str) -> subprocess.CompletedProcess:
                 return subprocess.run([bash, str(script)], cwd=store, env={**env, **more}, capture_output=True, text=True)
 
-            # The warning stops the run: the answer is shown whole, and the message says where to read the
-            # predecessor. Nothing is signed, and commons was asked for the dry run only.
+            # Show the warning, keep the full receipt on disk, and distinguish a fresh run from a retry.
             done = run(FAKE_DRY_RUN="warned")
             self.assertEqual((done.returncode, done.stdout), (1, ""))
-            said = done.stderr.splitlines()
-            self.assertEqual(said[0], "warning: commons accepted the dry run of the edition statement with warnings. Its answer follows.")
-            self.assertIn(WARNING, said[1])
-            self.assertEqual(
-                said[2:],
-                [
-                    "error: nothing was signed. An edition commons warns about is signed and is not refused, but it",
-                    "may not become the resource's current edition: a predecessor that is not the current edition",
-                    "is the usual cause. Read it from `commons show <collection> --json` (resource_view.current),",
-                    "not from the Approval Statement ID column of the hub README, which is a different identifier.",
-                    "Build the drafts again with the right --prev-edition and run this script, or set",
-                    "COMMONS_ALLOW_WARNINGS=1 to sign in spite of the warnings.",
-                ],
-            )
+            self.assertIn(WARNING, done.stderr)
+            self.assertNotIn("signed_bytes", done.stderr)
+            self.assertIn("resource_view.current", done.stderr)
+            self.assertIn("Build the drafts again", done.stderr)
             self.assertFalse((store / "statements").exists())
             self.assertEqual(
                 (store / "fake-commons.calls").read_text(encoding="utf-8").splitlines(),
@@ -1115,7 +1120,8 @@ class PublishScriptTests(unittest.TestCase):
             # It is the warning that stopped it, not the size: the same answer reports a size well under the limit.
             preflight = json.loads((drafts / "receipts" / "preflight-edition.json").read_text(encoding="utf-8"))
             self.assertEqual((preflight["committed"], preflight["dry_run"], preflight["warnings"]), (False, True, [WARNING]))
-            self.assertLess(preflight["signed_bytes"] + 16, preflight["signed_bytes_limit"])
+            statement = preflight["statements"][0]
+            self.assertLess(statement["signed_bytes"] + 16, statement["signed_bytes_limit"])
 
             # The same answer written across several lines is the same answer: a receipt is read whole.
             done = run(FAKE_DRY_RUN="warned-lines")
@@ -1149,13 +1155,25 @@ class PublishScriptTests(unittest.TestCase):
                 self.assertIn(f"[{value}]", done.stderr)
                 self.assertFalse((store / "statements").exists(), f"COMMONS_ALLOW_WARNINGS={value!r}")
 
-            # An operator who has read it can go on. The warning is still shown, and every step is signed.
+            # A previously allowed run may already have signed everything except the edition.
+            done = run(FAKE_DRY_RUN="warned", COMMONS_ALLOW_WARNINGS="1", FAKE_REFUSE="edition.json")
+            self.assertEqual(done.returncode, 2, done.stderr)
+            signed = set((store / "statements" / "ed25519-fake").iterdir())
+            self.assertEqual(len(signed), steps - 1)
+            retry = run(FAKE_DRY_RUN="warned")
+            self.assertEqual(retry.returncode, 1, retry.stderr)
+            self.assertNotIn("nothing was signed", retry.stderr)
+            self.assertNotIn("Build the drafts again", retry.stderr)
+            self.assertIn("same drafts and receipts", retry.stderr)
+            self.assertEqual(set((store / "statements" / "ed25519-fake").iterdir()), signed)
+
+            # An operator who has read it can go on. Only the edition remains to sign.
             done = run(FAKE_DRY_RUN="warned", COMMONS_ALLOW_WARNINGS="1")
             self.assertEqual(done.returncode, 0, done.stderr)
             said = done.stderr.splitlines()
             self.assertIn(WARNING, said[1])
             self.assertEqual(said[2], "COMMONS_ALLOW_WARNINGS=1 is set: signing in spite of the warnings.")
-            self.assertEqual(sum(1 for line in done.stdout.splitlines() if line.startswith("done ")), steps)
+            self.assertEqual(sum(1 for line in done.stdout.splitlines() if line.startswith("done ")), 1)
             self.assertEqual(len(list((store / "statements" / "ed25519-fake").iterdir())), steps)
 
     def test_a_signed_step_that_warns_is_reported_and_does_not_stop_the_run(self) -> None:
@@ -1309,10 +1327,18 @@ class PublishScriptTests(unittest.TestCase):
             # Nothing was signed, not even previewed, and the receipts are where a finished run leaves them.
             self.assertEqual((len(calls()), signed(), kept()), (len(steps) + 1, len(steps), first))
 
-            # Output that is not the receipt of statements this store holds is not taken for one: nothing
-            # at all (commons was stopped before it reported), a dry run, and a receipt from another store.
+            # A committed receipt from another store needs reconciliation before retrying.
+            missing = receipts / f"{describes[5]}.json"
             elsewhere = '{"committed":true,"statements":[{"kind":"fake","statement":"' + "9" * 64 + '"}]}\n'
-            again = {authored[0]: "", describes[0]: DRY_RUN, describes[5]: elsewhere}
+            missing.write_text(elsewhere)
+            blocked = subprocess.run([bash, str(script)], cwd=store, env=env, capture_output=True, text=True)
+            self.assertEqual(blocked.returncode, 1, blocked.stderr)
+            self.assertIn(str(missing), blocked.stderr)
+            self.assertEqual((len(calls()), signed()), (len(steps) + 1, len(steps)))
+            missing.write_bytes(first[missing.name])
+
+            # Empty interrupted output or a dry run may be retried.
+            again = {authored[0]: "", describes[0]: DRY_RUN}
             for step, text in again.items():
                 (receipts / f"{step}.json").unlink()
                 (receipts / f"{step}.partial").write_text(text, encoding="utf-8")
@@ -1320,9 +1346,9 @@ class PublishScriptTests(unittest.TestCase):
             self.assertEqual(
                 lines[:-1], [f"done {step}" if step in again else f"skip {step} (already published)" for step in steps]
             )
-            self.assertEqual((len(calls()), signed()), (len(steps) + 1 + 3, len(steps) + 3))
+            self.assertEqual((len(calls()), signed()), (len(steps) + 1 + 2, len(steps) + 2))
             self.assertEqual(sorted(kept()), sorted(first))
-            self.assertEqual([call.split()[0] for call in calls()[-3:]], ["publish"] * 3)
+            self.assertEqual([call.split()[0] for call in calls()[-2:]], ["publish"] * 2)
 
             # The builder does not build into this directory again: its edition is signed, and is never signed again.
             before = snapshot(staging, drafts)

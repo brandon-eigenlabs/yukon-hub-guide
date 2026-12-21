@@ -385,6 +385,61 @@ class PublishIntegrityTests(unittest.TestCase):
         self.assertEqual((hub.calls(), hub.signed()), (calls, signed))
         self.assertEqual({p.name: p.read_bytes() for p in receipts.iterdir()}, {k: v for k, v in first.items() if k != "edition.json"})
 
+    def test_bad_success_receipt_stops_and_cannot_be_replayed(self):
+        hub, drafts = self.hub, self.root / "interrupted"
+        hub.build(drafts)
+        first = hub.publish(drafts, FAKE_TRUNCATE="1")
+        self.assertEqual(first.returncode, 1, first.stderr)
+        self.assertEqual(hub.signed(), 1)
+        calls = hub.calls()
+        receipt = drafts / "receipts" / (step_names(drafts)[0] + ".partial")
+        self.assertEqual(receipt.read_text(), "{\n")
+        for data in ("{", "{}", '{"committed":true,"statements":[1]}',
+                     '{"committed":true,"statements":[{}]}', '{}\n{"committed":false}'):
+            receipt.write_text(data)
+            retry = hub.publish(drafts)
+            self.assertEqual(retry.returncode, 1, retry.stderr)
+            self.assertIn(str(receipt), retry.stderr)
+            self.assertEqual((hub.calls(), hub.signed()), (calls, 1))
+            self.assertEqual(receipt.read_text(), data)
+
+    def test_size_pair_cannot_be_split_or_overridden(self) -> None:
+        hub, drafts = self.hub, self.root / "sizes"
+        hub.build(drafts)
+        for shape in ("sized", "top-level", "partial", "split", "bad-type", "conflicting"):
+            with self.subTest(shape):
+                done = hub.publish(drafts, FAKE_DRY_RUN=shape, FAKE_SIGNED_BYTES="65535")
+                self.assertEqual(done.returncode, 1, done.stderr)
+                reason = "too close" if shape in ("sized", "top-level") else "invalid edition dry-run receipt"
+                self.assertIn(reason, done.stderr)
+                self.assertEqual(hub.signed(), 0)
+
+    def test_unreadable_edition_receipt_stops_before_publishing(self) -> None:
+        hub, drafts = self.hub, self.root / "damaged"
+        hub.build(drafts)
+        receipts = drafts / "receipts"
+        receipts.mkdir(exist_ok=True)
+        for name in ("edition-000000000000.partial", "edition.json", step_names(drafts)[-1] + ".partial"):
+            for text in ('{"committed":true,', '{"committed":true}\n{"committed":false}', '{}'):
+                with self.subTest(name=name, text=text):
+                    path = receipts / name
+                    path.write_text(text)
+                    done = hub.publish(drafts)
+                    self.assertEqual(done.returncode, 1, done.stderr)
+                    self.assertIn(str(path), done.stderr)
+                    self.assertEqual(hub.calls(), [])
+                    self.assertEqual(hub.signed(), 0)
+                    path.unlink()
+
+        for suffix in (".json", ".partial"):
+            path = receipts / (step_names(drafts)[-1] + suffix)
+            path.write_text('{"committed":true,"statements":[{}]}')
+            done = hub.publish(drafts)
+            self.assertEqual(done.returncode, 1, done.stderr)
+            self.assertIn(str(path), done.stderr)
+            self.assertEqual(hub.calls(), [])
+            path.unlink()
+
     def test_pretty_json_preserves_size_margin_and_resume(self) -> None:
         hub, drafts = self.hub, self.root / "spaced"
         hub.build(drafts)
