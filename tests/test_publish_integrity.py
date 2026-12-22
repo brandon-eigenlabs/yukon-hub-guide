@@ -403,6 +403,32 @@ class PublishIntegrityTests(unittest.TestCase):
             self.assertEqual((hub.calls(), hub.signed()), (calls, 1))
             self.assertEqual(receipt.read_text(), data)
 
+    def test_uncertain_result_survives_restart(self):
+        for at in ("content", "edition"):
+            for damage in ("empty", "false", "warnings", "lost"):
+                with self.subTest(at=at, damage=damage), tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    hub, drafts = Hub(self, shutil.which("bash"), root), root / "drafts"
+                    hub.build(drafts)
+                    first = hub.publish(drafts, FAKE_DAMAGE_AT=at, FAKE_DAMAGE=damage)
+                    self.assertEqual(first.returncode, 3 if damage == "lost" else 1, first.stderr)
+                    steps = step_names(drafts)
+                    self.assertEqual(hub.signed(), 1 if at == "content" else len(steps))
+                    step = steps[0] if at == "content" else steps[-1]
+                    partial = drafts / "receipts" / (step + ".partial")
+                    evidence = partial.read_bytes(), hub.calls(), hub.signed()
+                    retry = hub.publish(drafts)
+                    self.assertEqual(retry.returncode, 1, retry.stderr)
+                    for result in (first, retry):
+                        self.assertIn(str(partial), result.stderr)
+                        self.assertIn("Recover a stopped publish", result.stderr)
+                        if damage == "warnings":
+                            self.assertIn("warnings must be an array", result.stderr)
+                    self.assertEqual((partial.read_bytes(), hub.calls(), hub.signed()), evidence)
+                    if at == "content":
+                        self.assertEqual(P.build(root / "staging", drafts)[0], 2)
+                        self.assertEqual(partial.read_bytes(), evidence[0])
+
     def test_size_pair_cannot_be_split_or_overridden(self) -> None:
         hub, drafts = self.hub, self.root / "sizes"
         hub.build(drafts)
@@ -502,9 +528,9 @@ class PublishIntegrityTests(unittest.TestCase):
         self.assertEqual((hub.calls(), hub.signed()), (calls, signed))
 
         # In a folder of its own the next edition is signed. The output of an edition step that commons refused
-        # there is no receipt of an edition statement: it signed nothing.
+        # there was archived as a confirmed refusal.
         T.write_text(
-            d2 / "receipts" / f"edition-{'a' * 12}.partial",
+            d2 / "receipts" / f"edition-{'a' * 12}.refused",
             '{"class":"reader policy","committed":false,"exit":2,"title":"refused: fake"}\n',
         )
         done = hub.publish(d2, FAKE_CURRENT=P.OTHER_EDITION, FAKE_INVENTORY=digest_of(prev_inventory))

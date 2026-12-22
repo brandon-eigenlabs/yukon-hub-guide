@@ -2925,8 +2925,8 @@ def check_out_drafts(out_drafts: Path) -> None:
     collection. Then the refusal says so, and that a correction goes into the
     next edition.
 
-    The dry run of the edition statement signs nothing, and neither does any
-    other output that does not report a committed publish. Receipts that the
+    Preflight and confirmed refusals sign nothing. Incomplete output from
+    a signing step requires reconciliation. Receipts that the
     script was told to keep elsewhere (its RECEIPTS variable) are not seen here.
     """
     receipts = out_drafts / "receipts"
@@ -2968,6 +2968,11 @@ def check_out_drafts(out_drafts: Path) -> None:
             raise unreadable(entry, exc) from exc
         if COMMITTED_RE.search(text):
             signed.append(entry.name)
+        elif entry.stem == "edition" or entry.name.startswith(("authored-", "describes-", "edition-")):
+            raise ArgumentError(
+                f"cannot confirm the outcome of {entry}. Nothing was written. Preserve the drafts and receipts "
+                "and reconcile with the signing store (docs/05, Recover a stopped publish)."
+            )
     rehearsal = (
         "Receipts of a rehearsal in a scratch store count as well, because this script cannot tell which store a "
         "receipt is from."
@@ -3420,12 +3425,9 @@ def generate_publish_script(
     was being stopped: its output is still there as <step>.partial, and the next
     run takes it as the receipt.
 
-    The one step that was running when the script was cut off can still be
-    signed a second time, when `commons` committed it and was stopped before it
-    reported that. The store then holds two identical statements (the same kind
-    and body, at two sequence numbers; for an `authored` step, which also signs
-    a `holds` statement, two such pairs), which `commons fsck` and
-    `commons verify` accept.
+    An uncertain result, even an empty file, stops the next run before signing.
+    Only a confirmed refusal can be retried automatically. A missing receipt
+    leaves no evidence here, so reconcile it with the store before resuming.
 
     Each step signs one file: an `authored` step a staged file, a `describes`
     step or the edition step a draft in `drafts_dir`, which this reads for its
@@ -3505,10 +3507,8 @@ def generate_publish_script(
         "# a step that is already signed is reported and the run goes on, because a signed statement",
         "# cannot be unsigned without forking the key's log (research-commons#336).",
         "#",
-        "# Safe to run again after it stops: a finished step is skipped by its receipt and is",
-        "# not signed again. The one step that was running when the script was cut off (a closed",
-        "# terminal, Ctrl-C, a kill) can be signed a second time: the store then holds two",
-        "# identical statements, which `commons fsck` and `commons verify` accept.",
+        "# On resume a finished step is skipped by its receipt and is not signed again.",
+        "# Reconcile missing or damaged receipts before retrying (docs/05, Recover a stopped publish).",
         "# Do not run build_edition_staging.py again with this directory as --out-drafts once a",
         "# step is signed: it refuses, because the receipts here are those of the drafts that were signed.",
         "# Never run it in a copy of the store and then again in the real one: that signs",
@@ -3593,6 +3593,7 @@ def generate_publish_script(
         'for name in "${STEPS[@]}"; do',
         '  check_receipt "$RECEIPTS/$name.json"',
         '  check_receipt "$RECEIPTS/$name.partial"',
+        '  check_receipt "$RECEIPTS/$name.refused"',
         "done",
         "# The edition's receipt is kept at edition.json as well, where docs/05 reads the approval ID.",
         'check_receipt "$RECEIPTS/edition.json"',
@@ -3647,23 +3648,20 @@ def generate_publish_script(
         '}',
         '',
         'receipt_error() {',
-        '  echo "error: cannot confirm a completed step from $1. Preserve the drafts and receipts and reconcile with the signing store before retrying." >&2',
-        '  exit 1',
+        '  if jq -se \'length == 1 and (.[0] | type == "object" and has("warnings") and (.warnings | type != "array"))\' "$1" >/dev/null 2>&1; then',
+        '    echo "error: warnings must be an array in $1." >&2',
+        '  fi',
+        '  echo "error: cannot confirm a completed step from $1. Preserve the drafts, receipts and store." >&2',
+        '  echo "Before retrying see docs/05-translation-pipeline.md, Recover a stopped publish." >&2',
+        '  exit "${2:-1}"',
         '}',
         '',
         'receipt_holds() {',
         '  local file="$1" sid ids',
         '  [ -e "$file" ] || return 1',
-        '  # Only interrupted output can be empty or an explicit refusal. Never retry ambiguous output.',
-        '  if ! ids=$(receipt_ids "$file" 2>/dev/null); then',
-        '    if [[ "$file" == *.partial ]] && { [ ! -s "$file" ] ||',
-        '        jq -se \'length == 1 and .[0].committed == false\' "$file" >/dev/null 2>&1; }; then',
-        '      return 1',
-        '    fi',
-        '    receipt_error "$file"',
-        '  fi',
+        '  ids=$(receipt_ids "$file" 2>/dev/null) || receipt_error "$file" "${2:-1}"',
         '  for sid in $ids; do',
-        '    ls statements/*/"$sid" >/dev/null 2>&1 || receipt_error "$file"',
+        '    ls statements/*/"$sid" >/dev/null 2>&1 || receipt_error "$file" "${2:-1}"',
         '  done',
         '}',
         '',
@@ -3738,13 +3736,19 @@ def generate_publish_script(
         '  if [ "$rc" -ne 0 ]; then',
         '    echo "error: commons stopped at $name with exit status $rc. Its stdout follows; its stderr, if any, is above." >&2',
         '    awk 1 "$RECEIPTS/$name.partial" >&2 || true',
-        '    echo "Run this script again once the cause is fixed: the steps that are done are skipped." >&2',
+        '    # Only this invocation knows the exit status. Archive a confirmed refusal',
+        '    # separately so a later run never guesses from empty or contradictory stdout.',
+        '    if jq -se --argjson rc "$rc" \'length == 1 and (.[0] | type == "object" and',
+        '        .committed == false and .exit == $rc and (has("dry_run") | not) and',
+        '        (has("statements") | not) and (has("warnings") == false or (.warnings | type == "array")))\' \\',
+        '        "$RECEIPTS/$name.partial" >/dev/null 2>&1; then',
+        '      mv "$RECEIPTS/$name.partial" "$RECEIPTS/$name.refused"',
+        '      echo "Run this script again once the cause is fixed: the steps that are done are skipped." >&2',
+        '    else',
+        '      receipt_holds "$RECEIPTS/$name.partial" "$rc" || receipt_error "$RECEIPTS/$name.partial" "$rc"',
+        '      echo "The step has a committed receipt. Check the store before resuming." >&2',
+        '    fi',
         '    exit "$rc"',
-        "  fi",
-        '  # After a successful exit, even empty stdout is ambiguous. Keep that evidence on retry.',
-        '  if [ ! -s "$RECEIPTS/$name.partial" ]; then',
-        '    mv "$RECEIPTS/$name.partial" "$RECEIPTS/$name.json"',
-        '    receipt_error "$RECEIPTS/$name.json"',
         '  fi',
         '  receipt_holds "$RECEIPTS/$name.partial" || receipt_error "$RECEIPTS/$name.partial"',
         '  if warnings_in "$RECEIPTS/$name.partial"; then',
@@ -3787,18 +3791,10 @@ def generate_publish_script(
         '    echo "error: $f cannot be read, so this script cannot tell whether it is the receipt of another edition statement. Nothing was signed: make it readable and run this script again." >&2',
         '    exit 1',
         '  fi',
-        "  # A refusal on stderr alone leaves this step's stdout empty.",
-        '  if [ "$f" = "$RECEIPTS/$EDITION_STEP.partial" ] && [ ! -s "$f" ]; then continue; fi',
-        '  if ! committed=$(jq -ser \'select(length == 1) | .[0].committed | select(type == "boolean") | tostring\' "$f" 2>/dev/null); then',
-        '    echo "error: cannot determine whether $f records a signed edition. Preserve the receipts and check the store before retrying." >&2',
-        '    exit 1',
+        '  if ! receipt_ids "$f" >/dev/null 2>&1; then',
+        '    receipt_error "$f"',
         '  fi',
-        '  [ "$committed" = true ] || continue',
         '  case "$f" in "$RECEIPTS/$EDITION_STEP".json | "$RECEIPTS/$EDITION_STEP".partial)',
-        '    if ! receipt_ids "$f" >/dev/null 2>&1; then',
-        '      echo "error: invalid statement IDs in $f. Preserve the receipts and check the store before retrying." >&2',
-        '      exit 1',
-        '    fi',
         '    continue ;;',
         '  esac',
         "  # A copy of this edition's own receipt.",
@@ -3884,7 +3880,7 @@ def generate_publish_script(
         '      ;;',
         '    0)',
         '      if [ "$signed" -gt 0 ]; then',
-        '        echo "error: $signed steps already signed. Keep the same drafts and receipts. Do not rebuild." >&2',
+        '        echo "error: $signed steps already signed. Keep the same drafts and receipts. Do not rebuild. See docs/05, Recover a stopped publish." >&2',
         '      else',
         '        echo "error: nothing was signed." >&2',
         '      fi',
