@@ -364,6 +364,8 @@ Commit the README first, then the data, so that the data commit is the branch he
 
 ```bash
 # 1. Control-plane commit: README.md with the new edition's IDs and counts (and its Cite this hub copy, if any).
+#    Read every count and figure out of this edition's own capture, never from the last README:
+#    no check in this guide reads prose (03-hub-standard.md §3).
 git add README.md
 git commit -m "docs: point README to edition 001"
 hub_gate HEAD~1                     # exit 0; README.md is `not applied`, labelled
