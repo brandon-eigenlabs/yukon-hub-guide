@@ -23,6 +23,22 @@ class PredecessorTests(unittest.TestCase):
         self.assertEqual(rc, 0, err)
         return json.loads((self.root / name / "publish-plan.json").read_bytes())
 
+    def test_verify_failure_keeps_the_reason(self):
+        for stdout, stderr, reason in (
+            (b'{"causes":[{"state":"contested"}],"resource_view":{"membership":"omit-me"}}', b"", "contested"),
+            (b'{"status":"no statement held"}', b"", "no statement held"),
+            (b'{"title":"Cannot verify","detail":"missing store"}', b"", "missing store"),
+            (b'{"detail":"omit-me"}', b"first line\nlast line\n", "last line"),
+            (b"invalid JSON", b"", "exited 3"),
+        ):
+            with self.subTest(reason=reason), mock.patch.object(T.hi.subprocess, "run") as run:
+                run.return_value = mock.Mock(returncode=3, stdout=stdout, stderr=stderr)
+                with self.assertRaises(T.hi.InventoryError) as error:
+                    T.hi.run_commons_report(self.root, T.COLLECTION_ID, "commons")
+                self.assertIn(reason, str(error.exception))
+                self.assertNotIn("omit-me", str(error.exception))
+                self.assertFalse(str(error.exception).endswith(": "))
+
     def test_predecessor_binding(self):
         collection, edition, digest = T.COLLECTION_ID, "d" * 64, "sha256:" + "e" * 64
         view = {"resource": collection, "current": edition,

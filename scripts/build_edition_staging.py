@@ -3372,6 +3372,14 @@ def stopped(out_drafts: Path) -> int:
     return 1
 
 
+# As in hub_inventory._failure_reason, quote a short reason and omit the membership.
+VERIFY_FAILURE = r"""
+select(length == 1) | .[0] | objects
+| [(.causes[]? | .state?), .status, .title, .detail]
+| map(strings | select(length > 0)) | join(", ") | select(length > 0) | .[:512]
+""".strip()
+
+
 # The publisher runs away from the guide checkout. Check the live collection
 # report with jq, even for an offline plan or a new receipts directory.
 CHECK_CURRENT = r"""
@@ -3614,9 +3622,11 @@ def generate_publish_script(
         'command -v jq >/dev/null || { echo "error: jq is required to read publish receipts" >&2; exit 1; }',
         '',
         'check_predecessor() {',
-        '  local report',
-        f'  if ! report=$("$COMMONS" verify {plan["collection"]} --json); then',
-        f'    echo "error: commons could not verify collection {plan["collection"]} for predecessor {plan["prev_edition"]}. Check the store before resuming." >&2',
+        '  local report rc=0',
+        f'  report=$("$COMMONS" verify {plan["collection"]} --json) || rc=$?',
+        '  if [ "$rc" -ne 0 ]; then',
+        f'    echo "error: commons could not verify collection {plan["collection"]} for predecessor {plan["prev_edition"]} (exited $rc). Check the store before resuming." >&2',
+        f'    jq -as {shlex.quote(VERIFY_FAILURE)} <<< "$report" >&2 2>/dev/null || true',
         '    exit 1',
         '  fi',
         f'  if ! jq -se --arg collection {plan["collection"]} --arg previous {plan["prev_edition"]} \\',

@@ -513,6 +513,32 @@ class PublishIntegrityTests(unittest.TestCase):
         self.assertIn(f"done {step_names(d2)[-1]}", lines)
         self.assertNotEqual(lines[-1], first)
 
+    def test_offline_plan_rejects_wrong_inventory_for_current_edition(self):
+        self.hub.build(self.root / "first")
+        previous = shutil.copyfile(self.hub.staging / "inventory.json", self.root / "prev.json")
+        drafts = self.root / "next"
+        self.hub.build(drafts, "--prev-edition", P.OTHER_EDITION, "--prev-inventory", str(previous), tag="edition-002")
+        wrong = "sha256:" + "9" * 64
+        result = self.hub.publish(drafts, FAKE_CURRENT=P.OTHER_EDITION, FAKE_INVENTORY=wrong)
+        self.assertEqual((result.returncode, self.hub.signed()), (1, 0), result.stderr)
+        self.assertIn(digest_of(previous), result.stderr)
+        self.assertIn(wrong, result.stderr)
+
+    def test_failed_verify_reports_the_cause_without_the_member_list(self):
+        drafts = self.root / "drafts"
+        self.hub.build(drafts)
+        for report, reason in (
+            ({"causes": [{"state": "FORK"}], "resource_view": {"membership": "omit-me"}}, "FORK"),
+            ({"status": "no statement held"}, "no statement held"),
+            ({"title": "Cannot verify", "detail": "missing store"}, "missing store"),
+            (None, "exited 3"),
+        ):
+            with self.subTest(reason=reason):
+                result = self.hub.publish(drafts, FAKE_VERIFY_EXIT="3", FAKE_VERIFY_REPORT=json.dumps(report))
+                self.assertEqual((result.returncode, self.hub.signed()), (1, 0), result.stderr)
+                self.assertIn(reason, result.stderr)
+                self.assertNotIn("omit-me", result.stderr)
+
     def test_check_predecessor_before_signing_and_again_before_approval(self):
         drafts = self.root / "drafts"
         plan = self.hub.build(drafts)

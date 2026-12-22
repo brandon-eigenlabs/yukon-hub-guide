@@ -708,7 +708,7 @@ if args[0] == "verify":
     if "FAKE_INVENTORY" in os.environ:
         view["membership"] = {"members": [{"by": "content", "member_role": "inventory",
                                             "member": os.environ["FAKE_INVENTORY"]}]}
-    print(json.dumps({"resource_view": view}))
+    print(os.getenv("FAKE_VERIFY_REPORT", json.dumps({"resource_view": view})))
     sys.exit(int(os.getenv("FAKE_VERIFY_EXIT", "0")))
 calls = store / "fake-commons.calls"
 subject = next(args[i + 1] for i, arg in enumerate(args) if arg in ("--draft", "--content"))
