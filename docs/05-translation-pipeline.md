@@ -362,6 +362,17 @@ The hub's check judges **a push as one change**. A push that carries data files 
 
 **Check the store README before committing it.** Match the current snapshot, the new table row and the offline commands to this edition’s tags and IDs. Use the same approval ID for `commons verify` and the auditor’s `--pin`. Count all members of the approved edition, including the inventory. Refresh standings from the data files that edition selects. The offline checks do not compare the README with those files ([hub standard §3](03-hub-standard.md#3-control-plane--hub-policyjson-defaults)).
 
+For a README based on the [store template](../templates/hub-control-plane/README.md.tmpl), run this optional check locally after signing and before committing the README. Use the number you plan to publish and the approval from the receipt. The example uses edition 001.
+
+```sh
+python3 /path/to/yukon-hub-guide/scripts/check_store_readme.py \
+  --store . --number 001 --approval "${APPROVAL_ID:?}"
+```
+
+The check reads the working `README.md` by default. Use `--readme <file>` for a candidate elsewhere or `--tagged` to read `README.md` at the local `edition-001` tag. For a past edition use that edition's number and approval. The check uses the same Commons selection rules as the wiki audit and checks the tag in the selected inventory. Keep this out of the remote README push check because the approval arrives in the second push.
+
+The JSON report compares the snapshot, matching table row, optional citation and literal commands in shell fences. It treats two local tags that peel to the same commit as aliases in commands. Displayed tags must be canonical. Exit 0 means all comparisons passed, including any reported aliases. Exit 1 means drift or an incomplete comparison, for example a missing alias ref, a variable or an unsupported layout. Exit 2 means the check could not run. The checker never runs README commands. Review free-form text, URLs beyond the tag names and standings separately.
+
 Commit the README first, then the data, so that the data commit is the branch head and the tag on it shows a README that describes the same edition. Check each commit with `hub_gate`, the hub's CI gate run by hand; define it first, as in [`03-hub-standard.md` §3](03-hub-standard.md#3-control-plane--hub-policyjson-defaults):
 
 ```bash
