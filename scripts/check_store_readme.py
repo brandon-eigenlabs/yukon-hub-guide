@@ -38,7 +38,7 @@ def section(text, name):
     if not heading:
         return None
     rest = text[heading.end():]
-    return re.split(r"(?m)^#{1," + str(len(heading[1])) + r"}[ \t]", rest, maxsplit=1)[0]
+    return heading[0] + re.split(r"(?m)^#{1," + str(len(heading[1])) + r"}[ \t]", rest, maxsplit=1)[0]
 
 
 def commit(store, tag):
@@ -112,6 +112,9 @@ class Check:
             self.compare(where, key + " link", key, target)
 
     def snapshot(self, text):
+        heading, _, text = text.partition("\n")
+        for tag in re.findall(r"\bedition-[0-9]+\b", heading):
+            self.compare("snapshot", "heading tag", "store", tag)
         text = text.replace("`", "").replace("*", "")
         for key, label in (("store", "edition tag"), ("wiki", "wiki tag"),
                            ("reader", "reader tag"), ("collection", "collection(?: resource)? ID"),
@@ -220,14 +223,14 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--store", type=Path, required=True)
     p.add_argument("--approval", required=True)
-    p.add_argument("--number", required=True, help="three-digit edition number, e.g. 013")
+    p.add_argument("--number", required=True, help="edition number with three or more digits, e.g. 013")
     p.add_argument("--commons-bin")
     group = p.add_mutually_exclusive_group()
     group.add_argument("--tagged", action="store_true", help="read README.md from the local edition tag")
     group.add_argument("--readme", type=Path, help="candidate README (default: store README.md)")
     args = p.parse_args(argv)
-    if not HEX64_RE.fullmatch(args.approval) or not re.fullmatch("[0-9]{3}", args.number):
-        p.error("expected a full approval ID and a three-digit edition number")
+    if not HEX64_RE.fullmatch(args.approval) or not re.fullmatch("[0-9]{3,}", args.number):
+        p.error("expected a full approval ID and an edition number with three or more digits")
     try:
         report = run_commons_report(args.store, args.approval, args.commons_bin)
         values = expected(report, args.approval, args.number)

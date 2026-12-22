@@ -91,6 +91,26 @@ class StoreReadme(unittest.TestCase):
         got = self.check(self.text.replace("--pin " + self.approval, "--pin '\x1b[31m'"))
         self.assertIn("\\u001b", json.dumps(got))
 
+    def test_snapshot_heading_tag(self):
+        updated = self.text.replace("## Current Snapshot", "## Current Snapshot (`edition-011`)")
+        self.assertEqual(self.check(updated), [])
+        stale = updated.replace("Snapshot (`edition-011`)", "Snapshot (`edition-010`)")
+        self.assertEqual(self.check(stale), [
+            dict(section="snapshot", field="heading tag", result="mismatch",
+                 expected="edition-011", observed="edition-010")
+        ])
+
+    def test_four_digit_number(self):
+        script = ROOT / "scripts/check_store_readme.py"
+        args = [sys.executable, script, "--store", self.store, "--approval", self.approval,
+                "--commons-bin", self.store / "absent-commons", "--number"]
+        result = subprocess.run([*args, "1000"], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("absent-commons", json.loads(result.stdout)["error"])
+        short = subprocess.run([*args, "10"], capture_output=True, text=True)
+        self.assertEqual(short.returncode, 2)
+        self.assertIn("three or more digits", short.stderr)
+
     def test_local_tags(self):
         def git(*args):
             subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
