@@ -360,6 +360,8 @@ WIKI_COMMIT=$(git -C ../wiki rev-parse HEAD)
 
 The hub's check judges **a push as one change**. A push that carries data files and a control-plane file is refused, even when they are in separate commits: `README.md` is reported `refused`, reason `outside the data surface`, and the run fails. So the README commit and the data commit go up in **two pushes**.
 
+**Check the store README before committing it.** Match the current snapshot, the new table row and the offline commands to this edition’s tags and IDs. Use the same approval ID for `commons verify` and the auditor’s `--pin`. Count all members of the approved edition, including the inventory. Refresh standings from the data files that edition selects. The offline checks do not compare the README with those files ([hub standard §3](03-hub-standard.md#3-control-plane--hub-policyjson-defaults)).
+
 Commit the README first, then the data, so that the data commit is the branch head and the tag on it shows a README that describes the same edition. Check each commit with `hub_gate`, the hub's CI gate run by hand; define it first, as in [`03-hub-standard.md` §3](03-hub-standard.md#3-control-plane--hub-policyjson-defaults):
 
 ```bash

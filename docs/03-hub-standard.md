@@ -133,6 +133,9 @@ Copy all files from [`templates/hub-control-plane/`](../templates/hub-control-pl
   done
   ```
   This leaves ordinary pushes by the owner as they are. `enforce_admins` makes the rule apply to the owner too.
+- **`README.md` (Mandatory)** is the hub's front door on the store branch. It carries the current edition's identifiers, the optional **Cite this hub** copy (§4.2), the **Contribute back** section (§4.4), the editions table and the offline-verification block. Update it in the [Step 6 README commit](05-translation-pipeline.md#step-6--commit-push-in-two-pushes-and-tag). The store README is unsigned. The offline checks verify the objects you name, but do not compare the README's claims with them.
+  - **Check the references together.** Check the paired tags against the edition number. Compare the collection ID, edition ID, approval ID and inventory digest with the values verified in Steps 4 and 5. Use the same approval ID in the current snapshot, the new table row, `commons verify` and the auditor's `--pin`. An older approval can still verify. Take the member count from the approved edition's membership, including the inventory.
+  - **Refresh figures after every capture.** If the README describes the capture, generate counts and examples from the files selected by the approved edition, or link to the tagged data. In [#76](https://github.com/brandon-eigenlabs/yukon-hub-guide/issues/76), two editions still reported 829 accepted submissions after the signed capture grew to 1,056.
 - **`.github/ISSUE_TEMPLATE/` (Mandatory): the issue form.** `finding.yml` is the **Report a finding** form that the hub's **Contribute back** section (§4.4) links. `config.yml` links the guide's collaborator workflow. Keep Issues enabled on the repository. GitHub adds the form's `finding` label only if the repository has that label: create it with `gh label create finding --repo <owner>/<repo>`.
 
 ---
