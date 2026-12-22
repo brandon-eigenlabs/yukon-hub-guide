@@ -22,12 +22,14 @@ These rules follow the optional convention in research-commons
 from __future__ import annotations
 
 import json
+import math
 import re
 import shutil
 import subprocess
 import unicodedata
 from collections import Counter
 from dataclasses import dataclass, field
+from decimal import Decimal, InvalidOperation
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -59,7 +61,21 @@ def _not_a_number(name: str) -> Any:
     raise InventoryError(f"{name} is not a JSON number (RFC 8259)")
 
 
-def load_json_unique(data: bytes, what: str) -> Any:
+def decode_json(text: str, *, exact: bool = False) -> Any:
+    """Read JSON text with the same numeric and duplicate-key rules in all validators."""
+    def read_fraction(token: str) -> Decimal | float:
+        # Keep the decimal for exact schema comparisons. Even a finite Decimal
+        # can overflow when a reader consumes it as a binary64 display value.
+        approx = float(token)
+        if not math.isfinite(approx):
+            raise InventoryError("number outside the finite float64 range")
+        return Decimal(token) if exact else approx
+
+    return json.loads(text, object_pairs_hook=_unique_object, parse_constant=_not_a_number,
+                      parse_float=read_fraction)
+
+
+def load_json_unique(data: bytes, what: str, *, exact: bool = False) -> Any:
     """Parse JSON, refusing a repeated key in any object, and NaN and Infinity.
 
     A JSON parser that keeps the last of two equal keys and one that keeps the
@@ -75,12 +91,12 @@ def load_json_unique(data: bytes, what: str) -> Any:
     except UnicodeDecodeError as exc:
         raise InventoryError(f"{what} is not UTF-8: {exc}") from exc
     try:
-        return json.loads(text, object_pairs_hook=_unique_object, parse_constant=_not_a_number)
+        return decode_json(text, exact=exact)
     except InventoryError as exc:
         raise InventoryError(f"{what}: {exc}") from exc
     except json.JSONDecodeError as exc:
         raise InventoryError(f"{what} is not valid JSON: {exc}") from exc
-    except ValueError as exc:
+    except (ValueError, InvalidOperation) as exc:
         raise InventoryError(f"{what} cannot be read as JSON: {exc}") from exc
 
 

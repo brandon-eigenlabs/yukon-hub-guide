@@ -100,6 +100,7 @@ CONTROLLED_ROLES = {
     "overview",
     "bibliography",
     "frontier-data",
+    "priorities-data",
     "lineage-data",
     "leads-data",
     "semantic-graph",
@@ -1864,6 +1865,8 @@ def classify_path(rel_path: str, meta: dict[str, Any]) -> tuple[str, str, str, s
             "application/vnd.citationstyles.csl+json",
             "CC0-1.0",
         )
+    elif p == hub_data.PRIORITIES_PATH:
+        role, atype, mtype, lic = "priorities-data", "dataset", "application/json", "CC0-1.0"
     elif p == "data/frontier.json":
         role, atype, mtype, lic = "frontier-data", "dataset", "application/json", "CC0-1.0"
     elif p == "data/frontier.csv":
@@ -3995,6 +3998,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--staging-dir", required=True, type=Path, help="Staged wiki directory")
     parser.add_argument("--collection", required=True, help="64-char hex collection genesis resource ID")
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument("--guide", action="store_true", help="Cross-challenge platform guide with data/priorities.json")
+    scope.add_argument("--family-benchmark", action="append", default=[], metavar="ID",
+                       help="Allowed family benchmark ID (repeat for each member)")
     parser.add_argument("--challenge", required=True, help="Yukon challenge slug (e.g., eigenlabs/shrincspl-us)")
     parser.add_argument("--tag", required=True, help="Edition tag name (e.g., edition-001)")
     parser.add_argument(
@@ -4181,17 +4188,23 @@ def main(argv: list[str] | None = None) -> int:
     existing_graph = staging_dir / "data" / "semantic-graph.jsonld"
     if existing_graph.is_file():
         try:
-            g_obj = json.loads(existing_graph.read_bytes().decode("utf-8"))
+            g_obj = hub_inventory.load_json_unique(existing_graph.read_bytes(), "data/semantic-graph.jsonld")
             check_ijson_bounds(g_obj, "data/semantic-graph.jsonld", errors)
-        except UnicodeDecodeError as exc:
-            errors.append(not_utf8("data/semantic-graph.jsonld", exc))
-        except json.JSONDecodeError as exc:
-            errors.append(f"data/semantic-graph.jsonld: invalid JSON ({exc})")
+        except hub_inventory.InventoryError as exc:
+            errors.append(str(exc))
+        except (OSError, RecursionError) as exc:
+            errors.append(f"data/semantic-graph.jsonld: cannot read existing graph ({exc})")
 
     rel_paths = collect_staged_files(staging_dir)
     if not rel_paths:
         print(f"error: no files found in staging directory {staging_dir}", file=sys.stderr)
         return stopped(args.out_drafts)
+
+    if args.guide and hub_data.PRIORITIES_PATH not in rel_paths:
+        errors.append("--guide requires data/priorities.json with the covered challenges")
+    benchmarks = set(args.family_benchmark)
+    if any(not bid.strip() for bid in benchmarks):
+        errors.append("--family-benchmark needs a nonempty benchmark ID")
 
     if any(p in prev_map for p in hub_negatives.DATA_PATHS) and not any(p in rel_paths for p in hub_negatives.DATA_PATHS):
         print(
@@ -4232,8 +4245,16 @@ def main(argv: list[str] | None = None) -> int:
         elif rel.endswith((".json", ".jsonld")):
             reported = len(errors)
             try:
-                parsed = json.loads(raw.decode("utf-8"))
+                # Schema readers run the strict parser below, even on files with
+                # other findings. Unregistered data has no second pass.
+                text = raw.decode("utf-8")
+                if rel in hub_data.SCHEMAS or rel in hub_negatives.DATA_PATHS:
+                    parsed = json.loads(text)
+                else:
+                    parsed = hub_inventory.decode_json(text)
                 check_ijson_bounds(parsed, rel, errors)
+                if rel in hub_data.SCHEMAS or rel in hub_negatives.DATA_PATHS:
+                    errors.extend(hub_data.scope_errors(rel, parsed, args.challenge, benchmarks, args.guide))
                 keys = citation_keys(parsed)
                 if keys is not None:
                     bibliography_keys = (bibliography_keys or set()) | keys
@@ -4248,6 +4269,9 @@ def main(argv: list[str] | None = None) -> int:
             except json.JSONDecodeError as exc:
                 errors.append(f"{rel}: invalid JSON ({exc})")
                 unread.add(rel)
+            except hub_inventory.InventoryError as exc:
+                errors.append(f"{rel}: {exc}")
+                unread.add(rel)
             except ValueError as exc:  # such as an integer longer than Python converts (4300 digits)
                 errors.append(f"{rel}: cannot be read as JSON ({exc})")
                 unread.add(rel)
@@ -4260,6 +4284,8 @@ def main(argv: list[str] | None = None) -> int:
         role, atype, mtype, lic = classify_path(rel, fm)
         if not (isinstance(fm.get("licence"), str) and fm["licence"].strip()):
             lic = args.licence_data if lic == "CC0-1.0" else args.licence_prose
+        if args.guide and rel.startswith("briefs/") and rel.endswith(".md") and "role" not in fm:
+            role, atype = "report", "report"
         title = extract_title(rel, fm, body)
         digest = sha256_bytes(raw)
         rec: dict[str, Any] = {
@@ -4318,7 +4344,8 @@ def main(argv: list[str] | None = None) -> int:
 
     # Resolve every page's cites / submissions / relations once. The graph and the
     # annotations are both written from this, and an ambiguous reference stops the build.
-    references = resolve_references(args.challenge, file_records, frontmatters, bibliography_keys, ledger)
+    namespace = f"platform:{args.challenge}" if args.guide else args.challenge
+    references = resolve_references(namespace, file_records, frontmatters, bibliography_keys, ledger)
     errors.extend(references.errors)
 
     # The negative results are checked before anything is signed; the auditor runs the same checks. A data file
@@ -4382,6 +4409,10 @@ def main(argv: list[str] | None = None) -> int:
         "prev_edition": prev_edition,
         "files": file_records,
     }
+    if benchmarks:
+        inventory_obj["family_benchmarks"] = sorted(benchmarks)
+    if args.guide:
+        inventory_obj["scope"] = "platform"
     inventory_bytes = canonical_json_bytes(inventory_obj)
     inventory_path = staging_dir / "inventory.json"
     inventory_digest = sha256_bytes(inventory_bytes)

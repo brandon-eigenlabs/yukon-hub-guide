@@ -170,6 +170,7 @@ relations:
 def negatives_files() -> dict[str, bytes]:
     """The negative-results files of the fixture, as an edition holds them."""
     return {
+        LEADS_PATH: json_of(leads(("example-lead", "active-lead"))),
         hn.UNACCEPTED_PATH: rows_per_line(unaccepted()),
         hn.REGISTER_PATH: (json.dumps(register(), indent=2) + "\n").encode("utf-8"),
         hn.INDEX_PATH: INDEX.encode("utf-8"),

@@ -9,6 +9,7 @@ Behaviour described here was checked against `commons` at `9acf9885ec22147fa1607
 ## 1. Repository Naming, Scope, and GitHub Topics
 
 - **Repository Name:** Always **`<challenge-slug>-commons-hub`** (always include the `-commons-hub` suffix; e.g., `shrincspl-us-commons-hub`, `hermite-svp-commons-hub`, `consensus-fast-commons-hub`).
+- [Platform and benchmark family scope](07-platform-guide-standard.md) is opt-in.
 - **Multi-Track Scope:** Create **one hub per Yukon challenge**, even for schema-v2 multi-track (`<setter>/<challenge>/<track>`) and schema-v3 indexed (`dim-2..1024`) challenges. Record track scope inside `COMMONS.md` and per-row in `data/frontier.json` / `data/submissions.json`. Only use `<challenge>-<track>-commons-hub` if a single track is permanently curated as an independent project.
 - **GitHub Topics:**
   - Always set **`research-commons-hub`** (used by `github.com/topics/research-commons-hub` to discover hubs) and **`yukon`**.

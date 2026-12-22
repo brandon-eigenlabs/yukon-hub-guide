@@ -44,10 +44,12 @@ import argparse
 import bisect
 import datetime as dt
 import json
+import math
 import posixpath
 import re
 import sys
 import urllib.parse
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
@@ -111,10 +113,20 @@ Finding = tuple[str, str, dict[str, Any]]
 
 
 def _is_number(value: Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+    return isinstance(value, (int, float, Decimal)) and not isinstance(value, bool)
+
+
+def _finite_number(value: Any) -> bool:
+    # A JSON integer can also occur in a float64 field.
+    try:
+        return _is_number(value) and math.isfinite(value)
+    except OverflowError:
+        return False
 
 
 def _is_integer(value: Any) -> bool:
+    if isinstance(value, Decimal):
+        return value == value.to_integral_value()
     return _is_number(value) and (isinstance(value, int) or value.is_integer())
 
 
@@ -122,7 +134,7 @@ TYPES: dict[str, Callable[[Any], bool]] = {
     "object": lambda v: isinstance(v, dict),
     "array": lambda v: isinstance(v, list),
     "string": lambda v: isinstance(v, str),
-    "number": _is_number,
+    "number": _finite_number,
     "integer": _is_integer,
     "boolean": lambda v: isinstance(v, bool),
     "null": lambda v: v is None,
@@ -240,15 +252,15 @@ def _kind(value: Any) -> str:
         return "a boolean"
     if isinstance(value, int):
         return "an integer"
-    if isinstance(value, float):
-        return "a number" if value.is_integer() else "a number with a fraction"
+    if isinstance(value, (float, Decimal)):
+        return "a number" if _is_integer(value) else "a number with a fraction"
     if isinstance(value, str):
         return "a string"
     return "an array" if isinstance(value, list) else "an object" if isinstance(value, dict) else type(value).__name__
 
 
 def _short(value: Any, limit: int = 60) -> str:
-    text = json.dumps(value, ensure_ascii=False)
+    text = str(value) if isinstance(value, Decimal) else json.dumps(value, ensure_ascii=False, default=str)
     return text if len(text) <= limit else text[: limit - 3] + "..."
 
 
@@ -396,6 +408,7 @@ def check(paths: Iterable[str], read: Callable[[str], bytes | None], strict: boo
     gets no finding. With `strict` (the builder and the command line), a data file whose `schema` this
     guide does not read at its path is a finding; without it (the auditor), that file is not checked.
     """
+    skipped_leads = False
     paths = set(paths)
     found: list[Finding] = []
     present = [p for p in (UNACCEPTED_PATH, REGISTER_PATH) if p in paths]
@@ -601,7 +614,8 @@ def check(paths: Iterable[str], read: Callable[[str], bytes | None], strict: boo
             ))
         leads = _read_json(LEADS_PATH, paths, read)
         if isinstance(leads, dict) and isinstance(leads.get("leads"), list):
-            state = {x.get("id"): x.get("state") for x in leads["leads"] if isinstance(x, dict)}
+            state = {x.get("id"): x.get("state") for x in leads["leads"]
+                     if isinstance(x, dict) and isinstance(x.get("id"), str)}
             strays = [f"{e['id']}: {lead}" for e in entries for lead in e["leads"] if lead not in state]
             if strays:
                 found.append((
@@ -619,6 +633,15 @@ def check(paths: Iterable[str], read: Callable[[str], bytes | None], strict: boo
                     f"{REGISTER_PATH}: a limit inside a lead keeps the lead's state, and these entries give another: {_listed(differ)}",
                     {"path": REGISTER_PATH, "count": len(differ)},
                 ))
+        elif any(e["leads"] for e in entries):
+            if strict:
+                found.append((
+                    "negatives-register-mismatch",
+                    f"{REGISTER_PATH} names leads, so supply a readable {LEADS_PATH} with a leads array",
+                    {"path": REGISTER_PATH},
+                ))
+            else:
+                skipped_leads = True
         for e in entries:
             if e["kind"] not in ("outcome-class", "reported"):
                 statuses.append((e["page"], e["status"], f"entry {e['id']!r} of {REGISTER_PATH}"))
@@ -684,6 +707,8 @@ def check(paths: Iterable[str], read: Callable[[str], bytes | None], strict: boo
     if index is not None:
         said.append(INDEX_PATH)
     summary = (", ".join(said) or "nothing") + " checked"
+    if skipped_leads:
+        summary += f"; lead references not checked because {LEADS_PATH} is absent or unreadable"
     if other_schema:
         summary += "; not checked, since this guide does not read its schema: " + ", ".join(other_schema)
     if unread:
