@@ -10,6 +10,7 @@ import os
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 from typing import Any
 
@@ -119,7 +120,9 @@ class ContributedFileTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def build(self, name: str, *extra: str, tag: str = "edition-001") -> tuple[int, str]:
-        return T.run_builder(self.staging, self.root / name, *extra, tag=tag)
+        # These synthetic stores have no real approvals. Real predecessor checks run in integration tests.
+        with mock.patch.object(T.bes, "verify_predecessor"):
+            return T.run_builder(self.staging, self.root / name, *extra, tag=tag)
 
     def plan(self, name: str) -> dict[str, Any]:
         return json.loads((self.root / name / "publish-plan.json").read_text(encoding="utf-8"))

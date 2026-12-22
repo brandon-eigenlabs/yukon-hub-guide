@@ -410,14 +410,31 @@ def inventory_errors(inv_obj: Any, inv_digest: str, selection: Selection | None)
 # ---------------------------------------------------------------- asking commons
 
 
+def _failure_reason(stdout: bytes) -> str:
+    """Commons can return a failed verification or a problem report on stdout."""
+    try:
+        report = load_json_unique(stdout, "the commons report")
+    except (InventoryError, RecursionError):
+        return ""
+    if not isinstance(report, dict):
+        return ""
+    causes = report.get("causes")
+    fields = [c.get("state") for c in causes if isinstance(c, dict)] if isinstance(causes, list) else []
+    fields.extend(report.get(key) for key in ("status", "title", "detail"))
+    reason = ", ".join(value for value in fields if isinstance(value, str) and value)
+    return json.dumps(reason[:512]) if reason else ""
+
+
 def _run_commons(binary: str, store_dir: Path, args: list[str]) -> dict[str, Any]:
     try:
         proc = subprocess.run([binary, *args], cwd=str(store_dir), capture_output=True, check=False)
     except OSError as exc:
         raise InventoryError(f"could not run {binary}: {exc}") from exc
     if proc.returncode != 0:
-        tail = proc.stderr.decode("utf-8", "replace").strip().splitlines()[-1:] or [""]
-        raise InventoryError(f"`commons {' '.join(args)}` exited {proc.returncode}: {tail[0]}")
+        lines = proc.stderr.decode("utf-8", "replace").strip().splitlines()
+        reason = lines[-1] if lines else _failure_reason(proc.stdout)
+        message = f"`commons {' '.join(args)}` exited {proc.returncode}"
+        raise InventoryError(f"{message}: {reason}" if reason else message)
     report = load_json_unique(proc.stdout, "the commons report")
     if not isinstance(report, dict):
         raise InventoryError("the commons report is not a JSON object")
@@ -433,7 +450,7 @@ def run_commons_report(store_dir: Path, target: str, commons_bin: str | None = N
     """
     binary = commons_bin or shutil.which("commons")
     if not binary:
-        raise InventoryError("no commons binary found: pass --commons-bin, or pass --pin-report with a saved report")
+        raise InventoryError("no commons binary found: put the pinned commons executable on PATH")
     report = _run_commons(binary, store_dir, ["verify", target, "--json"])
     pinned = report.get("pinned_edition")
     if (

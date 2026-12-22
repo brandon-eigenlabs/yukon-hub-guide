@@ -507,11 +507,69 @@ class PublishIntegrityTests(unittest.TestCase):
             d2 / "receipts" / f"edition-{'a' * 12}.partial",
             '{"class":"reader policy","committed":false,"exit":2,"title":"refused: fake"}\n',
         )
-        done = hub.publish(d2)
+        done = hub.publish(d2, FAKE_CURRENT=P.OTHER_EDITION, FAKE_INVENTORY=digest_of(prev_inventory))
         self.assertEqual((done.returncode, done.stderr), (0, ""), done.stdout)
         lines = done.stdout.splitlines()
         self.assertIn(f"done {step_names(d2)[-1]}", lines)
         self.assertNotEqual(lines[-1], first)
+
+    def test_offline_plan_rejects_wrong_inventory_for_current_edition(self):
+        self.hub.build(self.root / "first")
+        previous = shutil.copyfile(self.hub.staging / "inventory.json", self.root / "prev.json")
+        drafts = self.root / "next"
+        self.hub.build(drafts, "--prev-edition", P.OTHER_EDITION, "--prev-inventory", str(previous), tag="edition-002")
+        wrong = "sha256:" + "9" * 64
+        result = self.hub.publish(drafts, FAKE_CURRENT=P.OTHER_EDITION, FAKE_INVENTORY=wrong)
+        self.assertEqual((result.returncode, self.hub.signed()), (1, 0), result.stderr)
+        self.assertIn(digest_of(previous), result.stderr)
+        self.assertIn(wrong, result.stderr)
+
+    def test_failed_verify_reports_the_cause_without_the_member_list(self):
+        drafts = self.root / "drafts"
+        self.hub.build(drafts)
+        for report, reason in (
+            ({"causes": [{"state": "FORK"}], "resource_view": {"membership": "omit-me"}}, "FORK"),
+            ({"status": "no statement held"}, "no statement held"),
+            ({"title": "Cannot verify", "detail": "missing store"}, "missing store"),
+            (None, "exited 3"),
+        ):
+            with self.subTest(reason=reason):
+                result = self.hub.publish(drafts, FAKE_VERIFY_EXIT="3", FAKE_VERIFY_REPORT=json.dumps(report))
+                self.assertEqual((result.returncode, self.hub.signed()), (1, 0), result.stderr)
+                self.assertIn(reason, result.stderr)
+                self.assertNotIn("omit-me", result.stderr)
+
+    def test_check_predecessor_before_signing_and_again_before_approval(self):
+        drafts = self.root / "drafts"
+        plan = self.hub.build(drafts)
+        self.assertFalse(plan["predecessor_checked"])
+        # Even a well-formed report cannot override a failed verification.
+        failed = self.hub.publish(drafts, FAKE_VERIFY_EXIT="3")
+        self.assertEqual((failed.returncode, self.hub.signed()), (1, 0), failed.stderr)
+        self.assertIn("could not verify collection", failed.stderr)
+
+        current = "f" * 64
+        result = self.hub.publish(drafts, FAKE_ADVANCE=current)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(current, result.stderr)
+        self.assertIn(T.COLLECTION_ID, result.stderr)
+        self.assertEqual(self.hub.signed(), len(step_names(drafts)) - 1)
+        self.assertFalse((drafts / "receipts/edition.json").exists())
+        # On a retry, matching inventory alone cannot serve as an approval receipt.
+        retry = self.hub.publish(drafts, FAKE_CURRENT=current, FAKE_INVENTORY=plan["inventory_digest"])
+        self.assertEqual(retry.returncode, 1, retry.stderr)
+        self.assertIn("already selected", retry.stderr)
+        self.assertEqual(self.hub.signed(), len(step_names(drafts)) - 1)
+
+    def test_fresh_receipts_cannot_publish_against_a_superseded_genesis(self):
+        for name, options in (("first", ()), ("refresh", ("--prev-edition", P.OTHER_EDITION))):
+            with self.subTest(name=name):
+                drafts = self.root / name
+                self.hub.build(drafts, *options)
+                done = self.hub.publish(drafts, FAKE_CURRENT="f" * 64, COMMONS_ALLOW_WARNINGS="1")
+                self.assertEqual(done.returncode, 1, done.stderr)
+                self.assertIn("resource_view.current", done.stderr)
+                self.assertEqual(self.hub.signed(), 0)
 
     def test_the_script_stops_when_the_store_holds_no_blob_for_a_file_the_edition_lists(self) -> None:
         hub, drafts = self.hub, self.root / "drafts"

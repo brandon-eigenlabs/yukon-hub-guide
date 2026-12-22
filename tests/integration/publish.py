@@ -122,13 +122,13 @@ with tempfile.TemporaryDirectory() as temp:
     run("git", "add", ".gitattributes", "rc-store", ".github", "hub-policy.json")
     run("git", "commit", "-m", "Initialize store")
 
-    def build(n, prev=None, inv=None, *, offline=False):
+    def build(n, prev=None, inv=None, *, offline=False, refusal=None, stage=staging):
         out = root / f"drafts-{n}"
         args = [
             sys.executable,
             src / "scripts/build_edition_staging.py",
             "--staging-dir",
-            staging,
+            stage,
             "--collection",
             collection,
             "--challenge",
@@ -147,9 +147,29 @@ with tempfile.TemporaryDirectory() as temp:
         if not offline:
             args.extend(["--store", store])
         if prev:
-            args.extend(["--prev-edition", prev, "--prev-inventory", inv])
+            args.extend(["--prev-edition", prev])
+        if inv:
+            args.extend(["--prev-inventory", inv])
+        if refusal:
+            result = subprocess.run(args, cwd=store, env=env, text=True, capture_output=True)
+            assert result.returncode == 2 and refusal in result.stderr, result
+            assert not out.exists()
+            return
         run(*args)
+        assert load(out / "publish-plan.json")["predecessor_checked"] == (not offline)
         return out
+
+    def refused_publish(out, *expected):
+        before = set(store.glob("statements/*/*"))
+        result = subprocess.run(
+            ["bash", out / "publish-commands.sh"], cwd=store,
+            env=dict(env, COMMONS_ALLOW_WARNINGS="1"), capture_output=True, text=True,
+        )
+        assert before == set(store.glob("statements/*/*")), "stale plan reached signing"
+        assert result.returncode == 1, result
+        for text in expected:
+            assert text in result.stderr, result
+        return load(out / "receipts/preflight-edition.json")
 
     def publish(out):
         output = run("bash", out / "publish-commands.sh")
@@ -218,10 +238,28 @@ with tempfile.TemporaryDirectory() as temp:
     check_changes(first[2])
     audit(first[2], "first")
     readme.write_text("# Second edition\n")
+    # A second first edition cannot be built with --store or signed offline.
+    build(10, refusal="resource_view.current")
+    refused_publish(build(11, offline=True), collection, first[0])
+    # This plan is current at build time. The other approval will advance
+    # the collection before we try to publish it with fresh receipts.
+    competing = build(12, *first[:2], stage=shutil.copytree(staging, root / "competing"))
     second = publish(build(2, *first[:2]))
     check_changes(second[2])
     audit(second[2], "current")
     audit(first[2], "previous")
+    refused_publish(competing, first[0], second[0])
+    # A full build without a previous inventory still needs a current predecessor.
+    refused_publish(build(13, first[0], offline=True), first[0], second[0])
+
+    # Isolate the inventory guard. The predecessor is current, but the supplied
+    # inventory belongs to the previous edition of this same collection.
+    old_digest, current_digest = ("sha256:" + inv.name for inv in (first[1], second[1]))
+    assert old_digest != current_digest
+    build(14, second[0], first[1], refusal="--prev-inventory digest")
+    stale = build(15, second[0], first[1], offline=True)
+    assert not refused_publish(stale, old_digest, current_digest).get("warnings")
+
 
     if tier2:
         statements = list(map(load, store.glob("statements/*/*")))
@@ -246,4 +284,6 @@ with tempfile.TemporaryDirectory() as temp:
                             text=True, capture_output=True)
     assert result.returncode == 1, result
     assert load(out / "receipts/preflight-edition.json")["warnings"]
+    # A warning override cannot turn an approval ID into a predecessor.
+    refused_publish(out, second[2], second[0])
     assert before == set(store.glob("statements/*/*"))

@@ -462,6 +462,8 @@ When a library approaches the limit, the options are a design decision for the h
 
 **Before signing an update, compare the draft's predecessor with `resource_view.current` from `commons show <collection> --json` in the up-to-date store.** A superseded authorized edition or the collection ID can pass the dry run without a warning. Signing a competing successor can leave the collection in `FORK`.
 
+The builder checks that predecessor and any supplied previous inventory against `commons verify` when given `--store`. The publisher checks the actual store before signing and again before approving the edition. The warning override cannot override a mismatch. See [Step 4](05-translation-pipeline.md#step-4--compile-staging-manifests--sign-the-edition) for offline builds and recovery.
+
 When the predecessor is an approval ID, the pinned `commons` does warn. The dry run exits 0 and includes this message in `warnings`:
 
 ```
