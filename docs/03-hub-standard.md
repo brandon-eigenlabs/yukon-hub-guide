@@ -605,6 +605,23 @@ commons anchor upgrade --key "$COMMONS_KEY"
 
 **What readers see.** Readers never contact calendars. Until it is upgraded, a proof is a calendar's promise: readers show it as `pending`, quality `local`, and `commons verify` on the `anchors` statement exits `3`, which is expected right after a stamp. An upgraded proof is verified only for a reader who has synced Bitcoin headers (`commons anchor headers sync`).
 
+**What a reader needs to verify one.** The clause above hides a prerequisite. `commons anchor headers sync` configures no backend without `--bootstrap-height` and `--bootstrap-work`, the cumulative chainwork below that height, and **no block explorer exposes chainwork**. Compute it: work per block is `floor(2^256 / (target + 1))`, with `target` decoded from the compact `bits`, and `bits` is constant across each 2016-block retarget epoch, so the sum below a retarget boundary is one lookup per epoch, not one per block — 486 calls for height 979776, a few minutes. The height must be a multiple of 2016 so the blocks below it are whole epochs. A bootstrap is a trust root the reader picks, never the project's: anchors below it read `unknown-height`, and a reader who sets none syncs from genesis.
+
+```sh
+# headers.bin: concatenated raw 80-byte headers in chain order. `headers sync` has no
+# network source of its own, so fetch them yourself; the view expires an hour after a
+# sync, so sync immediately before reading an anchor rather than once.
+commons anchor headers sync --from headers.bin \
+  --bootstrap-height 979776 --bootstrap-work 15ffb4b348f194ac0383959c0
+```
+
+**Corroborating a bootstrap, and three checks that do not.** Two hubs derived the value above for height 979776 from different explorers — `hermite-svp-commons-hub` from blockstream.info, `shrincspl-us-commons-hub` from mempool.space — and all 486 epoch `bits` agree, as do both totals and a re-summation from the other hub's raw `bits`. That corroborates the inputs. Three checks that read as corroborating the arithmetic do not:
+- **Bitcoin Core's formula is the same function.** `GetBlockProof = (~target / (target + 1)) + 1`; `~target` is `2^256 - 1 - target`, so it reduces to `floor(2^256 / (target + 1))` for every target, checked on all 471 distinct real `bits` values and 200,000 random ones. Re-deriving with it catches a coding slip on another code path, and cannot catch a wrong definition of work.
+- **A tip-chainwork cross-check may span one difficulty.** The bootstrap plus your own sum over the synced headers, against `tip chainwork` from `anchor status`, is an independent check of the summation, and it agrees exactly. But a synced range inside one retarget epoch tests a single `bits` value: with bootstrap 979776 the next boundary is 981792, so any view whose tip is below that spans one epoch.
+- **That cross-check cannot test the bootstrap.** `commons` is handed the value through `--bootstrap-work`, so it stands on both sides of the comparison. It validates the summation above the bootstrap and nothing below it.
+
+Two things do check cheaply. The difficulty-1 constant: `bits` `0x1d00ffff` must give per-block work `4295032833`, and 16 of the 486 epochs sit there. And the decoder, which the algebra above assumes is correct — one that omits Core's negative-flag and overflow rules is safe for real mainnet `bits`, since across all 486 values none sets the sign bit, none trips the overflow rule, and the exponents run 23 to 29. So state a bootstrap's standing as what it is: inputs corroborated across two explorers, decoder checked, formula right where a published constant exists to check it against, and the summation over epochs of differing `bits` resting on one implementation until a second one or a node's own `chainwork` is brought in. Neither hub above runs a node. Calling a bootstrap "verified" without that distinction overstates it.
+
 **What `COMMONS.md` says.** Its `Timestamp anchors` line takes one of the template's two forms, `none` or `stamped`. The `stamped` form states the policy (the calendars, a stamp after each edition is signed, the upgrade later), not a result. `COMMONS.md` is a signed member of each edition, so the line changes only with an edition: a hub may start stamping before an edition says so, and the next edition updates the line.
 
 `commons help anchor` is not a command: read `commons help anchor stamp` and `commons help anchor upgrade`. Checked against the `commons` source at `9acf988` and the help of the `1.0.0-rc.1` build at `60eab76`, the OpenTimestamps client, library, calendar server and aggregator sources, and one `GET /` of each URL named here on 2026-12-19 (UTC). The pool route and direct submission to Catallaxy have not been run end to end.
