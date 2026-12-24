@@ -90,13 +90,17 @@ class CaptureComparison(unittest.TestCase):
         original = json.dumps(self.data)
         for first, second in (("9007199254740992", "9007199254740993"),
                               ("1.00000000000000001", "1.00000000000000002"),
-                              ("42", '"42"'), ("1", "true"), ("42", "42.0")):
+                              ("42", '"42"'), ("1", "true"), ("42", "42.0"),
+                              ("0", "false"), ("1e2", "100"), ("42", '["number", "42"]')):
             self.a.write_text(original.replace("42", first), encoding="utf-8")
             self.check(original.replace("42", second), 1)
 
     def test_malformed_incomplete_and_mixed_inputs(self):
         raw = json.dumps(self.data)
         for value in ("", "[]", "null", "{", '{"benchmark": {}}', raw.replace("42", "NaN"),
+                      raw.replace("42", "Infinity"), raw.replace("42", "-Infinity"),
+                      "\ufeff" + raw, raw.replace('"id": "b"', '"id": "b "'),
+                      raw.replace('"status": "accepted"', '"status": " accepted"'),
                       raw.replace('"id": "b"', '"id": "a"'),
                       raw.replace('"id": "b"', '"id": "  "'),
                       raw.replace('"id": "b"', '"id": 2'),
@@ -111,7 +115,6 @@ class CaptureComparison(unittest.TestCase):
         self.check(None, 2, path=self.root / "missing")
         self.b.write_bytes(b"\xff")
         self.check(None, 2, path=self.b)
-
 
     def test_worked_example_in_the_guide(self):
         guide = (SCRIPT.parents[1] / "docs" / "maintainer-feedback.md").read_text(encoding="utf-8")
@@ -169,6 +172,16 @@ class CaptureComparison(unittest.TestCase):
         self.check(nested(62), 2)
         self.check(nested(10000), 2)
 
+    def test_nested_objects_in_the_first_benchmark(self):
+        for levels, code in ((62, 1), (63, 2)):
+            value = 1
+            for _ in range(levels):
+                value = {"field": value}
+            before = copy.deepcopy(self.data)
+            before["benchmark"]["detail"] = value
+            self.a.write_text(json.dumps(before), encoding="utf-8")
+            self.check(self.data, code)
+
     def test_separator_and_absolute_paths_for_existing_files(self):
         self.b.write_bytes(self.a.read_bytes())
         for args in (["?", str(self.a), str(self.b)], ["--", self.a.name, self.b.name],
@@ -203,5 +216,6 @@ class CaptureComparison(unittest.TestCase):
                 self.assertNotIn(b"PRIVATE_SENTINEL", write.call_args.args[1])
         with patch("os.write", side_effect=BrokenPipeError):
             self.assertEqual(main(args), 2)
-        with patch("os.write", return_value=0):
-            self.assertEqual(main(args), 2)
+        for written in (0, 3):
+            with patch("os.write", return_value=written):
+                self.assertEqual(main(args), 2)

@@ -26,7 +26,7 @@ A signed statement cannot be edited, and once pushed it cannot be withdrawn. Sto
 
 ### Before each new edition
 
-After checking for interrupted work, [review Guide changes, upstream releases and Hub feedback](https://github.com/brandon-eigenlabs/yukon-hub-guide/blob/main/docs/maintainer-feedback.md). Compare the last assessed Guide commit with the latest published main commit. Record the applicable changes, tests, deferrals and actual builder and Commons revisions privately. Recheck the complete listings and other live evidence before signing. Resume any interrupted signing with its original drafts and tools.
+If signing or publication may have begun for the proposed edition, reconcile its state first. Resume only unfinished steps with the original drafts, Guide revision and tools. For a new build, [review Guide changes, upstream releases and Hub feedback](https://github.com/brandon-eigenlabs/yukon-hub-guide/blob/main/docs/maintainer-feedback.md). Compare the last assessed Guide commit with the latest published main commit. Record the applicable changes, tests, deferrals and actual builder and Commons revisions privately. Recheck the complete listings and other live evidence before signing.
 
 ## Core Invariants (Non-Negotiable)
 
