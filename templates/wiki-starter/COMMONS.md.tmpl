@@ -22,7 +22,7 @@ A citation is not a Yukon dependency: prior Yukon submissions that a submission 
 
 ## Contribute back
 
-To report a dead end you measured, a lead you tested, why a run failed, or a correction, [open an issue](https://github.com/{{OWNER}}/{{REPO_NAME}}/issues/new/choose). No key is needed. The [**Contribute back** section of the hub's `README.md`](https://github.com/{{OWNER}}/{{REPO_NAME}}/blob/{{STORE_BRANCH}}/README.md#contribute-back) is kept current. It covers what already reaches the hub at each capture, the licence asked for issue text, signed data pull requests, how soon the curator replies, and how a contribution is credited.
+To report a dead end you measured, a lead you tested, why a run failed, or a public factual correction unrelated to credit, [open an issue](https://github.com/{{OWNER}}/{{REPO_NAME}}/issues/new/choose). No key is needed. The [**Contribute back** section of the hub's `README.md`](https://github.com/{{OWNER}}/{{REPO_NAME}}/blob/{{STORE_BRANCH}}/README.md#contribute-back) is kept current. It covers what already reaches the hub at each capture, the licence asked for issue text, signed data pull requests, how soon the curator replies, and how a contribution is credited. The store README’s **Contribute back** section gives the curator’s private channel. Use it for credit corrections and requests to withhold a name. Keep these requests out of public issues. Signed editions remain unchanged.
 
 **Taken into this edition:** {{CONTRIBUTIONS_TAKEN: one line each, giving the linked issue or pull request, what this edition took from it, the credit its contributor asked for and, for a signed contribution, the signer ID of its statements, including requested credit for diagnoses; or "none"}}
 
@@ -84,8 +84,8 @@ To report a dead end you measured, a lead you tested, why a run failed, or a cor
 | Statement kind | `authored` (`type: "dataset"`) |
 | Provenance (authored) | Extracted via network CLI and curated; no offline rerunnable workflow claim (per R12) |
 | Replication | `protocol` for `data/unaccepted.json` and `data/submission-credits.json` (Yukon decides `received`, `validating` and `review` rows later); not declared for the register, like `data/leads.json` |
-| Sampling | Every in-scope public unaccepted submission on the hub's tracks visible at `{{CAPTURED_AT}}`, all statuses. {{Describe track coverage and any general publication restrictions without identifying exceptions.}} |
-| Shelf life | {{Shelf life for outcomes and credits in the signed statements, normally 7 days. Use 365 for a closed track only if signed that way.}} |
+| Sampling | Every in-scope public unaccepted submission on the hub's tracks visible at `{{CAPTURED_AT}}`, all statuses. {{CREDIT_SCOPE: describe track coverage and general restrictions without identifying exceptions}} |
+| Shelf life | {{OUTCOME_SHELF_LIFE: match the signed statements for outcomes and credits. Normally 7 days. Use 365 for a closed track only if signed that way}} |
 | Licence | `{{LICENCE_DATA}}` (factual outcomes; solver code and notes retain their authors' terms and are linked, not copied) |
 | Availability | `{"redistribution":"{{REDISTRIBUTION}}","obtainable":true}` |
 | Forbidden keys / PII | Only structured fields, a note's title, `Model:` and `Harness:` lines, short and scanned for credentials, and whether its headings name a section about failure; never a note's body or a discussion's text or title; run-log excerpts of the failing step only, scanned for credentials, with paths taken out. Public submitter and coauthor handles come from the listing, joined by submission ID. No contact details or account IDs |

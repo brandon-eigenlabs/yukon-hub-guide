@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import contextlib
 import io
+import os
+import shutil
 import json
 import re
 import tempfile
@@ -352,6 +354,7 @@ class CreditTests(unittest.TestCase):
                 (lambda doc: doc.update(licence="NOASSERTION"), "negatives-register-mismatch"),
                 (lambda doc: doc.update(rights_notice="Other rights notice"), "negatives-register-mismatch"),
                 (lambda doc: doc["rows"].reverse(), None),
+                (lambda doc: doc["rows"][0].update(submission_id=ROW_A.upper()), None),
             ]:
                 doc = sc.project(unaccepted(), [listing()])
                 change(doc)
@@ -933,6 +936,54 @@ class BuildAndAuditTests(unittest.TestCase):
         self.assertEqual((text_rc, text_err), (rc, err))
         return doc
 
+    def test_credit_inventory_commands_and_audit(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            staging, drafts = root / "staging", root / "drafts"
+            populate_negatives_staging(staging)
+            credits = sc.project(unaccepted(), [listing()])
+            credits["rows"][0]["submission_id"] = credits["rows"][0]["submission_id"].upper()
+            (staging / hn.CREDITS_PATH).write_bytes(rows_per_line(credits))
+            rc, _, err = build(staging, drafts, "--licence-data", "CC0-1.0", "--redistribution", "permitted")
+            self.assertEqual(rc, 0, err)
+            files = json.loads((staging / "inventory.json").read_bytes())["files"]
+            member, = [row for row in files if row["path"] == hn.CREDITS_PATH]
+            self.assertEqual(
+                (member["role"], member["type"], member["media_type"], member["licence"]),
+                ("lineage-data", "dataset", "application/json", "CC0-1.0"),
+            )
+            commands = (drafts / "publish-commands.sh").read_text(encoding="utf-8").split("\n\n")
+            step, = [s for s in commands if '--content "$STAGING"/data/submission-credits.json' in s]
+            for flag in ("--kind authored", "--type dataset", "--media-type application/json", "--licence CC0-1.0",
+                         "--replication protocol --shelf-life-days 7"):
+                self.assertIn(flag, step)
+            inv = T.populate_synthetic_store(root / "store", staging, drafts)
+            report = self.audit("--store", str(root / "store"), "--inventory-digest", inv)
+            self.assertEqual((report["result"], report["findings"]), ("pass", []))
+            self.assertIn(hn.CREDITS_PATH, "\n".join(report["checked"]))
+
+    def test_mismatched_companion_stops_build_and_fails_audit(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            staging, drafts = root / "staging", root / "drafts"
+            populate_negatives_staging(staging)
+            credits = sc.project(unaccepted(), [listing()])
+            credits["rows"][0]["status"] = "failed"
+            (staging / hn.CREDITS_PATH).write_bytes(rows_per_line(credits))
+            rc, _, err = build(staging, drafts)
+            self.assertEqual(rc, 1, err)
+            self.assertIn(hn.CREDITS_PATH, err)
+            self.assertFalse(drafts.exists())
+            # Simulate a store produced by a legacy writer without the cross-file check.
+            with mock.patch.object(bes.hub_negatives, "check", return_value=([], "skipped")):
+                self.assertEqual(build(staging, drafts)[0], 0)
+            inv = T.populate_synthetic_store(root / "store", staging, drafts)
+            report = self.audit("--store", str(root / "store"), "--inventory-digest", inv)
+            finding, = report["findings"]
+            self.assertEqual((finding["rule"], finding["scope"], finding["fails"]),
+                             ("negatives-register-mismatch", "edition", True))
+            self.assertEqual(finding["object"], {"kind": "path", "id": hn.CREDITS_PATH})
+
     def test_migration_and_dropped_credits_warnings(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1163,6 +1214,82 @@ class BuildAndAuditTests(unittest.TestCase):
             self.assertIn(f"negatives: not checked: {hn.NOT_ADOPTED}", doc["checked"])
             _rc, out, _err = T.run_audit("--store", str(store), "--inventory-digest", inv)
             self.assertIn(f"checked: negatives: not checked: {hn.NOT_ADOPTED}", out.splitlines())
+
+
+class CreditWorkflowTests(unittest.TestCase):
+    def test_private_channel_is_consistent(self) -> None:
+        for name in (
+            "AGENTS.md", "skills/yukon-commons-hub/SKILL.md", "docs/03-hub-standard.md",
+            "docs/05-translation-pipeline.md", "docs/06-collaborator-workflow.md",
+            "templates/wiki-starter/README.md.tmpl", "templates/wiki-starter/COMMONS.md.tmpl",
+            "templates/hub-control-plane/README.md.tmpl", "templates/hub-control-plane/docs/ISSUE-AND-PR-PROCESS.md",
+            "templates/hub-control-plane/.github/ISSUE_TEMPLATE/finding.yml",
+        ):
+            with self.subTest(name=name):
+                text = (T.ROOT / name).read_text(encoding="utf-8")
+                self.assertIn("private channel", text)
+                self.assertIn("out of public issues", text)
+
+    @unittest.skipUnless(shutil.which("bash"), "requires bash")
+    def test_documented_generation_and_read_only_check(self) -> None:
+        guide = (T.ROOT / "docs/05-translation-pipeline.md").read_text(encoding="utf-8")
+        section = guide.split("## Step 2 —", 1)[1].split("## Step 3 —", 1)[0]
+        create, check = re.findall(r"```bash\n(.*?)\n```", section.split("### Public submission credits", 1)[1], re.S)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            work = root / "hub with spaces"
+            stage = work / "staging"
+            populate_negatives_staging(stage)
+            src = work / "listing.json"
+            src.write_bytes(json_of(listing()))
+            target = stage / hn.CREDITS_PATH
+
+            def execute(command: str, status: int) -> None:
+                result = subprocess.run(
+                    ["bash", "-c", command], cwd=root, capture_output=True, text=True,
+                    env={"PATH": os.environ["PATH"], "W": str(work), "GUIDE": str(T.ROOT.resolve())},
+                )
+                self.assertEqual(result.returncode, status, result.stderr)
+
+            execute(create, 0)
+            original = target.read_bytes()
+            execute(check, 0)
+            changed = listing()
+            changed["submissions"][1]["solverUsername"] = "Another"
+            src.write_bytes(json_of(changed))
+            execute(check, 1)
+            self.assertEqual(original, target.read_bytes())
+            src.write_bytes(b"{}")
+            execute(create, 2)
+            self.assertEqual(original, target.read_bytes())
+            self.assertEqual(list(work.glob("credits.*")), [])
+
+    @unittest.skipUnless(shutil.which("jq"), "requires jq")
+    def test_solver_join_uses_uuid_and_status(self) -> None:
+        text = (T.ROOT / "docs/06-collaborator-workflow.md").read_text(encoding="utf-8")
+        prefix = "jq -r --slurpfile credits data/submission-credits.json '"
+        query = text.split(prefix, 1)[1].split("' data/unaccepted.json", 1)[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            populate_negatives_staging(work)
+            credits = sc.project(unaccepted(), [listing()])
+            credits["rows"].reverse()
+            for row in credits["rows"]:
+                row["submission_id"] = row["submission_id"].upper()
+
+            def compare():
+                (work / hn.CREDITS_PATH).write_bytes(rows_per_line(credits))
+                return subprocess.run(["jq", "-r", "--slurpfile", "credits", hn.CREDITS_PATH, query,
+                                       hn.UNACCEPTED_PATH], cwd=work, text=True, capture_output=True)
+
+            result = compare()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(ROW_A + "\trejected\tSolver-One\tTwo, 3rd", result.stdout.splitlines())
+            self.assertEqual(len(result.stdout.splitlines()), 3)
+            credits["rows"][0]["status"] = "failed"
+            self.assertNotEqual(compare().returncode, 0)
+            credits["rows"].pop(0)
+            self.assertNotEqual(compare().returncode, 0)
 
 
 class TemplateTests(unittest.TestCase):

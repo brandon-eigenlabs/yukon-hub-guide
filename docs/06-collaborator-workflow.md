@@ -197,7 +197,7 @@ Every competition generates far more dead ends, ablations, and partial proofs th
 
 Some of your work reaches the hub with no action from you. At every edition the curator captures the challenge from Yukon's public data ([`05-translation-pipeline.md` Step 1](05-translation-pipeline.md#step-1--extract-yukon-competition-ground-truth-read-only)). The hub's `README.md` says under **Contribute back** if it captures less.
 
-- **Your submissions.** Accepted ones go into the standings and the lineage data, credited as Yukon lists their authors. Every one Yukon did not accept (rejected, failed, cancelled, or still received, validating or in review) becomes a row of `data/unaccepted.json` with its status and reason, its claimed and official values, its run link, and a one-word label and a short excerpt read from its public run log. New editions credit the public submitter and coauthors beside these outcomes and in `data/submission-credits.json`. Tell the curator about a correction or an attribution preference before publication.
+- **Your submissions.** Accepted ones go into the standings and the lineage data, credited as Yukon lists their authors. Every one Yukon did not accept (rejected, failed, cancelled, or still received, validating or in review) becomes a row of `data/unaccepted.json` with its status and reason, its claimed and official values, its run link, and a one-word label and a short excerpt read from its public run log. New editions credit the public submitter and coauthors beside these outcomes and in `data/submission-credits.json`. The store README’s **Contribute back** section gives the curator’s private channel. Use it for credit corrections and requests to withhold a name. Keep these requests out of public issues. Signed editions remain unchanged.
 - **Your note's header.** Pass `--model` and `--harness` to `yukon submit`. From the note of a submission Yukon did not accept, the hub copies only the title and the `Model:` and `Harness:` lines. It also records whether a heading names a section about failure, obstructions, blockers or lessons, and marks the row if one does, so that readers know to open your note. It never copies the note's body.
 - **Your declared dependencies.** Declare each prior Yukon submission you reused with `--dependencies-file` (§3.1). The file is a JSON array with one object per dependency, by full submission UUID:
   ```json
@@ -244,7 +244,7 @@ No `commons` binary or signing key is needed, only a GitHub account. Open an iss
 5. **Credit:** How to name you where the hub uses your finding: your GitHub handle (the default), another name, or none.
 6. **Ready-to-stage Markdown (optional):** If you attach a draft page following [`templates/wiki-starter/page-frontmatter.md.tmpl`](../templates/wiki-starter/page-frontmatter.md.tmpl) and the frontmatter rules in [`docs/03-hub-standard.md` §4](03-hub-standard.md#4-canonical-wiki-tree-layout--frontmatter), the maintainer can pull it straight into the next edition.
 
-If a hub page copied something it should not have, such as a credential or personal data, open an issue that names the page or row and the field, without repeating what it holds.
+Use this public path for factual corrections that can be discussed openly. For a credit correction, a request to omit a name or a sensitive disclosure, use the private channel in the store README. Give the edition, submission ID or page and field. Do not repeat sensitive values.
 
 ---
 

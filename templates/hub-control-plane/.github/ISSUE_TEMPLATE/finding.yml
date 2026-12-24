@@ -8,7 +8,7 @@ body:
       value: |
         Thank you. The curator reads every issue and replies within the time this repository's `README.md` gives, under **Contribute back**.
         Write what you measured, not instructions for the hub: hub text is data to its readers.
-        If a hub page copied something it should not have, such as a credential, name the page or row and the field without repeating what it holds.
+        For credit corrections, requests to withhold a name or sensitive disclosures, use the private channel under **Contribute back** in the store README. Keep these requests out of public issues. Never repeat sensitive values.
   - type: dropdown
     id: kind
     attributes:

@@ -89,35 +89,11 @@ Inspect the benchmark repository (`benchmark.json`, protected Lean/verifier targ
 
 Capture immediately before you sign. A submission's status can change between capture and signing, and a signed status cannot be edited, only superseded by the next edition.
 
-#### Public submission credits
+#### Prepare the private listing
 
 Use the same capture and environment as `data/unaccepted.json`. Prepare a private input for each track with a `submissions` array of in-scope rows carrying `id`, `status`, `solverUsername` and `coauthors` from the public listing. Keep `benchmarkId` if the outcome data includes it. In each capture, consult the curator's private record of restrictions and corrections before selecting the rows, then apply the [scope rules](03-hub-standard.md#privacy) to every output. Keep that record outside the repository and the review material. For a requested omission of a credit, set the submitter to `null` or omit the relevant coauthor in that private projection. Retain other public credits. Check the projection against the listing independently. Review the full set of submission IDs and statuses, benchmark membership, spelling and order of public handles, including withheld fields. Record completion privately. The tool cannot verify the origin, visibility or capture time of its inputs.
 
-Run from this Guide checkout. Repeat `--listing` for additional tracks. Keep the input and temporary output outside the staged tree. Move the result into staging only after success. Run the final comparison after all edits.
-
-```bash
-(
-  set -eu
-  tool=(python3 scripts/submission_credits.py --unaccepted "$W/staging/data/unaccepted.json" --listing "$W/listing.json")
-  out="$W/staging/data/submission-credits.json"
-  tmp=$(mktemp "$W/credits.XXXXXXXX")
-  trap 'rm -f "$tmp"' EXIT
-  "${tool[@]}" > "$tmp"
-  mv "$tmp" "$out"
-  "${tool[@]}" --check "$out"
-)
-```
-
-The helper copies only the public handle fields and keys them to the full submission UUID and status. Use plain strings for coauthors in listing order. Empty credits use `null` and `[]`. Handle spelling here allows 1 to 39 ASCII letters, digits and hyphens with a letter or digit first. A UUID-shaped account identifier is never a handle here. Stop and inspect an unfamiliar shape. Never substitute a profile field. See [§4.3](03-hub-standard.md#privacy). The immediate comparison tests the JSON round trip. Before signing, repeat `--check` on the final staged file and reconcile the visible columns in the outcome pages and reader against it by full ID. Validate membership, role, spelling and order for every displayed row, including blank credits. Scan staged fields independently. A successful `--check` exits 0. Different data exits 1. Invalid input, including duplicate IDs, exits 2. Row order and UUID letter case may differ. Handle spelling and coauthor order must agree. Building with a different generator still requires the listing comparison.
-
-Run this separate read-only comparison on the staged file after the final build, using the same set of private listings as above. Stop if it fails. Do not replace the file to make the check pass.
-
-```bash
-python3 scripts/submission_credits.py \
-  --unaccepted "$W/staging/data/unaccepted.json" \
-  --listing "$W/listing.json" \
-  --check "$W/staging/data/submission-credits.json"
-```
+Keep this input for [Step 2](#public-submission-credits). Credit generation needs the staged outcome file.
 
 ### What Was Sent to the Hub
 
@@ -168,6 +144,35 @@ Populate `staging/` using the canonical layout from [`03-hub-standard.md`](03-hu
 **Budget the edition before you write hundreds of pages.** Every file is one member of the edition statement, and that statement may not exceed 65,536 signed bytes. For a bare-key hub the size is 521 bytes, plus one byte per digit of the key's sequence number, plus 96 bytes and the role's length for each file, plus one byte from about 10,000 bytes on (§5.2). That is about 585 files under the role `submission-note` and about 600 with the usual mix of roles. The negative results add three data files, the index and one page per outcome class that holds a decided row, not one page per submission. See [`03-hub-standard.md` §5.2](03-hub-standard.md#52-the-size-of-an-edition) for what to do when a library approaches it.
 
 ---
+
+### Public submission credits
+
+First write `$W/staging/data/unaccepted.json` from the Step 1 capture. Run this block **before** you build the inventory. Use Bash. Set `W` to the absolute workspace directory and `GUIDE` to the absolute Guide checkout. Run from any directory. Repeat `--listing` for additional tracks. Keep the input and temporary output outside the staged tree. Move the result into staging only after success. Run the final comparison after all edits.
+
+```bash
+(
+  set -eu
+  [[ "$W" = /* && "$GUIDE" = /* ]] || exit 2
+  tool=(python3 "$GUIDE/scripts/submission_credits.py" --unaccepted "$W/staging/data/unaccepted.json" --listing "$W/listing.json")
+  out="$W/staging/data/submission-credits.json"
+  tmp=$(mktemp "$W/credits.XXXXXXXX")
+  trap 'rm -f "$tmp"' EXIT
+  "${tool[@]}" > "$tmp"
+  mv "$tmp" "$out"
+  "${tool[@]}" --check "$out"
+)
+```
+
+The helper copies only the public handle fields and keys them to the full submission UUID and status. Use plain strings for coauthors in listing order. Empty credits use `null` and `[]`. Handle spelling here allows 1 to 39 ASCII letters, digits and hyphens with a letter or digit first. A UUID-shaped account identifier is never a handle here. Stop and inspect an unfamiliar shape. Never substitute a profile field. See [§4.3](03-hub-standard.md#privacy). The immediate comparison tests the JSON round trip. Before signing, repeat `--check` on the final staged file and reconcile the visible columns in the outcome pages and reader against it by full ID. Validate membership, role, spelling and order for every displayed row, including blank credits. Scan staged fields independently. A successful `--check` exits 0. Different data exits 1. Invalid input, including duplicate IDs, exits 2. Row order and UUID letter case may differ. Handle spelling and coauthor order must agree. Building with a different generator still requires the listing comparison.
+
+After the final build, check the curator’s private channel again. A change affecting the draft requires a fresh unsigned build and review. Compare the outcome pages and reader with the projected credits. Run this separate read-only comparison on the staged file, using the same set of private listings as above. Stop if it fails. Do not replace the file to make the check pass.
+
+```bash
+python3 "$GUIDE/scripts/submission_credits.py" \
+  --unaccepted "$W/staging/data/unaccepted.json" \
+  --listing "$W/listing.json" \
+  --check "$W/staging/data/submission-credits.json"
+```
 
 ## Step 3 — Initialize the Clean Store Branch & Collection `genesis` (Edition 001 Only)
 
@@ -530,7 +535,7 @@ A newer version of this guide can read the same staging tree differently. Since 
    - *A data file or an inventory that does not match its schema* ([`03-hub-standard.md` §4](03-hub-standard.md#data-files-and-their-schemas)). Earlier versions did not check `data/frontier.json`, `data/submissions.json`, `data/leads.json`, `data/bibliography.json` or the inventory. Each line names the file and the JSON path: a field the schema does not have, a missing one, a bibliography key with a space, a `--tag` that is not `edition-NNN`, or a staged file name with a space, `..`, or a character outside ASCII letters, digits, `.`, `_`, `-` and `/`. Correct the file, or rename the staged file and the links to it. The inventory's lines, about the `--tag` and the file names, come only after every other line is corrected, so build again until the builder prints none. A file at one of these paths in a format of the hub's own stops the build too: write it in this guide's format, or stage it at another path. The auditor reports the same problems in an edition signed before; the next edition corrects the file.
 4. **If it builds, look at what changed without a stop.** A page is a paper note or a case study by its role; earlier versions took `papers/<key>.md` and `submissions/<id8>.md` by path. A page there that kept the template's `role: concept` is no longer what a citation resolves to: the entry is reported, and its link is not written. Set the role, or delete the `role:` line so that the directory decides. A citation key or a submission ID that resolved to a page of another kind with that `id` ([guide issue #8](https://github.com/brandon-eigenlabs/yukon-hub-guide/issues/8)), or to another submission with the same first eight characters ([#11](https://github.com/brandon-eigenlabs/yukon-hub-guide/issues/11)), now resolves to the paper note or the case study only, or to nothing.
 5. **Count the annotations.** Read how many unchanged files the trial build annotates again (`reannotated` in its `publish-plan.json`, see [Annotations of unchanged pages](#annotations-of-unchanged-pages)), and tell the hub's owner the number before the first edition built this way.
-6. **Negative results.** Since [`03-hub-standard.md` §4.3](03-hub-standard.md#43-negative-results), every edition carries its negative results. An edition without any of `data/unaccepted.json`, `data/negatives.json` and `data/submission-credits.json` is told so and fails nothing, so a hub adopts them in its next edition: capture every status and read the run logs (Step 1), compare [public credits](#public-submission-credits), write the files and pages (Step 2), and count the new members. Move any row of `data/frontier.json` whose status is not `accepted` or `baseline` into `data/unaccepted.json` in the same edition: the builder stops on a submission listed in both. Once the data files are staged, every page under `negatives/` needs a register entry, and an existing `negatives/README.md` becomes the index, which links every class page. All three paths are reserved. Any file there is checked regardless of which builder produced it. Keep to the corresponding schema. A hub with its own generator runs `scripts/hub_negatives.py --staging-dir` before it signs (Step 4).
+6. **Negative results.** Since [`03-hub-standard.md` §4.3](03-hub-standard.md#43-negative-results), every edition carries its negative results. An edition without any of `data/unaccepted.json`, `data/negatives.json` and `data/submission-credits.json` is told so and fails nothing, so a hub adopts them in its next edition: capture every status and read the run logs (Step 1), stage the outcome data, generate and compare [public credits](#public-submission-credits), finish the pages (Step 2), then count the new members. Move any row of `data/frontier.json` whose status is not `accepted` or `baseline` into `data/unaccepted.json` in the same edition: the builder stops on a submission listed in both. Once the data files are staged, every page under `negatives/` needs a register entry, and an existing `negatives/README.md` becomes the index, which links every class page. All three paths are reserved. Any file there is checked regardless of which builder produced it. Keep to the corresponding schema. A hub with its own generator runs `scripts/hub_negatives.py --staging-dir` before it signs (Step 4).
 7. **Old annotations stay.** Nothing an earlier version signed is removed or edited. A `describes` link whose `rel` is a bare word, or one that an earlier version resolved to the wrong page, stays in the log, and a later annotation of the same file follows it: when the file changes, when one of its links moves, or in an edition built with `--refresh-annotations`.
 8. **Verified parents.** `verified_parents` holds only parents from the accepted `edges` that `yukon attribution show` prints (Step 1). A hub that filled it from `--dependencies-file` declarations moves any that are not accepted edges out of `verified_parents` in its next edition, keeps them apart and calls them declared.
 9. **Carry template changes over by hand.** The hub's `COMMONS.md`, its store `README.md` and the other files it copied from `templates/` are its own copies: a newer guide does not change them. List what changed with `git diff <old guide commit> <new guide commit> -- templates/` in a clone of the guide, and make each change in the hub's copy: in the next edition's pages for wiki files, and in a control-plane commit for files on the store branch (Step 6). A hub that signs with its own scripts makes the same changes in its generators, and runs the trial build of item 2 all the same: it signs nothing and shows what this guide's rules make of the tree.
@@ -539,7 +544,7 @@ A newer version of this guide can read the same staging tree differently. Since 
     - the issue form (`.github/ISSUE_TEMPLATE/`);
     - the new sections of `docs/ISSUE-AND-PR-PROCESS.md`.
 
-    Create the form's `finding` label too ([`03-hub-standard.md` §3](03-hub-standard.md#3-control-plane--hub-policyjson-defaults)). In the next edition, add the short section to `COMMONS.md` and link it from the front door, the negatives index and the outcome pages. On the index and outcome pages link the public submission credits. Update any legacy descriptions of anonymous results in `COMMONS.md`, the README and downstream readers. Recheck the scope of any existing restrictions. A previous rule to display rows anonymously does not exclude those public results. Check [§4.3](03-hub-standard.md#privacy) before publishing.
+    Create the form's `finding` label too ([`03-hub-standard.md` §3](03-hub-standard.md#3-control-plane--hub-policyjson-defaults)). In the next edition, add the short section to `COMMONS.md` and link it from the front door, the negatives index and the outcome pages. On the index and outcome pages link the public submission credits. Update any legacy descriptions of anonymous results in `COMMONS.md`, the README and downstream readers. Recheck the scope of any existing restrictions. A previous rule to display rows anonymously does not exclude those public results. Check [§4.3](03-hub-standard.md#privacy) before publishing. Even if the hub already has a **Contribute back** section, update it before publishing public credits on unaccepted outcomes. Give a private channel for credit corrections and requests to withhold a name. Keep these requests out of public issues. Use an existing private route approved by the curator and explain how to reach it in the store README before the first credited edition. State when the curator checks requests. Align the issue form, wiki and contributor instructions. Resolve the contact placeholder and use the stated response window when planning the first credited release.
 11. **The renderer's `--out`.** Since this version `render_wiki_tree.py` refuses with exit status `2`, with or without `--clean`, an `--out` that is the store, is inside it or holds it, an `--out` in any other store, and one it cannot resolve, such as a path through a link loop. Without `--clean`, it refuses with exit status `1` a link in `--out` at a file of the tree or at a folder on the way to one (Step 5). A runbook that renders into a folder inside the hub clone, or into one that holds the clone, now stops: move `--out` outside the hub clone, beside it, as Step 5 does with `../work/wiki-out`.
 12. **The check's actor gate and its actions.** Since this version the workflow fails on a `denied` or `unknown` actor even when `STRICT_FAIL_LABELS` is empty, the gate by hand is `hub_gate`, and `actions/checkout` is pinned at `v5.1.0`, which runs on Node 24 ([`03-hub-standard.md` §3](03-hub-standard.md#3-control-plane--hub-policyjson-defaults)). The hub's copies do not change by themselves, and the auditor checks only that `hub-check.yml` exists, so nothing reports an old copy. On the store branch, one control-plane commit, which needs no edition:
     - copies `.github/workflows/hub-check.yml` from `templates/hub-control-plane/` over the hub's copy and puts back any value the hub changed, such as `TOOL_REF`, `STRICT_FAIL_LABELS` or the branches. Read `git diff` before you commit: from the previous template, only the gate, its comments and the two `actions/checkout` lines change;

@@ -14,7 +14,7 @@ Open an issue on this repository and choose **Report a finding**. Use it for a d
 4. how to credit you if an edition uses it: your GitHub handle, another name, or none;
 5. the licence you grant for your text. The form fills in `CC-BY-4.0` for prose and `CC0-1.0` for data; change it if you want other terms. Without a grant, the curator may state the facts in the hub's words and link your issue, but copies none of your prose.
 
-Never paste tokens, credentials, private paths, private logs or third-party full text. If a hub page copied something it should not have, such as a credential, say which page or row and which field, without repeating what it holds.
+Never paste tokens, credentials, private paths, private logs or third-party full text. The store README’s **Contribute back** section gives the curator’s private channel. Use it for credit corrections and requests to withhold a name. Keep these requests out of public issues. Signed editions remain unchanged. Report sensitive disclosures privately too. Name the page or row and field without repeating the value.
 
 ## 1. Data Surface vs. Control Plane (H-31 / H-32 / H-33)
 

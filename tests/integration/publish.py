@@ -2,6 +2,7 @@
 All keys, stores, and inputs are disposable. No push, no remotes and no network calls.
 """
 
+import hashlib
 import json
 import os
 import shutil
@@ -14,6 +15,7 @@ src = Path(__file__).resolve().parents[2]
 assert (src / "scripts/build_edition_staging.py").is_file()
 sys.path.insert(0, str(src / "tests"))
 from test_hub_check_template import step_script, strict_fail_labels
+import test_negatives as negatives
 
 commons = shutil.which("commons")
 if commons is None:
@@ -244,10 +246,38 @@ with tempfile.TemporaryDirectory() as temp:
     # This plan is current at build time. The other approval will advance
     # the collection before we try to publish it with fresh receipts.
     competing = build(12, *first[:2], stage=shutil.copytree(staging, root / "competing"))
+    # Introduce the public credit companion on the second edition only. The
+    # first edition must still be readable and must not gain the new member.
+    fixture = root / "credit-fixture"
+    negatives.populate_negatives_staging(fixture)
+    credits = negatives.sc.project(negatives.unaccepted(), [negatives.listing()])
+    (fixture / negatives.hn.CREDITS_PATH).write_bytes(negatives.rows_per_line(credits))
+    for path in fixture.rglob("*"):
+        rel = path.relative_to(fixture)
+        if not path.is_file() or rel.as_posix() in ("README.md", "COMMONS.md"):
+            continue
+        (staging / rel).parent.mkdir(parents=True, exist_ok=True)
+        (staging / rel).write_bytes(path.read_bytes().replace(b"eigenlabs/demo", b"demo/test")
+                                  .replace(b"CC0-1.0", b"NOASSERTION"))
     second = publish(build(2, *first[:2]))
     check_changes(second[2])
     audit(second[2], "current")
     audit(first[2], "previous")
+    credit_path = negatives.hn.CREDITS_PATH
+    payload = (staging / credit_path).read_bytes()
+    assert (root / "current" / credit_path).read_bytes() == payload
+    assert not (root / "previous" / credit_path).exists()
+    credit_digest = "sha256:" + hashlib.sha256(payload).hexdigest()
+    entry, = [r for r in load(second[1])["files"] if r["path"] == credit_path]
+    assert entry["role"] == "lineage-data" and entry["content"] == credit_digest
+    body, = [
+        st["body"] for st in map(load, store.glob("statements/*/*"))
+        if st["kind"] == "authored" and st["body"]["content"]["digest"] == credit_digest
+    ]
+    assert (body["type"], body["content"]["media_type"]) == ("dataset", "application/json")
+    assert (body["replication"], body["shelf_life_days"]) == ("protocol", 7)
+    assert body["licence"] == "NOASSERTION" and body["availability"]["redistribution"] == "restricted"
+    print("Verified signed credit metadata, inventory membership and both pinned renders.")
     refused_publish(competing, first[0], second[0])
     # A full build without a previous inventory still needs a current predecessor.
     refused_publish(build(13, first[0], offline=True), first[0], second[0])
