@@ -1217,18 +1217,27 @@ class BuildAndAuditTests(unittest.TestCase):
 
 
 class CreditWorkflowTests(unittest.TestCase):
-    def test_private_channel_is_consistent(self) -> None:
+    def test_credit_changes_use_a_pull_request_on_each_surface(self) -> None:
         for name in (
             "AGENTS.md", "skills/yukon-commons-hub/SKILL.md", "docs/03-hub-standard.md",
             "docs/05-translation-pipeline.md", "docs/06-collaborator-workflow.md",
             "templates/wiki-starter/README.md.tmpl", "templates/wiki-starter/COMMONS.md.tmpl",
             "templates/hub-control-plane/README.md.tmpl", "templates/hub-control-plane/docs/ISSUE-AND-PR-PROCESS.md",
             "templates/hub-control-plane/.github/ISSUE_TEMPLATE/finding.yml",
+            "templates/collaborator/solver-workplan-snippet.md",
         ):
             with self.subTest(name=name):
                 text = (T.ROOT / name).read_text(encoding="utf-8")
-                self.assertIn("private channel", text)
-                self.assertIn("out of public issues", text)
+                self.assertRegex(text, r"(?i)credit[^.\n]{0,120}pull request")
+                self.assertIn("store branch", text)
+                self.assertNotIn("CURATOR_" + "PRIVATE_CONTACT", text)
+                self.assertNotRegex(text, r"private (?:channel|route)")
+
+    def test_credit_request_leaves_the_outcome_and_history_intact(self) -> None:
+        text = (T.ROOT / "docs/03-hub-standard.md").read_text(encoding="utf-8")
+        self.assertIn("Keep the outcome in scope when only the credit changes.", text)
+        self.assertIn("can close the PR after applying", text)
+        self.assertIn("Signed history stays intact.", text)
 
     @unittest.skipUnless(shutil.which("bash"), "requires bash")
     def test_documented_generation_and_read_only_check(self) -> None:

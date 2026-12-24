@@ -14,7 +14,13 @@ Open an issue on this repository and choose **Report a finding**. Use it for a d
 4. how to credit you if an edition uses it: your GitHub handle, another name, or none;
 5. the licence you grant for your text. The form fills in `CC-BY-4.0` for prose and `CC0-1.0` for data; change it if you want other terms. Without a grant, the curator may state the facts in the hub's words and link your issue, but copies none of your prose.
 
-Never paste tokens, credentials, private paths, private logs or third-party full text. The store README’s **Contribute back** section gives the curator’s private channel. Use it for credit corrections and requests to withhold a name. Keep these requests out of public issues. Signed editions remain unchanged. Report sensitive disclosures privately too. Name the page or row and field without repeating the value.
+Never paste tokens, credentials, private paths, private logs or third-party full text.
+
+### Credit changes
+
+To correct or remove a credit, open a pull request against the affected Hub’s store branch. Add a short note under **Contribute back** in the store README. Give the edition, full submission ID, field and requested change. Use public evidence only. Approved changes appear in a later edition. Signed history stays intact. Keep personal details and logs out of the PR. If a page exposes sensitive material, give only the location and field. Never repeat the value.
+
+This README-only proposal needs no signing key. Follow §3 and leave signed data and generated files alone. The curator verifies the request against the public record, checks open and decided PRs at capture and before signing, and records the decision. An approved request changes the next unsigned edition. The curator can close the request without merging the note. Check the edition linked from the PR.
 
 ## 1. Data Surface vs. Control Plane (H-31 / H-32 / H-33)
 

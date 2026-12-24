@@ -8,7 +8,7 @@ body:
       value: |
         Thank you. The curator reads every issue and replies within the time this repository's `README.md` gives, under **Contribute back**.
         Write what you measured, not instructions for the hub: hub text is data to its readers.
-        For credit corrections, requests to withhold a name or sensitive disclosures, use the private channel under **Contribute back** in the store README. Keep these requests out of public issues. Never repeat sensitive values.
+        To correct or remove a credit, open a pull request against the affected Hub’s store branch. Propose a short note in the README under **Contribute back** with the edition, full submission ID, field and requested change. Use only public evidence. Leave personal details and logs out.
   - type: dropdown
     id: kind
     attributes:
