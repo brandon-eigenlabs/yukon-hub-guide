@@ -23,6 +23,10 @@ A signed statement cannot be edited, and once pushed it cannot be withdrawn. Set
 
 ---
 
+### Before each new edition
+
+If signing or publication may have begun for the proposed edition, reconcile its state first. Resume only unfinished steps with the original drafts, Guide revision and tools. For a new build, [assess the latest Guide changes and Hub feedback](docs/maintainer-feedback.md). Record privately what applies, what you tested and which build revisions you kept. Recheck the live sources and any changed guidance before signing.
+
 ## 1. Quick Decision Tree
 
 ### Signing Tier (See [`docs/04-signing-and-identities.md`](docs/04-signing-and-identities.md))

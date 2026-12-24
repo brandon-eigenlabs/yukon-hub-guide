@@ -41,6 +41,10 @@ Written for `commons` at `9acf9885ec22147fa160745b83bc6400daf23ac4` (`next`). Wh
 
 ---
 
+### Review changes before a new build
+
+If signing or publication may have begun for the proposed edition, reconcile its state first. Resume only unfinished steps with the original drafts, Guide revision and tools. For new work, [compare the latest Guide, upstream releases and Hub feedback](maintainer-feedback.md) with the prior handoff. Keep a [private decision record](../templates/edition-review.md.tmpl). Review the recommendations for this Hub separately from choosing a compiler revision.
+
 ## Step 1 — Extract Yukon Competition Ground Truth (Read-Only)
 
 Work in `work/` (see above). Never execute untrusted submission code or commit raw private API tokens.
@@ -179,6 +183,8 @@ Sign in the real hub checkout only. Do not rehearse in a copy of the store and t
 ---
 
 ## Step 4 — Compile Staging Manifests & Sign the Edition
+
+**If signing or publication may have begun for the proposed edition, stop and follow the [recovery procedure](#when-something-goes-wrong) from the original Guide revision.** This includes a signed edition that has never been pushed. For edition 001, verify the existing genesis and controller setup from Step 3 before compiling. Never repeat a completed genesis. Before signing a new edition, [compare the initial capture with a fresh one](maintainer-feedback.md#check-the-capture-even-when-the-headline-is-unchanged), refresh the other sources and check the latest Guide decisions. Resolve changes and repeat review on revised inputs.
 
 Pull the publication store first. For an update, pass `--store .`, `--prev-edition` (the current edition ID) and `--prev-inventory` (that edition’s selected inventory, byte for byte). For the first edition the collection must still select its genesis. Historical approvals remain available for rendering and auditing in Step 5.
 

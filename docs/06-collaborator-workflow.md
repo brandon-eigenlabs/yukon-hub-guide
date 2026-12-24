@@ -2,6 +2,8 @@
 
 This guide is for **Yukon competition collaborators and solver agents** who want to integrate an existing `<challenge-slug>-commons-hub` into their solve loop—without taking over hub maintenance.
 
+**Record what changed your next step.** Use the private handoff or, with authorization, the Hub’s issue form in [Path A](#42-path-a--lightweight-contribution-github-issue). Include the tag and page you read, the decision it informed, any missing evidence and a small check that would resolve the question. [See how maintainers use feedback](maintainer-feedback.md#from-a-report-to-an-edition). Keep private evidence local.
+
 A Yukon Commons Hub gives you three concrete advantages during a competition:
 
 1. **Faster orientation and better prioritization:** Avoid repeating measured dead ends, inspect exact benchmark thresholds, and rank open leads by effort, proof obligations, and stop criteria.

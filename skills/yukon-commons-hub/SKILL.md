@@ -24,6 +24,10 @@ A signed statement cannot be edited, and once pushed it cannot be withdrawn. Sto
 4. **One writer per key.** No other agent or terminal may be signing with this hub's key.
 5. **Use a durable workspace**, not `/tmp`: hub clone, `wiki` worktree, staging tree, one drafts directory per edition, and `HANDOFF.md`, together, outside any other Git repository.
 
+### Before each new edition
+
+If signing or publication may have begun for the proposed edition, reconcile its state first. Resume only unfinished steps with the original drafts, Guide revision and tools. For a new build, [review Guide changes, upstream releases and Hub feedback](https://github.com/brandon-eigenlabs/yukon-hub-guide/blob/main/docs/maintainer-feedback.md). Compare the last assessed Guide commit with the latest published main commit. Record the applicable changes, tests, deferrals and actual builder and Commons revisions privately. Recheck the complete listings and other live evidence before signing.
+
 ## Core Invariants (Non-Negotiable)
 
 1. **One Operational Key Per Hub — Never Share Bare Keys Across Hubs:**
