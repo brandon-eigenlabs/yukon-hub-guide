@@ -25,7 +25,7 @@ A signed statement cannot be edited, and once pushed it cannot be withdrawn. Set
 
 ### Before each new edition
 
-After ruling out interrupted signing, [assess the latest Guide changes and Hub feedback](docs/maintainer-feedback.md). Record what applies, what you tested and which build revisions you kept. Recheck the live sources and any changed guidance before signing. Finish an interrupted release with its original inputs and tools.
+After ruling out interrupted signing, [assess the latest Guide changes and Hub feedback](docs/maintainer-feedback.md). Record privately what applies, what you tested and which build revisions you kept. Recheck the live sources and any changed guidance before signing. Finish an interrupted release with its original inputs and tools.
 
 ## 1. Quick Decision Tree
 

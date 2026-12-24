@@ -4,9 +4,19 @@ A solver reported a timeout after a local correctness check. Should a solver aba
 
 Use this process before a new build and when deciding what to change in the Guide. Keep one [private record](../templates/edition-review.md.tmpl) per Hub and proposed edition. The record is working evidence. Keep it outside staging, drafts, the store, the wiki and any public review packet.
 
+The example pairs [edition-012](https://github.com/brandon-eigenlabs/mlxfast-commons-hub/tree/edition-012) with [wiki-012](https://github.com/brandon-eigenlabs/mlxfast-commons-hub/tree/wiki-012). To check the page, use a complete clone of that Hub with both tags and the Guide checkout at `c88a4d77fef207ca41cd7be4f46cb66938240de7`. Follow the [audit procedure](05-translation-pipeline.md#step-5--render--verify-the-wiki-branch) with that Guide's Commons build. From the Guide directory, set `HUB` to the clone's absolute path and run this read-only check.
+
+```sh
+python3 scripts/verify_hub_and_wiki.py --store "$HUB" \
+  --pin 84d44407815b91d1bd3fa2bafc72e12703631e6a51e8191c32f8cb047c587b84 \
+  --wiki-git-ref wiki-012
+```
+
+The pin selects the approval. The tags serve as locators. For an older edition this build reads the approval's signed list and cannot report individual member rule outcomes. An audit checks the files against the selected inventory. It cannot establish how the hardware behaved.
+
 ## Before a new build
 
-**Recover first.** Inspect the handoff, signing log, receipts, local commits and remote tags. If signing may have begun, stop new work. Reconcile the exact edition under [Step 4](05-translation-pipeline.md#step-4--compile-staging-manifests--sign-the-edition) and the original recovery instructions. Never regenerate those drafts or switch their tools. Defer Guide changes to a later edition.
+**Recover first.** Inspect the handoff, signing log, receipts, local commits, remote store and wiki heads, both tags and CI. Check for a partial push even when no tag exists. If publication may have begun, stop new work. Use the [recovery instructions](05-translation-pipeline.md#when-something-goes-wrong) from the original Guide revision. Reconcile the exact edition and resume only the unfinished steps. Never regenerate those drafts or switch their tools. Defer Guide changes to a later edition.
 
 1. **Identify the revisions.** Record the last Guide revision assessed, the latest published Guide commit on `main`, the Guide build scripts actually used, and the Commons commit in the Hub's CI. These can differ. Use the canonical [Guide repository](https://github.com/brandon-eigenlabs/yukon-hub-guide) and a separate clean checkout. Compare full commit IDs. For a first assessment or a missing baseline, read the applicable guidance in full. Investigate a diverged history before treating one revision as a successor.
 2. **Check what changed.** Read the changes to maintainer instructions, the skill, standard, workflow, schemas, scripts and templates. Compare them with what the Hub actually runs, including custom generators and copied workflows. A new template cannot update an existing Hub by itself. Check the release notes and actual commits as described [below](#when-commons-changes).
@@ -16,24 +26,52 @@ Use this process before a new build and when deciding what to change in the Guid
 
 ### Check the capture, even when the headline is unchanged
 
-Compare complete listings for the same track and environment. Keep both in a private directory, save each successful read to a distinct file and check that the CLI returned all pages. Never overwrite the original capture. For the single-track CLI shape with exactly `benchmark` and `submissions`, use the [read-only comparison](../scripts/compare_captures.py) from the Guide checkout.
+**Use this check only before signing begins.** If an edition is already in progress and a new capture differs, record the change privately for the next edition and return to [recovery](05-translation-pipeline.md#when-something-goes-wrong). Keep every remaining draft and the original tools intact.
+
+Compare complete listings for the same track and environment. Keep both in a private directory, save each successful read to a distinct file and check that the CLI returned all pages. Never overwrite the original capture. Follow [Step 1](05-translation-pipeline.md#step-1--extract-yukon-competition-ground-truth-read-only) and use `yukon submissions <setter>/<challenge>/<track> --all --json` for a track. For the single-track CLI shape with exactly `benchmark` and `submissions`, use the [read-only comparison](../scripts/compare_captures.py) from the Guide checkout.
 
 ```sh
 python3 scripts/compare_captures.py -- "$BEFORE" "$AFTER"
 ```
 
-Set the variables to absolute paths for two distinct regular files. Inspect the exit status before any further step.
+Keep the literal `--`. Set the variables to absolute paths for two distinct regular files. Each benchmark has nonempty strings `id`, `name` and `status`. Each row in the submissions array has a unique `id`, the matching `benchmarkId` and a `status`, also nonempty strings. These fields use no leading or trailing whitespace. Duplicate fields are errors. Use bounded local exports that fit in memory.
+
+Require a complete result and inspect the exit status before any further step. If the shell stops on nonzero exits, run the command in an explicit conditional and retain its status. Do not combine changes and errors into a single retry path.
 
 | Exit | Meaning | Action |
 |---|---|---|
 | 0 | The two supplied listings compare equal | Check the other sources and time boundaries below. |
-| 1 | A benchmark field, submission or set of IDs changed | Inspect the difference privately. Reconcile changed outcomes and regenerate any stale unsigned material. |
+| 1 | A benchmark field, submission or set of IDs changed | Inspect the difference privately. Reconcile changed outcomes. Regenerate stale material only if signing has never begun for this edition. |
 | 2 | Invalid arguments, unreadable files or incompatible structure | Stop and obtain two comparable listings. Treat any unexpected failure as unresolved. |
 
-The comparison matches rows by full ID. It ignores object key order and the order of the submission list. It checks all fields, even display metadata, and preserves number spellings. It counts added, removed and modified IDs separately and prints no row values. An edited note or a formatting change can therefore require inspection. Two equally incomplete listings can agree. The check cannot establish source authenticity, completeness, elapsed time, permission to publish or the meaning of a change.
+The comparison matches rows by full ID. It ignores object key order and the order of the submission list. It checks all fields, even display metadata, and preserves number spellings. It prints both row counts, a benchmark change flag and separate counts for added, removed and modified IDs. It prints no row values. An edited note or a formatting change can therefore require inspection. Two copies of the same file, two empty arrays or two equally incomplete listings can agree. Verify the independent capture times and expected counts. The check cannot establish source authenticity, completeness, elapsed time, permission to publish or the meaning of a change.
+
+To investigate a difference privately, join the two listings on the full submission ID. Inspect added and removed IDs first. Compare the fields for each shared ID and compare the benchmark objects separately. Retain a minimal conclusion and a pointer to the original evidence in the private handoff. Never paste the listings or an unfiltered diff into a review request.
+
+#### Try a rejected tie with synthetic data
+
+Save this JSON as the first file.
+
+```json
+{"benchmark":{"id":"t","name":"example/race/full","status":"open","currentBestScore":42},"submissions":[{"id":"a","benchmarkId":"t","status":"accepted","officialScore":42,"promotionStatus":"promoted"}]}
+```
+
+The second file adds one rejected result with the same official score.
+
+```json
+{"benchmark":{"id":"t","name":"example/race/full","status":"open","currentBestScore":42},"submissions":[{"id":"a","benchmarkId":"t","status":"accepted","officialScore":42,"promotionStatus":"promoted"},{"id":"b","benchmarkId":"t","status":"rejected","officialScore":42}]}
+```
+
+The command above returns 1. The [regression test](../tests/test_compare_captures.py) reads these two examples and checks the result.
+
+```json
+{"added": 1, "after_count": 2, "before_count": 1, "benchmark_changed": false, "changed": 0, "removed": 0}
+```
+
+#### Check the other evidence
 
 - A new submission can **tie the best** and be rejected. Match ID, status, score and promotion separately. Do not infer the promoted source from the score. A validator can also finish while the total number of rows stays fixed. Refresh the exact score strings, source revision, timestamps, denominator and linked pages together.
-- Refresh the track catalog, weekly period, close times, exclusions, missing logs, attribution pages and discussions separately. Recompute time-dependent counts and rankings. A new row entering a rolling window can coincide with another leaving it. For a family, check the set of tracks as well as each listing. For an index, distinguish selected, sampled, paused and omitted entries.
+- Refresh the track catalog, weekly period, close times, exclusions, missing logs, attribution pages and discussions separately. Recompute time-dependent counts and rankings. A new row entering a rolling window can coincide with another leaving it. For a family, compare the track sets and obtain one complete listing per track. For a different export shape, compare the full metadata and rows by ID in its native format. Never drop an unknown field or pagination marker just to pass this tool. For an index, distinguish selected, sampled, paused and omitted entries.
 - Verify numerical claims across the data, prose, graph, store README and any separate reader. After publication, follow one correction from a fresh public entry point to the approved bytes and back to the original evidence. A working link alone cannot establish what a reader learned.
 
 ## From a report to an edition

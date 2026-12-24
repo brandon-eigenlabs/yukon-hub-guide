@@ -1,11 +1,14 @@
 """A stale snapshot can have the same leader, row count and submission IDs."""
 import copy
 import json
+import re
+import runpy
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "compare_captures.py"
 
@@ -35,7 +38,7 @@ class CaptureComparison(unittest.TestCase):
             path = self.b
         original = self.a.read_bytes()
         result = subprocess.run(
-            [sys.executable, str(SCRIPT), str(self.a), str(path)],
+            [sys.executable, str(SCRIPT), "--", str(self.a), str(path)],
             cwd=self.root, capture_output=True, text=True, timeout=15,
         )
         self.assertEqual(self.a.read_bytes(), original)
@@ -53,23 +56,23 @@ class CaptureComparison(unittest.TestCase):
         new = copy.deepcopy(self.data)
         new["submissions"].reverse()
         self.assertEqual(self.check(new, 0), {
-            "benchmark_changed": False, "added": 0, "removed": 0, "changed": 0,
+            "before_count": 2, "after_count": 2, "benchmark_changed": False, "added": 0, "removed": 0, "changed": 0,
         })
         new["submissions"] = []
         self.assertEqual(self.check(new, 1)["removed"], 2)
         self.a.write_text(json.dumps(new), encoding="utf-8")
-        self.check(new, 0)
+        self.assertEqual(self.check(new, 0)["after_count"], 0)
 
     def test_equal_best_and_equal_count(self):
         row = self.data["submissions"][1]
         row.update(status="rejected", officialScore=42)
         delta = self.check(self.data, 1)
         self.assertEqual(delta, {
-            "benchmark_changed": False, "added": 0, "removed": 0, "changed": 1,
+            "before_count": 2, "after_count": 2, "benchmark_changed": False, "added": 0, "removed": 0, "changed": 1,
         })
         row["id"] = "c"
         self.assertEqual(self.check(self.data, 1), {
-            "benchmark_changed": False, "added": 1, "removed": 1, "changed": 0,
+            "before_count": 2, "after_count": 2, "benchmark_changed": False, "added": 1, "removed": 1, "changed": 0,
         })
 
     def test_benchmark_and_row_changes_are_separate(self):
@@ -108,3 +111,68 @@ class CaptureComparison(unittest.TestCase):
         self.check(None, 2, path=self.root / "missing")
         self.b.write_bytes(b"\xff")
         self.check(None, 2, path=self.b)
+
+
+    def test_worked_example_in_the_guide(self):
+        guide = (SCRIPT.parents[1] / "docs" / "maintainer-feedback.md").read_text(encoding="utf-8")
+        section = guide.split("#### Try a rejected tie with synthetic data", 1)[1].split("\n#### ", 1)[0]
+        before, after, expected = re.findall(r"```json\n(.*?)\n```", section, re.S)
+        self.a.write_text(before, encoding="utf-8")
+        self.assertEqual(self.check(after, 1), json.loads(expected))
+
+    def test_nested_order_and_bad_first_input(self):
+        metrics = self.data["submissions"][0]["metrics"] = {"samples": [1, 2]}
+        self.a.write_text(json.dumps(self.data), encoding="utf-8")
+        metrics["samples"].reverse()
+        self.assertEqual(self.check(self.data, 1)["changed"], 1)
+        self.a.write_text("{}", encoding="utf-8")
+        self.check(self.data, 2)
+
+    def test_private_arguments_are_never_echoed(self):
+        private = "PRIVATE_SENTINEL"
+        for args in ([], ["-h"], ["--h"], ["--help"], ["--", "-h", private],
+                     [str(self.a), private], ["--", str(self.a)],
+                     ["--", str(self.a), str(self.b), private]):
+            result = subprocess.run(
+                [sys.executable, str(SCRIPT), *args],
+                cwd=self.root, capture_output=True, text=True, timeout=15,
+            )
+            self.assertEqual(result.returncode, 2)
+            self.assertFalse(result.stdout)
+            self.assertIn("Cannot compare", result.stderr)
+            self.assertNotIn(str(self.root), result.stderr)
+            self.assertNotIn(private, result.stderr)
+        self.b = self.root / "- private listing"
+        self.check(self.data, 0)
+        self.b.unlink()
+        self.b.hardlink_to(self.a)
+        self.check(None, 2, path=self.b)
+        self.b.unlink()
+        self.b.symlink_to(self.a)
+        self.check(None, 2, path=self.b)
+
+    def test_bad_fields_containers_and_depth(self):
+        for field in ("id", "status", "name"):
+            for value in (None, " name ", []):
+                new = copy.deepcopy(self.data)
+                new["benchmark"][field] = value
+                self.check(new, 2)
+        for patch_data in ({"benchmark": []}, {"submissions": {}},
+                           {"submissions": [None]}, {"submissions": [{"id": "a"}]}):
+            self.check(dict(self.data, **patch_data), 2)
+        self.check("[" * 10000 + "]" * 10000, 2)
+
+    def test_read_and_write_errors(self):
+        main = runpy.run_path(str(SCRIPT))["main"]
+        args = ["--", str(self.a), str(self.b)]
+        self.b.write_bytes(self.a.read_bytes())
+        for error in (OSError, RecursionError, MemoryError, OverflowError):
+            with patch.object(Path, "read_text", side_effect=error("PRIVATE_SENTINEL")), \
+                    patch("os.write") as write:
+                self.assertEqual(main(args), 2)
+                self.assertEqual(write.call_args.args[0], 2)
+                self.assertNotIn(b"PRIVATE_SENTINEL", write.call_args.args[1])
+        with patch("os.write", side_effect=BrokenPipeError):
+            self.assertEqual(main(args), 2)
+        with patch("os.write", return_value=0):
+            self.assertEqual(main(args), 2)

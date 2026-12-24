@@ -5,7 +5,7 @@ Require the benchmark/submissions envelope. Match rows by ID, ignoring object
 key order and outer row order only. Print aggregate counts, never input text.
 This is a change detector, not a completeness, authorization or schema check.
 """
-import argparse
+import os
 import json
 import sys
 from pathlib import Path
@@ -74,6 +74,8 @@ def compare(before, after):
     if old["id"] != new["id"]:
         raise ValueError("different tracks")
     return {
+        "before_count": len(left),
+        "after_count": len(right),
         "benchmark_changed": old != new,
         "added": len(right.keys() - left.keys()),
         "removed": len(left.keys() - right.keys()),
@@ -82,17 +84,29 @@ def compare(before, after):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("before", type=Path)
-    parser.add_argument("after", type=Path)
-    args = parser.parse_args(argv)
+    # No option parser. Even help and stray arguments must never signal a match
+    # or echo a private path. Only a complete result can return zero or one.
     try:
-        result = compare(args.before, args.after)
-    except (OSError, ValueError, RecursionError, OverflowError):
-        print("Cannot compare. Check distinct readable files, JSON, track and IDs.", file=sys.stderr)
+        args = sys.argv[1:] if argv is None else argv
+        if len(args) != 3 or args[0] != "--":
+            raise ValueError("invalid arguments")
+        before, after = map(Path, args[1:])
+        if not before.is_absolute() or not after.is_absolute():
+            raise ValueError("use absolute paths")
+        result = compare(before, after)
+        changed = any(result[k] for k in ("benchmark_changed", "added", "removed", "changed"))
+        line = (json.dumps(result, sort_keys=True) + "\n").encode("ascii")
+        if os.write(1, line) != len(line):
+            raise OSError("incomplete output")
+        return int(changed)
+    except Exception:
+        # One privacy boundary for argument, decoding, file and output errors.
+        # A traceback or exception message can contain a private file name.
+        try:
+            os.write(2, b"Cannot compare. Use -- and two distinct absolute listing paths. Check inputs and output.\n")
+        except OSError:
+            pass
         return 2
-    print(json.dumps(result, sort_keys=True))
-    return int(any(result.values()))
 
 
 if __name__ == "__main__":
