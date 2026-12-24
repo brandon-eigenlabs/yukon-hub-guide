@@ -152,6 +152,10 @@ class YukonValueTests(unittest.TestCase):
                 N.populate_negatives_staging(root)
                 p = root / hn.UNACCEPTED_PATH
                 p.write_text(re.sub(r'"status": ?"validating"', f'"status": "{status}"', p.read_text()), encoding="utf-8")
+                listing = N.listing()
+                listing["submissions"][0]["status"] = status
+                credits = N.sc.project(json.loads(p.read_bytes()), [listing])
+                (root / hn.CREDITS_PATH).write_text(N.sc.render(credits), encoding="utf-8")
                 err = io.StringIO()
                 with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
                     rc = hn.main(["--staging-dir", str(root)])
@@ -337,7 +341,8 @@ class SchemaReaderTests(unittest.TestCase):
 
     def test_every_node_uses_only_what_the_reader_reads(self) -> None:
         names = sorted({name for versions in (*hd.SCHEMAS.values(), *hn.SCHEMAS.values()) for name in versions.values()})
-        self.assertEqual(len(names), 7, names)
+        self.assertEqual(len(names), 8, names)
+        self.assertIn("submission-credits.schema.json", names)
         for name in names:
             nodes = dict(schema_nodes(json.loads((hn.SCHEMA_DIR / name).read_text(encoding="utf-8"))))
             for where, node in nodes.items():

@@ -6,7 +6,9 @@ Most contributions need no key: open an issue (§0). Signed data pull requests (
 
 ## 0. Issues (No Key Needed)
 
-Open an issue on this repository and choose **Report a finding**. Use it for a dead end you measured, a lead you tested (whichever way it went), why a run failed, or a correction. Give:
+Open an issue on this repository and choose **Report a finding**. Use it for a dead end you measured, a lead you tested (whichever way it went), why a run failed, or a correction unrelated to credit. If a page exposes a credential or other sensitive material, report only the page or row and field. Never repeat the value. For a non-credit exposure, choose **Sensitive material** and give the location in the issue. Enter `N/A` for the command and any other required field that does not apply.
+
+For research findings, include the following.
 
 1. the hub tag you read (`wiki-NNN`) and the page it concerns, or a proposed new path such as `negatives/<slug>.md`;
 2. the Yukon challenge and track, full submission UUIDs, the evaluated commit, and any paper DOI or arXiv/ePrint ID;
@@ -14,7 +16,13 @@ Open an issue on this repository and choose **Report a finding**. Use it for a d
 4. how to credit you if an edition uses it: your GitHub handle, another name, or none;
 5. the licence you grant for your text. The form fills in `CC-BY-4.0` for prose and `CC0-1.0` for data; change it if you want other terms. Without a grant, the curator may state the facts in the hub's words and link your issue, but copies none of your prose.
 
-Never paste tokens, credentials, private paths, private logs or third-party full text. If a hub page copied something it should not have, such as a credential, say which page or row and which field, without repeating what it holds.
+Never paste tokens, credentials, private paths, private logs or third-party full text.
+
+### Credit changes
+
+To correct or remove a credit, open a pull request against the affected Hub’s store branch. Add a short note under **Contribute back** in the store README. Give the edition, full submission ID, field and requested change. Use public evidence only. Approved changes appear in a later edition. Signed history stays intact. Keep personal details and logs out of the PR.
+
+This README-only proposal needs no signing key. Follow §3 and leave signed data and generated files alone. The curator verifies the request against the public record, checks open and decided PRs at capture and before signing, and records the decision. An approved request changes the next unsigned edition. The curator can close the request without merging the note. Check the edition linked from the PR.
 
 ## 1. Data Surface vs. Control Plane (H-31 / H-32 / H-33)
 
@@ -55,5 +63,5 @@ Open an issue first (§0): it tells you whether a page would be taken before you
 
 1. The curator replies within the time that `README.md` gives. Each issue and pull request ends one of three ways: taken into an edition, linked as a reported result, or not taken, with the reason.
 2. Merging a data pull request adds your signed blobs and statements to the store, where any reader can inspect them. It does not change an edition or the `wiki` branch. Only a later edition can use them: as they are, under your signature alone, or in a page in the hub's words. The hub never signs its own `authored` statement for your bytes.
-3. An edition that uses your contribution names you where it uses it, as you asked, and links your issue or pull request. Its `COMMONS.md` lists it under **Contribute back**, with your signer ID if you signed it: your signed statement is the credit that stays with your bytes. A cause you report for a failed run is credited by the link alone, and rows of `data/unaccepted.json` name nobody.
+3. An edition that uses your contribution names you where it uses it, as you asked, and links your issue or pull request. Its `COMMONS.md` lists it under **Contribute back**, with your signer ID if you signed it: your signed statement is the credit that stays with your bytes. We credit a diagnosis you report as requested, separately from the public submitter and coauthors of the run.
 4. A merged statement cannot be removed from the store, and a signed edition cannot be edited. To correct your own contribution, sign a superseding `authored` statement or a `retracts` statement, and open a new pull request.

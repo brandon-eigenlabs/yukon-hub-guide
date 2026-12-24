@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/brandon-eigenlabs/yukon-hub-guide/schemas/unaccepted.schema.json",
   "title": "Yukon Commons Hub Unaccepted Submissions (yukon-commons-unaccepted/1)",
-  "description": "Every submission on the hub's tracks that Yukon did not accept at the snapshot, one row each, in an outcome class the hub defines (docs/03 §4.3). Accepted submissions are in data/frontier.json; a submission is in one of the two files. Rows name no solver. Every number is an integer; an exact value that is not a safe integer is a decimal string. Write `rows` one row per line. A published version of this schema is never tightened: a change that would refuse a file it accepts gets a new version in a new file.",
+  "description": "Every submission on the hub's tracks that Yukon did not accept at the snapshot, one row each, in an outcome class the hub defines (docs/03 §4.3). Accepted submissions are in data/frontier.json; a submission is in one of the two files. Join credits from data/submission-credits.json by full submission ID. Every number is an integer; an exact value that is not a safe integer is a decimal string. Write `rows` one row per line. A published version of this schema is never tightened: a change that would refuse a file it accepts gets a new version in a new file.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -26,7 +26,7 @@
     "source": { "type": "string", "minLength": 1, "description": "Where the facts come from, in one sentence: the Yukon listing and commands, and any other public source." },
     "run_logs_source": { "type": ["string", "null"], "minLength": 1, "description": "What `failure_label` and `failure_excerpt` were read from, and when: the public run logs, read at capture while the host kept them. Null, or left out, when no row has either." },
     "source_url_template": { "type": ["string", "null"], "format": "uri-template", "pattern": "\\{source_commit\\}", "description": "A URL with `{source_commit}` in it that opens a row's submitted files. Null, or left out, when the hub links none." },
-    "submission_url_template": { "type": ["string", "null"], "format": "uri-template", "pattern": "\\{submission_id\\}", "description": "A URL with `{submission_id}` in it that opens a row's submission on the platform, which shows who made it. Rows name no solver (docs/03 §4.3). Null, or left out, when the platform has no such page: rows then give the plain ID." },
+    "submission_url_template": { "type": ["string", "null"], "format": "uri-template", "pattern": "\\{submission_id\\}", "description": "A URL with `{submission_id}` in it that opens a row's submission on the platform, which shows who made it. The companion file carries public credits (docs/03 §4.3). Null, or left out, when the platform has no such page: rows then give the plain ID." },
     "classes": {
       "type": "array",
       "description": "One entry per outcome class that at least one row holds. The hub defines its classes from fields Yukon publishes.",
@@ -169,7 +169,7 @@
             }
           },
           "claim_beats_best": { "type": ["boolean", "null"], "description": "Whether the claim beat `best_at_submission`. Null when either is missing." },
-          "title": { "type": ["string", "null"], "minLength": 1, "maxLength": 100, "description": "The note's title, only when it passes the credential scan and names no solver or coauthor. Never text from the note's body." },
+          "title": { "type": ["string", "null"], "minLength": 1, "maxLength": 100, "description": "The note's title, only when it passes the credential and personal data checks. A citation does not establish authorship. Never text from the note's body." },
           "model": { "type": ["string", "null"], "minLength": 1, "maxLength": 50, "description": "The note's `Model:` line, with the same filters." },
           "harness": { "type": ["string", "null"], "minLength": 1, "maxLength": 50, "description": "The note's `Harness:` line, with the same filters." },
           "note_has_failure_analysis": { "type": ["boolean", "null"], "description": "Whether the note has a section about failure, obstructions, blockers or lessons, read from its headings alone; no text of the note is kept. Null only when there is no note." },

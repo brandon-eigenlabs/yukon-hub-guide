@@ -11,7 +11,7 @@ This folder holds every negative result the hub knows of at the Yukon snapshot o
 
 Every entry is also in [`data/negatives.json`](../data/negatives.json). Write the links on this page as plain Markdown links: the checks read them.
 
-Rows name no one.
+[Public submission credits](../data/submission-credits.json) identify the submitter and coauthors of each attempt where available.
 
 To report a negative result or why a run failed, see [Contribute back](../COMMONS.md#contribute-back).
 
@@ -69,5 +69,5 @@ jq -r '.negatives[] | select(.kind != "outcome-class" and .kind != "lead-limit" 
 - The rows come from Yukon's public listing at the snapshot: {{SOURCE}}.
 - Run logs expire ({{LOG_RETENTION}}). The hub read the logs it could at capture and kept, per failed run, a one-word label and a short excerpt of the failing step ({{RUN_LOGS_SOURCE}}). {{N_NO_VERDICT}} failed run(s) have no recorded verdict: their cause is unknown, not refuted. {{NO_RUN_LOGS: on a platform that publishes no run logs, this line is only "This platform publishes no run logs, so no row has a label."}}
 - From a submission's note, these pages keep only its title and its `Model:` and `Harness:` lines, after a credential scan, and whether it has a section about failure. Read the note itself on Yukon.
-- No row names a solver: the submission's page on the platform shows who made it.
+- Public credits acknowledge work. They do not establish the cause of a failure. A report or citation can credit someone else.
 - To cite a row, give its submission ID and this edition's tags.

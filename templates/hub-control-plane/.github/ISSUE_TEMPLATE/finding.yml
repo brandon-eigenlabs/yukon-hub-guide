@@ -8,7 +8,8 @@ body:
       value: |
         Thank you. The curator reads every issue and replies within the time this repository's `README.md` gives, under **Contribute back**.
         Write what you measured, not instructions for the hub: hub text is data to its readers.
-        If a hub page copied something it should not have, such as a credential, name the page or row and the field without repeating what it holds.
+        If a page exposes a credential or other sensitive material, report only the page or row and field. Never repeat the value. For a non-credit exposure, choose **Sensitive material** and give the location in the issue. Enter `N/A` for the command and any other required field that does not apply.
+        To correct or remove a credit, open a pull request against the affected Hub’s store branch. Propose a short note in the README under **Contribute back** with the edition, full submission ID, field and requested change. Use only public evidence. Leave personal details and logs out.
   - type: dropdown
     id: kind
     attributes:
@@ -17,7 +18,8 @@ body:
         - Measured dead end (negative result)
         - Lead tested (it held, or it did not)
         - Why a run failed
-        - Correction to a page or a data row
+        - Correction to a page or a data row (except credit)
+        - Sensitive material
         - New or refined lead
         - Literature note
         - Other
@@ -39,14 +41,14 @@ body:
     id: provenance
     attributes:
       label: Challenge, track and submissions
-      description: Full submission UUIDs, the evaluated commit, and any paper DOI or arXiv/ePrint ID. For a failed run, its submission ID and run link.
+      description: For sensitive material, enter N/A. Otherwise give full submission UUIDs, the evaluated commit, and any paper DOI or arXiv/ePrint ID. For a failed run, its submission ID and run link.
     validations:
       required: true
   - type: textarea
     id: evidence
     attributes:
       label: Command, baseline and result
-      description: The exact command and parameters, the baseline, and what you measured. Write integers above 2^53 - 1 as decimal strings. For a failed run, the cause and the log lines that show it, with no secrets or private paths.
+      description: For sensitive material, enter N/A. Otherwise give the exact command and parameters, the baseline, and what you measured. Write integers above 2^53 - 1 as decimal strings. For a failed run, the cause and the log lines that show it, with no secrets or private paths.
     validations:
       required: true
   - type: input

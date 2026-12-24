@@ -1872,7 +1872,7 @@ def classify_path(rel_path: str, meta: dict[str, Any]) -> tuple[str, str, str, s
         role, atype, mtype, lic = "lineage-data", "dataset", "application/json", "CC0-1.0"
     elif p == "data/leads.json":
         role, atype, mtype, lic = "leads-data", "dataset", "application/json", "CC0-1.0"
-    elif p == hub_negatives.UNACCEPTED_PATH:
+    elif p in (hub_negatives.UNACCEPTED_PATH, hub_negatives.CREDITS_PATH):
         # Per-submission rows captured from Yukon, like data/submissions.json (docs/03 §4.3).
         role, atype, mtype, lic = "lineage-data", "dataset", "application/json", "CC0-1.0"
     elif p == hub_negatives.REGISTER_PATH:
@@ -4192,6 +4192,8 @@ def main(argv: list[str] | None = None) -> int:
     if not rel_paths:
         print(f"error: no files found in staging directory {staging_dir}", file=sys.stderr)
         return stopped(args.out_drafts)
+
+    hub_negatives.warn_missing_credits(rel_paths, hub_negatives.CREDITS_PATH in prev_map)
 
     if any(p in prev_map for p in hub_negatives.DATA_PATHS) and not any(p in rel_paths for p in hub_negatives.DATA_PATHS):
         print(
