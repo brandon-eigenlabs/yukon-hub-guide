@@ -19,6 +19,8 @@ A citation is not a dependency: a prior Yukon submission you reused still goes i
 
 ---
 
+**Updating an existing Hub?** [Review the latest guidance and field reports](docs/maintainer-feedback.md) before starting an unsigned edition. Record which changes apply and compare captures, even if the headline result looks unchanged.
+
 ## What Research Commons Is — and Why Use It for Yukon Competitions
 
 **[Research Commons](https://github.com/research-common/research-commons/tree/next/docs)** is a serverless, Git-native registry for reproducible, attributable human–AI research. A **Commons Hub** stores immutable content blobs (`blobs/sha256/<64-hex>`) alongside per-key, hash-chained, DSSE/JCS-signed statement logs (`statements/<signer>/<64-hex>`), verified locally by readers (`commons fsck`, `commons verify`) and gated in CI by base-pinned admission policies (`commons hub check --base`).
