@@ -6,7 +6,9 @@ Most contributions need no key: open an issue (§0). Signed data pull requests (
 
 ## 0. Issues (No Key Needed)
 
-Open an issue on this repository and choose **Report a finding**. Use it for a dead end you measured, a lead you tested (whichever way it went), why a run failed, or a correction. Give:
+Open an issue on this repository and choose **Report a finding**. Use it for a dead end you measured, a lead you tested (whichever way it went), why a run failed, or a correction unrelated to credit. If a page exposes a credential or other sensitive material, report only the page or row and field. Never repeat the value. For a non-credit exposure, choose **Sensitive material** and give the location in the issue. Enter `N/A` for the command and any other required field that does not apply.
+
+For research findings, include the following.
 
 1. the hub tag you read (`wiki-NNN`) and the page it concerns, or a proposed new path such as `negatives/<slug>.md`;
 2. the Yukon challenge and track, full submission UUIDs, the evaluated commit, and any paper DOI or arXiv/ePrint ID;
@@ -18,7 +20,7 @@ Never paste tokens, credentials, private paths, private logs or third-party full
 
 ### Credit changes
 
-To correct or remove a credit, open a pull request against the affected Hub’s store branch. Add a short note under **Contribute back** in the store README. Give the edition, full submission ID, field and requested change. Use public evidence only. Approved changes appear in a later edition. Signed history stays intact. Keep personal details and logs out of the PR. If a page exposes sensitive material, give only the location and field. Never repeat the value.
+To correct or remove a credit, open a pull request against the affected Hub’s store branch. Add a short note under **Contribute back** in the store README. Give the edition, full submission ID, field and requested change. Use public evidence only. Approved changes appear in a later edition. Signed history stays intact. Keep personal details and logs out of the PR.
 
 This README-only proposal needs no signing key. Follow §3 and leave signed data and generated files alone. The curator verifies the request against the public record, checks open and decided PRs at capture and before signing, and records the decision. An approved request changes the next unsigned edition. The curator can close the request without merging the note. Check the edition linked from the PR.
 

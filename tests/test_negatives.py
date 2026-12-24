@@ -1233,6 +1233,22 @@ class CreditWorkflowTests(unittest.TestCase):
                 self.assertNotIn("CURATOR_" + "PRIVATE_CONTACT", text)
                 self.assertNotRegex(text, r"private (?:channel|route)")
 
+    def test_issue_routes_report_exposures_by_location_only(self) -> None:
+        form = "templates/hub-control-plane/.github/ISSUE_TEMPLATE/finding.yml"
+        for name in (
+            form, "templates/hub-control-plane/README.md.tmpl",
+            "templates/hub-control-plane/docs/ISSUE-AND-PR-PROCESS.md",
+            "templates/wiki-starter/README.md.tmpl", "templates/wiki-starter/COMMONS.md.tmpl",
+            "docs/06-collaborator-workflow.md", "docs/03-hub-standard.md",
+        ):
+            with self.subTest(name=name):
+                text = (T.ROOT / name).read_text(encoding="utf-8")
+                self.assertIn("report only the page or row and field. Never repeat the value.", text)
+                self.assertNotIn("unrelated to personal details or credit", text)
+        text = (T.ROOT / form).read_text(encoding="utf-8")
+        self.assertIn("        - Sensitive material", text)
+        self.assertEqual(text.count("For sensitive material, enter N/A."), 2)
+
     def test_credit_request_leaves_the_outcome_and_history_intact(self) -> None:
         text = (T.ROOT / "docs/03-hub-standard.md").read_text(encoding="utf-8")
         self.assertIn("Keep the outcome in scope when only the credit changes.", text)
