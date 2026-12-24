@@ -102,6 +102,23 @@ jq -r '.rows | group_by(.outcome_class)[] | "\(.[0].outcome_class)\t\(length)"' 
 jq -c '.rows[] | select(.outcome_class == "<class>") | {submission_id, status, reason, run_url, failure_label, failure_excerpt}' data/unaccepted.json
 ```
 
+When the edition includes the public credit file, join it to outcomes by full ID. Use both files from the same pinned wiki tag.
+
+```bash
+jq -r --slurpfile credits data/submission-credits.json '
+  INDEX($credits[0].rows[]; .submission_id | ascii_downcase) as $by_id
+  | .rows[] as $row
+  | ($by_id[($row.submission_id | ascii_downcase)] // error("missing credit")) as $credit
+  | if $credit.status != $row.status then error("status mismatch") else
+      [$row.submission_id, $row.status, ($credit.submitted_by // "-"),
+       ($credit.coauthors | join(", ") | if . == "" then "-" else . end)]
+      | @tsv
+    end
+' data/unaccepted.json
+```
+
+For example, suppose the `wiki-012` paired with `edition-012` records a failed run `aaaaaaaa-0000-4000-8000-000000000001`. If the credit file lists `Solver-One` and coauthors `Two` and `3rd`, the row reads `failed`, `Solver-One`, `Two, 3rd` after the ID. Use that full ID in the outcome file's `submission_url_template` when available. Cite the paired edition and wiki tags and credit any separate diagnosis to its author. This example is fictional.
+
 ### 2.3 Prioritization Rubric for Optimization Work
 
 Each entry in `data/leads.json` (`yukon-commons-leads/1`) carries a controlled `state`, a `test_protocol`, a `proof_or_resource_obligation`, and `stop_criteria`. Use them to allocate your compute budget deliberately:

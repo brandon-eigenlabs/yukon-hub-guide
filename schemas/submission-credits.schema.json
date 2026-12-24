@@ -20,12 +20,12 @@
         "additionalProperties": false,
         "required": ["submission_id", "status", "submitted_by", "coauthors"],
         "properties": {
-          "submission_id": { "type": "string", "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$" },
+          "submission_id": { "type": "string", "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(?![\\s\\S])" },
           "status": { "enum": ["received", "validating", "review", "rejected", "failed", "cancelled"] },
-          "submitted_by": { "type": ["string", "null"], "pattern": "^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}$" },
+          "submitted_by": { "type": ["string", "null"], "pattern": "^(?![0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(?![\\s\\S]))[a-zA-Z0-9][a-zA-Z0-9-]{0,38}(?![\\s\\S])" },
           "coauthors": {
             "type": "array",
-            "items": { "type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}$" }
+            "items": { "type": "string", "pattern": "^(?![0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(?![\\s\\S]))[a-zA-Z0-9][a-zA-Z0-9-]{0,38}(?![\\s\\S])" }
           }
         }
       }

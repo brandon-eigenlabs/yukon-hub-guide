@@ -272,7 +272,7 @@ class CreditTests(unittest.TestCase):
             self.assertEqual(doc["rows"][0]["coauthors"], ["Two", "3rd"])
 
     def test_no_guessing_or_free_text(self) -> None:
-        for value in ["person@example.org", "A B", {"username": "private"}, 5, "", "A"*40, "A\\n", "A|B", None]:
+        for value in ["person@example.org", "A B", {"username": "private"}, 5, "", "A"*40, "A\n", "\nA", "A\r\n", "A\r", "A\\n", "A|B", ROW_A, None]:
             for key in ["solverUsername", "coauthors"]:
                 if value is None and key == "solverUsername":
                     continue
@@ -281,8 +281,52 @@ class CreditTests(unittest.TestCase):
                 with self.subTest(value=value, key=key), self.assertRaises(ValueError):
                     sc.project(unaccepted(), [src])
 
+    def test_empty_or_inconsistent_sources(self) -> None:
+        outcomes = unaccepted()
+        outcomes["rows"] = []
+        outcomes["classes"] = []
+        empty = sc.project(outcomes, [{"submissions": []}])
+        self.assertEqual(json.loads(sc.render(empty))["rows"], [])
+        outcomes = unaccepted()
+        outcomes["rows"][0]["benchmark_id"] = "benchmark-A"
+        source = listing()
+        source["submissions"][1]["benchmarkId"] = "benchmark-B"
+        with self.assertRaisesRegex(ValueError, "benchmark"):
+            sc.project(outcomes, [source])
+        source["submissions"][1]["benchmarkId"] = "benchmark-A"
+        self.assertEqual(len(sc.project(outcomes, [source])["rows"]), 3)
+        outcomes["rows"].append(outcomes["rows"][0])
+        with self.assertRaises(ValueError):
+            sc.project(outcomes, [source])
+
+    def test_credit_schema_rejects_trailing_newlines_in_both_validators(self) -> None:
+        schema = hn.load_schema(hn.CREDITS_PATH)
+        for key, value in (("submission_id", ROW_A + "\n"), ("submitted_by", "A\n"), ("coauthors", ["B\n"])):
+            doc = sc.project(unaccepted(), [listing()])
+            doc["rows"][0][key] = value
+            with self.subTest(field=key):
+                self.assertTrue(hn.schema_problems(schema, doc))
+                self.assertTrue(T.schema_errors(schema, doc))
+
+    def test_orphan_or_unknown_credit_schema(self) -> None:
+        doc = sc.project(unaccepted(), [listing()])
+        files = {hn.CREDITS_PATH: rows_per_line(doc)}
+        for strict in [True, False]:
+            errors, _ = hn.check(files, files.get, strict)
+            self.assertEqual({rule for rule, _, _ in errors}, {"negatives-file-missing"})
+            self.assertEqual({detail["path"] for _, _, detail in errors},
+                             {hn.UNACCEPTED_PATH, hn.REGISTER_PATH, hn.INDEX_PATH})
+        files.update(negatives_files())
+        files[hn.CREDITS_PATH] = rows_per_line(dict(doc, schema="unsupported"))
+        self.assertEqual([rule for rule, _, _ in hn.check(files, files.get, True)[0]], ["negatives-schema-unknown"])
+        errors, summary = hn.check(files, files.get, False)
+        self.assertFalse(errors)
+        self.assertIn("not checked", summary)
+        self.assertIn(hn.CREDITS_PATH, summary)
+
     def test_listing_drift(self) -> None:
         for mutate in [
+            lambda r: r[0].update(coauthors=None), lambda r: r[0].update(coauthors="Two"),
             lambda r: r[0].pop("coauthors"), lambda r: r[1].pop("solverUsername"),
             lambda r: r[0].update(id=ROW_C[:8]), lambda r: r[0].update(status="failed"),
             lambda r: r.append({**r[1], "id": ROW_A.upper()}), lambda r: r.pop(0),
@@ -332,6 +376,25 @@ class CreditTests(unittest.TestCase):
             self.assertEqual(subprocess.run(cmd, capture_output=True).returncode, 0)
             credits.write_bytes(result.stdout.replace(b"Solver-One", b"Solver-Other"))
             self.assertEqual(subprocess.run(cmd, capture_output=True).returncode, 1)
+            split = listing()["submissions"]
+            second = root / "second.json"
+            source.write_bytes(json_of({"submissions": split[:1]}))
+            second.write_bytes(json_of({"submissions": split[1:]}))
+            cmd += ["--listing", str(second)]
+            data = json.loads(result.stdout)
+            data["rows"][0]["submission_id"] = ROW_A.upper()
+            data["rows"].reverse()
+            credits.write_bytes(rows_per_line(data))
+            self.assertEqual(subprocess.run(cmd, capture_output=True).returncode, 0)
+            data["rows"][-1]["coauthors"].reverse()
+            credits.write_bytes(rows_per_line(data))
+            self.assertEqual(subprocess.run(cmd, capture_output=True).returncode, 1)
+            data["rows"].append({**data["rows"][-1], "submission_id": ROW_A})
+            for malformed in (rows_per_line(data), b"{}", b'{"sensitive_example":1,"sensitive_example":2}'):
+                credits.write_bytes(malformed)
+                bad = subprocess.run(cmd, capture_output=True)
+                self.assertEqual(bad.returncode, 2)
+                self.assertNotIn(b"sensitive_example", bad.stdout + bad.stderr)
             source.write_bytes(b'{"private": 1, "private": 2}')
             result = subprocess.run(cmd, capture_output=True)
             self.assertEqual(result.returncode, 2)
@@ -543,7 +606,7 @@ class CheckTests(unittest.TestCase):
         files = {p: raw for p, raw in negatives_files().items() if p not in (hn.UNACCEPTED_PATH, hn.REGISTER_PATH)}
         found, summary = edition(files)
         self.assertEqual(found, [])
-        self.assertTrue(summary.startswith("not checked: the edition has neither data/unaccepted.json nor data/negatives.json"))
+        self.assertTrue(summary.startswith("not checked: the edition has no data/unaccepted.json, data/negatives.json or data/submission-credits.json"))
 
     def test_each_rule(self) -> None:
         def with_unaccepted(change: Callable[[dict[str, Any]], None]) -> Callable[[dict[str, bytes]], None]:
@@ -825,7 +888,8 @@ class CheckTests(unittest.TestCase):
                 return rc, out.getvalue(), err.getvalue()
 
             rc, out, err = run("--staging-dir", str(root))
-            self.assertEqual((rc, err), (0, ""))
+            self.assertEqual(rc, 0)
+            self.assertIn(f"warning: {hn.CREDITS_PATH} is absent", err)
             self.assertEqual(
                 out, "Negative results: data/unaccepted.json (3 rows in 3 classes), data/negatives.json (4 entries), negatives/README.md checked.\n"
             )
@@ -869,6 +933,30 @@ class BuildAndAuditTests(unittest.TestCase):
         self.assertEqual((text_rc, text_err), (rc, err))
         return doc
 
+    def test_migration_and_dropped_credits_warnings(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            staging = root / "staging"
+            populate_negatives_staging(staging)
+            cmd = [sys.executable, str(T.ROOT / "scripts" / "hub_negatives.py"), "--staging-dir", str(staging)]
+            absent = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(absent.returncode, 0, absent.stderr)
+            self.assertIn(f"warning: {hn.CREDITS_PATH} is absent", absent.stderr)
+            credit = staging / hn.CREDITS_PATH
+            credit.write_bytes(rows_per_line(sc.project(unaccepted(), [listing()])))
+            added = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual((added.returncode, added.stderr), (0, ""))
+            rc, _, err = build(staging, root / "drafts-001")
+            self.assertEqual(rc, 0, err)
+            self.assertNotIn(f"warning: {hn.CREDITS_PATH}", err)
+            prev = root / "prev-inventory.json"
+            prev.write_bytes((staging / "inventory.json").read_bytes())
+            credit.unlink()
+            rc, _, err = build(staging, root / "drafts-002", "--prev-edition", "d" * 64,
+                               "--prev-inventory", str(prev), tag="edition-002")
+            self.assertEqual(rc, 0, err)
+            self.assertIn(f"warning: {hn.CREDITS_PATH} was present", err)
+
     def test_roles_and_a_clean_build(self) -> None:
         for rel, role in (
             (hn.UNACCEPTED_PATH, "lineage-data"), (hn.REGISTER_PATH, "leads-data"), (hn.INDEX_PATH, "guide"),
@@ -881,7 +969,9 @@ class BuildAndAuditTests(unittest.TestCase):
             populate_negatives_staging(root / "staging")
             rc, out, err = build(root / "staging", root / "drafts")
             self.assertEqual(rc, 0, err)
-            self.assertEqual([line for line in err.splitlines() if line.startswith(("warning:", "validation error:"))], [])
+            warnings = [line for line in err.splitlines() if line.startswith(("warning:", "validation error:"))]
+            self.assertEqual(len(warnings), 1, err)
+            self.assertIn(f"warning: {hn.CREDITS_PATH} is absent", warnings[0])
             self.assertIn(
                 "Negative results: data/unaccepted.json (3 rows in 3 classes), data/negatives.json (4 entries), "
                 "negatives/README.md checked.",

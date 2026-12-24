@@ -152,6 +152,10 @@ class YukonValueTests(unittest.TestCase):
                 N.populate_negatives_staging(root)
                 p = root / hn.UNACCEPTED_PATH
                 p.write_text(re.sub(r'"status": ?"validating"', f'"status": "{status}"', p.read_text()), encoding="utf-8")
+                listing = N.listing()
+                listing["submissions"][0]["status"] = status
+                credits = N.sc.project(json.loads(p.read_bytes()), [listing])
+                (root / hn.CREDITS_PATH).write_text(N.sc.render(credits), encoding="utf-8")
                 err = io.StringIO()
                 with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
                     rc = hn.main(["--staging-dir", str(root)])

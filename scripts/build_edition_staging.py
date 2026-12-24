@@ -4193,12 +4193,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: no files found in staging directory {staging_dir}", file=sys.stderr)
         return stopped(args.out_drafts)
 
-    if hub_negatives.CREDITS_PATH in prev_map and hub_negatives.CREDITS_PATH not in rel_paths:
-        print(
-            f"warning: {hub_negatives.CREDITS_PATH} is absent. For a new capture, add the public submission "
-            "credits and compare them with the listing (docs/03 §4.3). Older editions can omit this file.",
-            file=sys.stderr,
-        )
+    hub_negatives.warn_missing_credits(rel_paths, hub_negatives.CREDITS_PATH in prev_map)
 
     if any(p in prev_map for p in hub_negatives.DATA_PATHS) and not any(p in rel_paths for p in hub_negatives.DATA_PATHS):
         print(

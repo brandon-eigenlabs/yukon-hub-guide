@@ -13,7 +13,7 @@ An edition carries its negative results in three files that come together: `data
 `negatives/README.md`. New captures pair the outcomes with `data/submission-credits.json`.
 The checks:
 
-  * the two data files and the index are all present;
+  * outcomes, register and index are all present, with public credits checked when supplied;
   * each data file declares a `schema` this guide reads at its path, is valid against that schema
     (formats included), and holds no number that is not an integer; data/unaccepted.json gives
     `run_logs_source` when a row has a failure label or an excerpt;
@@ -33,7 +33,7 @@ The checks:
     state in data/leads.json;
   * the index links every class page.
 
-An edition with neither data file has not adopted them. That fails nothing here: an edition signed
+An edition with none of the three data files has not adopted them. That fails nothing here: an edition signed
 before docs/03 §4.3 cannot change, and the auditor reads those too. For the same reason the auditor
 does not check a data file whose `schema` is not one this guide reads at its path, and says so; the
 builder and the command line refuse it, because the paths are reserved for these formats.
@@ -85,7 +85,7 @@ MIN_ID = 8  # the shortest beginning of a submission ID that a row may give (sch
 MAX_SAFE_INT = 9007199254740991  # 2^53 - 1
 MAX_QUOTED = 5  # problems quoted in one message; the rest are counted
 NOT_ADOPTED = (
-    "the edition has neither data/unaccepted.json nor data/negatives.json. docs/03 §4.3 asks every edition "
+    "the edition has no data/unaccepted.json, data/negatives.json or data/submission-credits.json. docs/03 §4.3 asks every edition "
     "to carry its negative results; an edition without them fails nothing"
 )
 
@@ -401,7 +401,7 @@ def check(paths: Iterable[str], read: Callable[[str], bytes | None], strict: boo
     `paths` are the edition's files: the inventory's paths, or the staged tree's. `read(path)` returns
     a file's bytes, or None when they cannot be had (the auditor reports a file the store does not hold
     on its own). Each finding is (rule, message, detail), where `detail` holds `path`, the file the
-    finding is about, and may hold `count`, `expected` and `actual`. An edition with neither data file
+    finding is about, and may hold `count`, `expected` and `actual`. An edition with none of the three data files
     gets no finding. With `strict` (the builder and the command line), a data file whose `schema` this
     guide does not read at its path is a finding; without it (the auditor), that file is not checked.
     """
@@ -720,6 +720,18 @@ def check(paths: Iterable[str], read: Callable[[str], bytes | None], strict: boo
 # --------------------------------------------------------------------- command line
 
 
+def warn_missing_credits(paths: Iterable[str], previous: bool = False) -> None:
+    """Preserve historical validation while making a new capture's missing credits visible."""
+    paths = set(paths)
+    if CREDITS_PATH not in paths and (previous or UNACCEPTED_PATH in paths):
+        reason = "was present in the previous inventory and is now missing" if previous else "is absent"
+        print(
+            f"warning: {CREDITS_PATH} {reason}. For a new capture, add public submission credits "
+            "and compare them with the listing before signing (docs/03 §4.3).",
+            file=sys.stderr,
+        )
+
+
 def staged_paths(root: Path) -> list[str]:
     """The files of a staged tree, as relative paths, without hidden ones (as the builder reads it)."""
     out: list[str] = []
@@ -744,7 +756,10 @@ def main(argv: list[str] | None = None) -> int:
     if not root.is_dir():
         print(f"error: --staging-dir {root} is not a directory", file=sys.stderr)
         return 2
-    found, said = check(staged_paths(root), lambda rel: (root / rel).read_bytes(), strict=True)
+    paths = staged_paths(root)
+    found, said = check(paths, lambda rel: (root / rel).read_bytes(), strict=True)
+    if not found:
+        warn_missing_credits(paths)
     for rule, message, _detail in found:
         print(f"validation error: {message} [{rule}]", file=sys.stderr)
     print(f"Negative results: {said}." if not found else f"Negative results: {len(found)} problem(s); sign nothing.")

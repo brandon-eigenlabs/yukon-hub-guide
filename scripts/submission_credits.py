@@ -64,6 +64,17 @@ def project(unaccepted: dict, listings: Iterable[dict]) -> dict:
     return doc
 
 
+def _keyed(doc: dict) -> dict:
+    """Keep metadata, spelling and coauthor order. Only row order and UUID case can vary."""
+    by_id = {}
+    for row in doc["rows"]:
+        uid = row["submission_id"].lower()
+        if uid in by_id:
+            raise ValueError("duplicate submission ID in credits")
+        by_id[uid] = {**row, "submission_id": uid}
+    return {**doc, "rows": by_id}
+
+
 def render(doc: dict) -> str:
     metadata = json.dumps({k: v for k, v in doc.items() if k != "rows"}, indent=2)
     rows = ",\n".join("    " + json.dumps(row) for row in doc["rows"])
@@ -81,7 +92,8 @@ def main() -> int:
         doc = project(load_json_unique(args.unaccepted.read_bytes(), "outcomes"), inputs)
         if args.check:
             actual = load_json_unique(args.check.read_bytes(), "credits")
-            if actual != doc:
+            _validate(actual, hn.CREDITS_PATH)
+            if _keyed(actual) != _keyed(doc):
                 print("submission credits differ from the supplied capture", file=sys.stderr)
                 return 1
         else:

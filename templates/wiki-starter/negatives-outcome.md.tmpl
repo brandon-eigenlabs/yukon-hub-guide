@@ -50,7 +50,7 @@ jq -c '.rows[] | select(.outcome_class == "{{CLASS_ID}}")' data/unaccepted.json
 
 ## Every submission in this class
 
-{{ONE_ROW_EACH: the submission is a link through `submission_url_template` when the platform has submission pages, and the plain ID in backticks when it has none. The result columns hold what the track measures: one score, or one column per objective of a Pareto track. The log column holds the row's `failure_label`, or "no verdict recorded"; its excerpt is in the data. On a platform that publishes no run logs, leave the log column out.}}
+{{ONE_ROW_EACH: the submission is a link through `submission_url_template` when the platform has submission pages, and the plain ID in backticks when it has none. The result columns hold what the track measures: one score, or one column per objective of a Pareto track. The log column holds the row's `failure_label`, or "no verdict recorded"; its excerpt is in the data. On a platform that publishes no run logs, leave the log column out. Populate both credit cells from the matching full submission ID in data/submission-credits.json. Preserve handle spelling and coauthor order. Separate coauthors with commas. Show a dash for unavailable values. Verify each rendered credit before signing.}}
 
 | Created | Submission | Submitted by | Coauthors | Claimed | Best then | Outcome detail | Run | Log at capture | Note has a failure section |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
