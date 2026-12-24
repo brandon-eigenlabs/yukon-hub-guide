@@ -12,6 +12,8 @@ import io
 import json
 import re
 import tempfile
+import sys
+import subprocess
 import unittest
 from pathlib import Path
 from typing import Any, Callable
@@ -20,6 +22,7 @@ from unittest import mock
 import test_scripts as T
 
 import hub_negatives as hn  # noqa: E402  (test_scripts put scripts/ on the path)
+import submission_credits as sc  # noqa: E402
 
 bes = T.bes
 
@@ -234,6 +237,106 @@ def build(staging: Path, drafts: Path, *extra: str, tag: str = "edition-001") ->
 
 def json_of(doc: Any) -> bytes:
     return (json.dumps(doc) + "\n").encode("utf-8")
+
+
+
+def listing() -> dict[str, Any]:
+    return {"submissions": [
+        {"id": ROW_C, "status": "validating", "solverUsername": None, "coauthors": []},
+        {"id": ROW_A, "status": "rejected", "solverUsername": "Solver-One", "coauthors": ["Two", "3rd"],
+         "solverAccountId": "private", "note": "private", "solverProfileUrl": "private"},
+        {"id": ROW_B, "status": "rejected", "solverUsername": "Two", "coauthors": []},
+        {"id": "another", "status": "accepted"},
+    ]}
+
+
+class CreditTests(unittest.TestCase):
+    def test_join_and_roles(self) -> None:
+        source = listing()["submissions"]
+        doc = sc.project(unaccepted(), [{"submissions": source[:1]}, {"submissions": source[1:]}])
+        self.assertEqual(doc["rows"][0], {
+            "submission_id": ROW_A, "status": "rejected", "submitted_by": "Solver-One", "coauthors": ["Two", "3rd"],
+        })
+        self.assertIsNone(doc["rows"][2]["submitted_by"])
+        self.assertNotIn("private", sc.render(doc))
+        self.assertEqual(json.loads(sc.render(doc)), doc)
+        self.assertEqual(len([line for line in sc.render(doc).splitlines() if "submission_id" in line]), 3)
+        self.assertEqual(T.schema_errors(hn.load_schema(hn.CREDITS_PATH), doc), [])
+
+    def test_failure_and_cancellation(self) -> None:
+        for status in ("failed", "cancelled"):
+            source, data = listing(), unaccepted()
+            source["submissions"][1]["status"] = data["rows"][0]["status"] = status
+            doc = sc.project(data, [source])
+            self.assertEqual(doc["rows"][0]["submitted_by"], "Solver-One")
+            self.assertEqual(doc["rows"][0]["coauthors"], ["Two", "3rd"])
+
+    def test_no_guessing_or_free_text(self) -> None:
+        for value in ["person@example.org", "A B", {"username": "private"}, 5, "", "A"*40, "A\\n", "A|B", None]:
+            for key in ["solverUsername", "coauthors"]:
+                if value is None and key == "solverUsername":
+                    continue
+                src = listing()
+                src["submissions"][1][key] = [value] if key == "coauthors" else value
+                with self.subTest(value=value, key=key), self.assertRaises(ValueError):
+                    sc.project(unaccepted(), [src])
+
+    def test_listing_drift(self) -> None:
+        for mutate in [
+            lambda r: r[0].pop("coauthors"), lambda r: r[1].pop("solverUsername"),
+            lambda r: r[0].update(id=ROW_C[:8]), lambda r: r[0].update(status="failed"),
+            lambda r: r.append({**r[1], "id": ROW_A.upper()}), lambda r: r.pop(0),
+            lambda r: r.append({**r[0], "id": "unknown"}),
+        ]:
+            data = listing()
+            mutate(data["submissions"])
+            with self.assertRaises(ValueError):
+                sc.project(unaccepted(), [data])
+
+    def test_companion_join_for_builder_and_audit(self) -> None:
+        for strict in [False, True]:
+            files = negatives_files()
+            self.assertFalse(hn.check(files, files.get, strict)[0])
+            for change, rule in [
+                (lambda doc: doc["rows"].pop(), "negatives-register-mismatch"),
+                (lambda doc: doc["rows"][0].update(status="failed"), "negatives-register-mismatch"),
+                (lambda doc: doc["rows"][0].update(submission_id=ROW_A[:8]), "negatives-schema-invalid"),
+                (lambda doc: doc["rows"][0].update(solverAccountId="private"), "negatives-schema-invalid"),
+                (lambda doc: doc["rows"].append(doc["rows"][0]), "negatives-id-duplicate"),
+                (lambda doc: doc.update(challenge="other"), "negatives-register-mismatch"),
+                (lambda doc: doc.update(captured_at="2026-12-17T00:00:00Z"), "negatives-register-mismatch"),
+                (lambda doc: doc.update(licence="NOASSERTION"), "negatives-register-mismatch"),
+                (lambda doc: doc.update(rights_notice="Other rights notice"), "negatives-register-mismatch"),
+                (lambda doc: doc["rows"].reverse(), None),
+            ]:
+                doc = sc.project(unaccepted(), [listing()])
+                change(doc)
+                files[hn.CREDITS_PATH] = rows_per_line(doc)
+                found, summary = hn.check(files, files.get, strict)
+                self.assertEqual([r for r, _, _ in found], [rule] if rule else [])
+                if not rule:
+                    self.assertIn(hn.CREDITS_PATH, summary)
+
+    def test_command_rejects_changed_credit_and_duplicate_keys(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            outcomes, source, credits = (root / k for k in ("unaccepted.json", "listing.json", "credits.json"))
+            outcomes.write_bytes(rows_per_line(unaccepted()))
+            source.write_bytes(json_of(listing()))
+            cmd = [sys.executable, str(T.ROOT / "scripts" / "submission_credits.py"), "--unaccepted", str(outcomes), "--listing", str(source)]
+            result = subprocess.run(cmd, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn(b"private", result.stdout)
+            credits.write_bytes(result.stdout)
+            cmd += ["--check", str(credits)]
+            self.assertEqual(subprocess.run(cmd, capture_output=True).returncode, 0)
+            credits.write_bytes(result.stdout.replace(b"Solver-One", b"Solver-Other"))
+            self.assertEqual(subprocess.run(cmd, capture_output=True).returncode, 1)
+            source.write_bytes(b'{"private": 1, "private": 2}')
+            result = subprocess.run(cmd, capture_output=True)
+            self.assertEqual(result.returncode, 2)
+            self.assertNotIn(b"private", result.stderr)
+            self.assertFalse(result.stdout)
 
 
 class SchemaTests(unittest.TestCase):
@@ -996,7 +1099,7 @@ class TemplateTests(unittest.TestCase):
             "negatives-index.md.tmpl",
             {"CLASS_ID": "packaging", "SLUG": "example-dead-end", "LEAD_ID": "example-lead", "URL": "https://example.org/discussions/1"},
         )
-        self.assertIn("Rows name no one.", index)
+        self.assertIn(hn.CREDITS_PATH, hn.markdown_links(index, hn.INDEX_PATH))
         self.assertIn("negatives/outcome-packaging.md", hn.markdown_links(index, hn.INDEX_PATH))
         # The template has one row of each table; the fixture has a second class with a page.
         index = index.replace("| x | `x` |\n", "| x | `x` |\n| [Verified, and not better than the best](outcome-below-best.md) | 1 | x | `refuted-negative` |\n", 1)
@@ -1004,6 +1107,7 @@ class TemplateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             files = negatives_files()
+            files[hn.CREDITS_PATH] = rows_per_line(sc.project(unaccepted(), [listing()]))
             files[hn.INDEX_PATH] = index.encode("utf-8")
             files["negatives/outcome-packaging.md"] = outcome.encode("utf-8")
             populate_negatives_staging(root / "staging", files)

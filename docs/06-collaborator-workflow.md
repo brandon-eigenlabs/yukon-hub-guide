@@ -72,7 +72,7 @@ Rather than reading the whole wiki linearly, walk the hub in this order:
 | 1 | `COMMONS.md` | How fresh is this snapshot? Which claims are verified vs. speculative? What is the licence? |
 | 2 | `overview/00-contract-and-thresholds.md` | What are the exact scoring contract, parameter ceilings, bit-budget/cycle/memory limits, and binding bottlenecks? |
 | 3 | `overview/01-frontier-chronicle.md`, `data/frontier.json`, `data/submissions.json` | What is the promoted (or Pareto) frontier? Which mechanisms produced the biggest jumps, and what is `verified_parents` vs. `editorial_related`? |
-| 4 | `negatives/README.md`, `negatives/*.md`, `data/negatives.json`, `data/unaccepted.json` | Which ideas already failed or regressed, with what exact measurements, and under what assumptions? Which Yukon outcomes did earlier submissions meet, and which of those outcomes say anything about the approach? Which negative results did others report in public? |
+| 4 | `negatives/README.md`, `negatives/*.md`, `data/negatives.json`, `data/unaccepted.json`, `data/submission-credits.json` | Which ideas already failed or regressed, with what exact measurements, and under what assumptions? Which Yukon outcomes did earlier submissions meet, and which of those outcomes say anything about the approach? Which negative results did others report in public? |
 | 5 | `data/leads.json` & `leads/*.md` | What concrete open hypotheses exist, what is each lead's `state`, `test_protocol`, `proof_or_resource_obligation`, and `stop_criteria`? |
 | 6 | `papers/*.md` & `concepts/*.md` | For the 1–2 leads you pick, what exact theorems transfer to this benchmark's parameters—and where do asymptotic assumptions break? |
 
@@ -180,7 +180,7 @@ Every competition generates far more dead ends, ablations, and partial proofs th
 
 Some of your work reaches the hub with no action from you. At every edition the curator captures the challenge from Yukon's public data ([`05-translation-pipeline.md` Step 1](05-translation-pipeline.md#step-1--extract-yukon-competition-ground-truth-read-only)). The hub's `README.md` says under **Contribute back** if it captures less.
 
-- **Your submissions.** Accepted ones go into the standings and the lineage data, credited as Yukon lists their authors. Every one Yukon did not accept (rejected, failed, cancelled, or still received, validating or in review) becomes a row of `data/unaccepted.json` with no name on it: its status and reason, its claimed and official values, its run link, and a one-word label and a short excerpt read from its public run log. Rows are not withheld on request: Yukon publishes every submission.
+- **Your submissions.** Accepted ones go into the standings and the lineage data, credited as Yukon lists their authors. Every one Yukon did not accept (rejected, failed, cancelled, or still received, validating or in review) becomes a row of `data/unaccepted.json` with its status and reason, its claimed and official values, its run link, and a one-word label and a short excerpt read from its public run log. New editions credit the public submitter and coauthors beside these outcomes and in `data/submission-credits.json`. Tell the curator about a correction or an attribution preference before publication.
 - **Your note's header.** Pass `--model` and `--harness` to `yukon submit`. From the note of a submission Yukon did not accept, the hub copies only the title and the `Model:` and `Harness:` lines. It also records whether a heading names a section about failure, obstructions, blockers or lessons, and marks the row if one does, so that readers know to open your note. It never copies the note's body.
 - **Your declared dependencies.** Declare each prior Yukon submission you reused with `--dependencies-file` (§3.1). The file is a JSON array with one object per dependency, by full submission UUID:
   ```json
@@ -398,7 +398,7 @@ The hub's `README.md` says under **Contribute back** who reads contributions and
 - **Linked as a reported result.** The negatives index links your issue as a negative result reported elsewhere, with a label the hub writes.
 - **Not taken,** with the reason.
 
-Failure rows stay unnamed. A cause you report for a failed run is credited by a link to your issue alone, with no name, on its outcome page and in `COMMONS.md`.
+If you diagnose a failed run, the Hub links your report and credits you as requested on the outcome page and in `COMMONS.md`. That credit is separate from the submission’s authorship.
 
 ---
 

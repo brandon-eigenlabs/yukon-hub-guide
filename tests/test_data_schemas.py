@@ -337,7 +337,8 @@ class SchemaReaderTests(unittest.TestCase):
 
     def test_every_node_uses_only_what_the_reader_reads(self) -> None:
         names = sorted({name for versions in (*hd.SCHEMAS.values(), *hn.SCHEMAS.values()) for name in versions.values()})
-        self.assertEqual(len(names), 7, names)
+        self.assertEqual(len(names), 8, names)
+        self.assertIn("submission-credits.schema.json", names)
         for name in names:
             nodes = dict(schema_nodes(json.loads((hn.SCHEMA_DIR / name).read_text(encoding="utf-8"))))
             for where, node in nodes.items():

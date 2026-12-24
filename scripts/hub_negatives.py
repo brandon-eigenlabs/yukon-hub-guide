@@ -10,7 +10,8 @@ before it signs:
 
 An edition carries its negative results in three files that come together: `data/unaccepted.json`
 (`yukon-commons-unaccepted/1`), `data/negatives.json` (`yukon-commons-negatives/1`) and the index
-`negatives/README.md`. The checks:
+`negatives/README.md`. New captures pair the outcomes with `data/submission-credits.json`.
+The checks:
 
   * the two data files and the index are all present;
   * each data file declares a `schema` this guide reads at its path, is valid against that schema
@@ -35,7 +36,9 @@ An edition carries its negative results in three files that come together: `data
 An edition with neither data file has not adopted them. That fails nothing here: an edition signed
 before docs/03 §4.3 cannot change, and the auditor reads those too. For the same reason the auditor
 does not check a data file whose `schema` is not one this guide reads at its path, and says so; the
-builder and the command line refuse it, because the two paths are reserved for these formats.
+builder and the command line refuse it, because the paths are reserved for these formats.
+When present, data/submission-credits.json must match the outcome IDs, statuses and metadata.
+A listing comparison with submission_credits.py checks the public handles before publication.
 """
 
 from __future__ import annotations
@@ -56,6 +59,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from hub_inventory import InventoryError, load_json_unique  # noqa: E402
 
 UNACCEPTED_PATH = "data/unaccepted.json"
+CREDITS_PATH = "data/submission-credits.json"
+CREDIT_METADATA = ("challenge", "captured_at", "licence", "rights_notice")
 REGISTER_PATH = "data/negatives.json"
 INDEX_PATH = "negatives/README.md"
 LEADS_PATH = "data/leads.json"
@@ -67,10 +72,14 @@ SCHEMA_DIR = Path(__file__).resolve().parent.parent / "schemas"
 # that a signed edition is always read against the version it declares. The same holds for check(): a check
 # added later applies only to files that declare a newer version.
 SCHEMAS = {
+    CREDITS_PATH: {"yukon-commons-submission-credits/1": "submission-credits.schema.json"},
     UNACCEPTED_PATH: {"yukon-commons-unaccepted/1": "unaccepted.schema.json"},
     REGISTER_PATH: {"yukon-commons-negatives/1": "negatives.schema.json"},
 }
-SCHEMA_FILES = {UNACCEPTED_PATH: "unaccepted.schema.json", REGISTER_PATH: "negatives.schema.json"}  # the current version
+SCHEMA_FILES = {
+    UNACCEPTED_PATH: "unaccepted.schema.json", REGISTER_PATH: "negatives.schema.json",
+    CREDITS_PATH: "submission-credits.schema.json",
+}  # the current version
 UNDECIDED = ("received", "validating", "review")  # the statuses Yukon has not decided (schemas/unaccepted.schema.json)
 MIN_ID = 8  # the shortest beginning of a submission ID that a row may give (schemas/unaccepted.schema.json)
 MAX_SAFE_INT = 9007199254740991  # 2^53 - 1
@@ -268,7 +277,7 @@ def not_integers(value: Any, where: str = "$") -> list[str]:
 
 
 def load_schema(path: str, declared: str | None = None) -> dict[str, Any]:
-    """The guide's schema for one of the two data files: the version `declared` names, or the current one."""
+    """The guide's schema for one of the data files: the version `declared` names, or the current one."""
     name = SCHEMAS[path][declared] if declared is not None else SCHEMA_FILES[path]
     return json.loads((SCHEMA_DIR / name).read_text(encoding="utf-8"))
 
@@ -398,7 +407,7 @@ def check(paths: Iterable[str], read: Callable[[str], bytes | None], strict: boo
     """
     paths = set(paths)
     found: list[Finding] = []
-    present = [p for p in (UNACCEPTED_PATH, REGISTER_PATH) if p in paths]
+    present = [p for p in (*DATA_PATHS, CREDITS_PATH) if p in paths]
     if not present:
         return found, f"not checked: {NOT_ADOPTED}"
 
@@ -469,6 +478,23 @@ def check(paths: Iterable[str], read: Callable[[str], bytes | None], strict: boo
 
     said: list[str] = []
     unaccepted, register = docs.get(UNACCEPTED_PATH), docs.get(REGISTER_PATH)
+    credits = docs.get(CREDITS_PATH)
+    if credits is not None:
+        said.append(f"{CREDITS_PATH} ({len(credits['rows'])} rows)")
+        if unaccepted is not None:
+            # Compare whole IDs and statuses, never order or a shared short prefix.
+            def outcomes(doc: dict[str, Any]) -> dict[str, str]:
+                return {row["submission_id"].lower(): row["status"] for row in doc["rows"]}
+
+            credited = outcomes(credits)
+            if len(credited) != len(credits["rows"]):
+                found.append(("negatives-id-duplicate", f"{CREDITS_PATH} repeats a submission ID", {"path": CREDITS_PATH}))
+            if credited != outcomes(unaccepted) or any(credits[k] != unaccepted[k] for k in CREDIT_METADATA):
+                found.append((
+                    "negatives-register-mismatch",
+                    f"{CREDITS_PATH} and {UNACCEPTED_PATH} disagree on submission IDs, statuses or capture metadata",
+                    {"path": CREDITS_PATH},
+                ))
     classes: dict[str, dict[str, Any]] = {}
     statuses: list[tuple[str, str, str]] = []  # (page, the status the data gives it, who gives it)
     if unaccepted is not None:

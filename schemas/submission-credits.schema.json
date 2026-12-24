@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/brandon-eigenlabs/yukon-hub-guide/schemas/submission-credits.schema.json",
+  "title": "Yukon Commons Hub public submission credits",
+  "description": "Companion to data/unaccepted.json. Every outcome has a full public submission ID, the captured status, a public submitter handle where available and the public coauthor handles in listing order. These credit the work and imply no responsibility for an outcome.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "challenge", "captured_at", "licence", "rights_notice", "source", "rows"],
+  "properties": {
+    "schema": { "const": "yukon-commons-submission-credits/1" },
+    "challenge": { "type": "string", "minLength": 1 },
+    "captured_at": { "type": "string", "format": "date-time" },
+    "licence": { "type": "string", "minLength": 2 },
+    "rights_notice": { "type": "string", "minLength": 10 },
+    "source": { "const": "Public Yukon submission listing, solverUsername and coauthors, joined by submission ID" },
+    "rows": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["submission_id", "status", "submitted_by", "coauthors"],
+        "properties": {
+          "submission_id": { "type": "string", "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$" },
+          "status": { "enum": ["received", "validating", "review", "rejected", "failed", "cancelled"] },
+          "submitted_by": { "type": ["string", "null"], "pattern": "^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}$" },
+          "coauthors": {
+            "type": "array",
+            "items": { "type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}$" }
+          }
+        }
+      }
+    }
+  }
+}

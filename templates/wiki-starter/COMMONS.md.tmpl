@@ -24,7 +24,7 @@ A citation is not a Yukon dependency: prior Yukon submissions that a submission 
 
 To report a dead end you measured, a lead you tested, why a run failed, or a correction, [open an issue](https://github.com/{{OWNER}}/{{REPO_NAME}}/issues/new/choose). No key is needed. The [**Contribute back** section of the hub's `README.md`](https://github.com/{{OWNER}}/{{REPO_NAME}}/blob/{{STORE_BRANCH}}/README.md#contribute-back) is kept current. It covers what already reaches the hub at each capture, the licence asked for issue text, signed data pull requests, how soon the curator replies, and how a contribution is credited.
 
-**Taken into this edition:** {{CONTRIBUTIONS_TAKEN: one line each, giving the linked issue or pull request, what this edition took from it, the credit its contributor asked for and, for a signed contribution, the signer ID of its statements, except that a cause of a failed run gets the link alone; or "none"}}
+**Taken into this edition:** {{CONTRIBUTIONS_TAKEN: one line each, giving the linked issue or pull request, what this edition took from it, the credit its contributor asked for and, for a signed contribution, the signer ID of its statements, including requested credit for diagnoses; or "none"}}
 
 ---
 
@@ -36,6 +36,7 @@ To report a dead end you measured, a lead you tested, why a run failed, or a cor
 | `data/frontier.json` | Normalized editorial snapshot via `yukon tracks --json` and `yukon submissions --all --json` at `{{CAPTURED_AT}}` | Not raw HTTP wire captures (`authored/dataset`, not `observed/exact-bytes`); open leaderboard advances after capture |
 | `data/submissions.json` | Provenance DAG combining attribution edges that Yukon accepted (`verified_parents`) with editorial notes (`editorial_related`) | Does not list a dependency that is only declared as a parent; does not replay every submission locally; `status` and `promotion_status` are kept separate |
 | `data/leads.json`, `leads/*.md` | Curated hypotheses, proof obligations, and the limits found inside open leads | Leads are testable proposals, never official scores |
+| `data/submission-credits.json` | Public submitter and coauthor handles for unaccepted outcomes, joined by full submission ID and checked against the same listing |
 | `data/unaccepted.json` | Every submission on the hub's tracks that Yukon did not accept, from `yukon submissions --all --json` at `{{CAPTURED_AT}}` (statuses captured: {{STATUSES_CAPTURED}}), each in one outcome class by its status and the form of its reason | Unaccepted runs carry no official validation; a failed run is no verdict on its approach until its cause is known |
 | `data/negatives.json`, `negatives/README.md`, `negatives/*.md` | The register and pages of every negative result the hub states or links: its own measured dead ends, the limits inside open leads, negative results reported in public (linked with the hub's own labels, not measured), one page per outcome class with a decided row | An outcome page is `refuted-negative` only where every row carries an official value and the platform's outcome settles its claim, and then for that claim only; a cause the platform does not state is marked "probably" |
 | `data/semantic-graph.jsonld`, `concepts/*.md`, `papers/*.md`, `submissions/*.md` | Human/AI-assisted synthesis with portable `urn:rc:sha256:` identifiers | Graph edges express editorial structure, not automated entailment or credit adjudication |
@@ -76,18 +77,18 @@ To report a dead end you measured, a lead you tested, why a run failed, or a cor
 | Known DQ issues / errata | Explicitly distinguishes `status` from `promotion_status` and marks undecided (`received`, `validating`, `review`) and other unaccepted rows separately |
 | Status | ready |
 
-### `negative-results` (`data/unaccepted.json`, `data/negatives.json`)
+### `negative-results` (`data/unaccepted.json`, `data/submission-credits.json`, `data/negatives.json`)
 | Field | Value |
 |---|---|
-| Path(s) · writer | `data/unaccepted.json` (normalized read-only extract at `{{CAPTURED_AT}}`, one row per line), `data/negatives.json` (curated register) |
+| Path(s) · writer | `data/unaccepted.json` (normalized read-only extract at `{{CAPTURED_AT}}`, one row per line), `data/submission-credits.json` (public handles from the same listing), `data/negatives.json` (curated register) |
 | Statement kind | `authored` (`type: "dataset"`) |
 | Provenance (authored) | Extracted via network CLI and curated; no offline rerunnable workflow claim (per R12) |
-| Replication | `protocol` for `data/unaccepted.json` (Yukon decides `received`, `validating` and `review` rows later); not declared for the register, like `data/leads.json` |
-| Sampling | Every unaccepted submission on the hub's tracks visible at `{{CAPTURED_AT}}`, all statuses |
-| Shelf life | `data/unaccepted.json`: `7` days while competition is open (`365` days once closed) |
+| Replication | `protocol` for `data/unaccepted.json` and `data/submission-credits.json` (Yukon decides `received`, `validating` and `review` rows later); not declared for the register, like `data/leads.json` |
+| Sampling | Every in-scope public unaccepted submission on the hub's tracks visible at `{{CAPTURED_AT}}`, all statuses |
+| Shelf life | Outcomes and credits use {{ACTUAL_SHELF_LIFE_DAYS}} days as signed |
 | Licence | `{{LICENCE_DATA}}` (factual outcomes; solver code and notes retain their authors' terms and are linked, not copied) |
 | Availability | `{"redistribution":"{{REDISTRIBUTION}}","obtainable":true}` |
-| Forbidden keys / PII | Only structured fields, a note's title, `Model:` and `Harness:` lines, short and scanned for credentials, and whether its headings name a section about failure; never a note's body or a discussion's text or title; run-log excerpts of the failing step only, scanned for credentials, with paths taken out. No names on these rows: each links to its submission on the platform, which shows who made it, or gives the plain ID |
+| Forbidden keys / PII | Only structured fields, a note's title, `Model:` and `Harness:` lines, short and scanned for credentials, and whether its headings name a section about failure; never a note's body or a discussion's text or title; run-log excerpts of the failing step only, scanned for credentials, with paths taken out. Public submitter and coauthor handles come from the listing, joined by submission ID. No contact details or account IDs |
 | Growth · size | Immutable snapshot per edition linked via `supersedes`; one page per outcome class that holds a decided row, never one per submission |
 | Known DQ issues / errata | Outcome classes come from the form of `rejectionReason`, since Yukon has no structured failure field. Run logs read at capture on {{RUN_LOGS_READ_AT}}, while the host kept them: a failed row carries a one-word `failure_label` and a short, credential-scanned `failure_excerpt` of its failing step, and `run_logs_source` says what was read; {{N_NO_VERDICT}} failed rows whose logs had expired carry no verdict. The full logs are kept privately with the capture copies and are not published {{NO_RUN_LOGS: on a platform that publishes no run logs, write "This platform publishes no run logs, so no row has a label" in place of the two sentences about run logs}} |
 | Status | ready |
@@ -118,7 +119,7 @@ To report a dead end you measured, a lead you tested, why a run failed, or a cor
 
 - Private solver traces, API credentials, unpublished work-in-progress ideas, and private/hidden evaluation workloads are deliberately excluded.
 - Full third-party paper PDFs and solver submission archives are never mirrored here; link to canonical DOIs, commits, and Yukon submission UUIDs instead.
-- Submission notes and discussions are linked, never copied: from a note only its title, `Model:` and `Harness:` lines, short and scanned for credentials on every build, and whether it has a section about failure; a field with a credential hit is left out. A discussion that reports a negative result is linked with a label the hub wrote. Every captured row is listed, whoever made it, and none is withheld on request.
+- Submission notes and discussions are linked, never copied: from a note only its title, `Model:` and `Harness:` lines, short and scanned for credentials on every build, and whether it has a section about failure; a field with a credential hit is left out. A discussion that reports a negative result is linked with a label the hub wrote. Every in-scope public outcome is listed. [Submission credits](data/submission-credits.json) record the available submitter and coauthor handles.
 
 ---
 
@@ -133,10 +134,10 @@ To report a dead end you measured, a lead you tested, why a run failed, or a cor
 | R5 | provenance & grade | ok | No fake executable `provenance` on prose; `commons verify` exits `0`. |
 | R6 | licence | {{ok / open}} | `{{LICENCE_DATA}}` (data) and `{{LICENCE_PROSE}}` (prose) on every `authored` statement this hub signs, as the owner confirmed above; a file taken as its contributor signed it keeps their licence, which its inventory row gives; third-party work never relicensed. `open` while the owner has not confirmed and statements say `NOASSERTION`. |
 | R7 | availability | ok | Explicit `{"obtainable":true,"redistribution":"{{REDISTRIBUTION}}"}` on every blob; all bytes stored in `blobs/sha256/`. |
-| R8 | forbidden keys / PII | ok | Private keys, tokens, local paths, raw traces and full run logs excluded before staging; capture and staged tree scanned for credentials on every build; note bodies never copied; no solver named on a failure row. |
+| R8 | forbidden keys / PII | ok | Private keys, tokens, local paths, raw traces and full run logs excluded before staging; capture and staged tree scanned for credentials on every build; note bodies never copied; public credits checked against the listing. |
 | R9 | growth & size | ok | Atomic 1-file-per-entity layout; all blobs well under `hub-policy.json` 16 MiB cap; edition statement within the 65,536-byte limit (see Collections). |
 | R10 | disclosures | ok | `replication`, `shelf_life_days`, and `attribution` declared beside content. |
-| R11 | DQ disclosure | ok | Official `status` vs. `promotion_status` and unaccepted leads explicitly separated; every unaccepted submission listed in `data/unaccepted.json`, with the statuses captured named above. |
+| R11 | DQ disclosure | ok | Official `status` vs. `promotion_status` and unaccepted leads explicitly separated; every in-scope public unaccepted submission listed in `data/unaccepted.json`, with the statuses captured named above. |
 | R12 | determinism | ok | Network extracts are `authored/dataset`, never claimed as offline T0 workflows. |
 | R13 | signing & control | ok | Dedicated key per hub outside Git, backed up off this machine; one writer per key; recovery policy stated above. |
 | R14 | gaps upstream | ok | Format boundaries documented; never silently worked around. |

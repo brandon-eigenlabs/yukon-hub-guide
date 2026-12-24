@@ -18,7 +18,7 @@ relations:
 
 **Claim ruled out.** {{ONE_SENTENCE: what these rows show did not happen, such as "That these runs finished". For an unaccepted-lead class, say that the approaches themselves were not tested.}}
 
-{{N_ROWS}} submissions, created {{FIRST_DATE}} to {{LAST_DATE}}. Rows name no one. To report why one of these runs failed, see [Contribute back](../COMMONS.md#contribute-back).
+{{N_ROWS}} submissions, created {{FIRST_DATE}} to {{LAST_DATE}}. [Submission credits](../data/submission-credits.json) come from the public listing. The outcome describes the run. To report why one of these runs failed, see [Contribute back](../COMMONS.md#contribute-back).
 
 ## Evidence
 
@@ -52,6 +52,6 @@ jq -c '.rows[] | select(.outcome_class == "{{CLASS_ID}}")' data/unaccepted.json
 
 {{ONE_ROW_EACH: the submission is a link through `submission_url_template` when the platform has submission pages, and the plain ID in backticks when it has none. The result columns hold what the track measures: one score, or one column per objective of a Pareto track. The log column holds the row's `failure_label`, or "no verdict recorded"; its excerpt is in the data. On a platform that publishes no run logs, leave the log column out.}}
 
-| Created | Submission | Claimed | Best then | Outcome detail | Run | Log at capture | Note has a failure section |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| {{CREATED}} | [`{{SUBMISSION_ID}}`]({{SUBMISSION_URL}}) | {{CLAIMED}} | {{BEST_AT_SUBMISSION}} | {{DETAIL}} | {{RUN_LINK}} | {{FAILURE_LABEL_OR_NO_VERDICT_RECORDED}} | {{YES_OR_BLANK}} |
+| Created | Submission | Submitted by | Coauthors | Claimed | Best then | Outcome detail | Run | Log at capture | Note has a failure section |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| {{CREATED}} | [`{{SUBMISSION_ID}}`]({{SUBMISSION_URL}}) | {{PUBLIC_SUBMITTER_OR_DASH}} | {{PUBLIC_COAUTHORS_OR_DASH}} | {{CLAIMED}} | {{BEST_AT_SUBMISSION}} | {{DETAIL}} | {{RUN_LINK}} | {{FAILURE_LABEL_OR_NO_VERDICT_RECORDED}} | {{YES_OR_BLANK}} |
