@@ -288,7 +288,7 @@ class CheckTests(unittest.TestCase):
             [(
                 "data-schema-unknown",
                 'data/frontier.json declares the schema "example-hub-frontier/2"; at this path this guide reads '
-                "yukon-commons-frontier/1 (docs/03 §4), whatever builds the edition",
+                "yukon-commons-frontier/1, yukon-commons-frontier/2 (docs/03 §4), whatever builds the edition",
                 {"path": hd.FRONTIER_PATH},
             )],
         )
@@ -332,6 +332,84 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(self.check({hd.FRONTIER_PATH: doc}, strict=True)[0], [])
 
 
+class PerTrackTests(unittest.TestCase):
+    """Mixed contracts and the public fields a listing can leave blank."""
+
+    def setUp(self) -> None:
+        doc = self.doc = frontier()
+        pin = doc.pop("evaluator_commit")
+        doc.update(schema="yukon-commons-frontier/2", mode="mixed")
+        doc["tracks"][0].update(direction="pareto", source_ref=pin)
+        benchmark = "00000000-0000-0000-0000-000000000003"
+        doc["tracks"].append(dict(name="product", benchmark_id=benchmark, direction="lower", source_ref="a" * 40))
+        vector = doc["accepted_submissions"][0]
+        vector.update(promotion_status="none", submission_commit="c" * 40, evaluation_source_ref=pin, promoted_commit=None)
+        uid = "87654321-0000-0000-0000-000000000000"
+        self.scalar = dict(vector, submission_id=uid, benchmark_id=benchmark, track="product",
+                           promotion_status="promoted", promoted_commit="d" * 40, evaluated_commit=None,
+                           evaluation_source_ref=None, metrics_exact={"product": 222})
+        doc["accepted_submissions"].append(self.scalar)
+        nodes = self.nodes = T.lineage(uid)
+        nodes["schema"] = "yukon-commons-submissions/2"
+        self.node = nodes["nodes"][0]
+        self.node.update({k: v for k, v in self.scalar.items() if k != "submission_id"})
+
+    def assert_problem(self, doc: dict[str, Any], text: str) -> None:
+        path = hd.SUBMISSIONS_PATH if "nodes" in doc else hd.FRONTIER_PATH
+        for strict in (True, False):
+            findings, other = hd.file_findings(path, raw(doc), strict=strict)
+            self.assertIsNone(other)
+            self.assertTrue(any(text in msg for rule, msg, _ in findings if rule == "data-schema-invalid"), findings)
+
+    def test_both_files_build_and_audit_reads_both_versions(self) -> None:
+        docs = {hd.FRONTIER_PATH: self.doc, hd.SUBMISSIONS_PATH: self.nodes}
+        for path, doc in [*docs.items(), *samples().items()]:
+            self.assertEqual(hd.file_findings(path, raw(doc)), ([], None))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rc, _out, err = N.build(staged(root, docs), root / "drafts")
+            self.assertEqual(rc, 0, err)
+
+    def test_old_schemas_still_require_an_evaluated_commit(self) -> None:
+        docs = samples()
+        for path, group in ((hd.FRONTIER_PATH, "accepted_submissions"), (hd.SUBMISSIONS_PATH, "nodes")):
+            docs[path][group][0]["evaluated_commit"] = None
+            self.assert_problem(docs[path], "evaluated_commit")
+
+    def test_source_fields_may_be_null_but_must_be_present_and_valid(self) -> None:
+        for doc, row in ((self.doc, self.scalar), (self.nodes, self.node)):
+            for field in ("submission_commit", "evaluated_commit", "promoted_commit", "evaluation_source_ref"):
+                original = row.pop(field)
+                self.assert_problem(doc, field)
+                row[field] = "a" * 39
+                self.assert_problem(doc, field)
+                row[field] = original
+        self.doc["tracks"][0]["source_ref"] = None
+        self.assert_problem(self.doc, "source_ref")
+
+    def test_direction_and_track_binding(self) -> None:
+        self.doc["mode"] = "pareto"
+        self.assert_problem(self.doc, "$.mode")
+        self.doc["mode"] = "mixed"
+        self.doc["tracks"][0]["direction"] = "higher"
+        self.assert_problem(self.doc, "require 'scalar'")
+        self.doc["mode"] = "scalar"
+        self.assertEqual(hd.file_findings(hd.FRONTIER_PATH, raw(self.doc), strict=True), ([], None))
+        self.scalar["benchmark_id"] = self.doc["tracks"][0]["benchmark_id"]
+        self.assert_problem(self.doc, "unknown track and benchmark pair")
+
+    def test_duplicate_identifiers_and_rejected_rows(self) -> None:
+        self.doc["tracks"].append(self.doc["tracks"][1])
+        self.assert_problem(self.doc, "repeated benchmark")
+        self.assert_problem(self.doc, "repeated track")
+        self.doc["tracks"].pop()
+        self.doc["accepted_submissions"].append(self.scalar)
+        self.assert_problem(self.doc, "repeated submission")
+        self.doc["accepted_submissions"].pop()
+        self.scalar["status"] = "rejected"
+        self.assert_problem(self.doc, ".status")
+
+
 class SchemaReaderTests(unittest.TestCase):
     """The schemas the scripts read use only what hub_negatives.schema_problems reads, at every node.
 
@@ -341,7 +419,7 @@ class SchemaReaderTests(unittest.TestCase):
 
     def test_every_node_uses_only_what_the_reader_reads(self) -> None:
         names = sorted({name for versions in (*hd.SCHEMAS.values(), *hn.SCHEMAS.values()) for name in versions.values()})
-        self.assertEqual(len(names), 8, names)
+        self.assertEqual(len(names), 10, names)
         self.assertIn("submission-credits.schema.json", names)
         for name in names:
             nodes = dict(schema_nodes(json.loads((hn.SCHEMA_DIR / name).read_text(encoding="utf-8"))))
