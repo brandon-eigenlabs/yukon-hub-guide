@@ -184,7 +184,7 @@ Sign in the real hub checkout only. Do not rehearse in a copy of the store and t
 
 ## Step 4 — Compile Staging Manifests & Sign the Edition
 
-**If publication may have begun, stop here and follow the [original recovery procedure](#when-something-goes-wrong).** Before signing a new edition, [compare the initial capture with a fresh one](maintainer-feedback.md#check-the-capture-even-when-the-headline-is-unchanged), refresh the other sources and check the latest Guide decisions. Resolve changes and repeat review on revised inputs.
+**If signing or publication may have begun, stop here and follow the [original recovery procedure](#when-something-goes-wrong).** Before signing a new edition, [compare the initial capture with a fresh one](maintainer-feedback.md#check-the-capture-even-when-the-headline-is-unchanged), refresh the other sources and check the latest Guide decisions. Resolve changes and repeat review on revised inputs.
 
 Pull the publication store first. For an update, pass `--store .`, `--prev-edition` (the current edition ID) and `--prev-inventory` (that edition’s selected inventory, byte for byte). For the first edition the collection must still select its genesis. Historical approvals remain available for rendering and auditing in Step 5.
 

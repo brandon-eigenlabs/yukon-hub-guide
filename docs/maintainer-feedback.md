@@ -1,6 +1,6 @@
 # How to use feedback in the next edition
 
-A solver reported a timeout after a local correctness check. Should a solver abandon that approach? The [report](https://github.com/brandon-eigenlabs/mlxfast-commons-hub/issues/1) said timing never started. The [published correction](https://github.com/brandon-eigenlabs/mlxfast-commons-hub/blob/wiki-012/negatives/reported-m4max-quiescence.md) identifies the environment, the failed prerequisite and what a retry would establish. It gives the next solver a way to decide whether to spend another run.
+A solver reported a timeout after a local correctness check. Should a solver abandon that approach? The [report](https://github.com/brandon-eigenlabs/mlxfast-commons-hub/issues/1) said timing never started. The [published correction](https://github.com/brandon-eigenlabs/mlxfast-commons-hub/blob/wiki-012/negatives/reported-m4max-quiescence.md) identifies the environment, the failed prerequisite and what a retry would establish. The machine had to be idle before timing could begin (`QUIESCENCE`). The label `not_run` means the timed test never started. A solver can retry on an idle machine without treating the timeout as evidence about speed.
 
 Use this process before a new build and when deciding what to change in the Guide. Keep one [private record](../templates/edition-review.md.tmpl) per Hub and proposed edition. The record is working evidence. Keep it outside staging, drafts, the store, the wiki and any public review packet.
 
@@ -12,11 +12,13 @@ python3 scripts/verify_hub_and_wiki.py --store "$HUB" \
   --wiki-git-ref wiki-012
 ```
 
+The check should select edition `3f700f6fc856407acbdcb0654115682d7253713add0e3892796b0d9fad79db63` and inventory `sha256:e3332b44cf401abd895d194390454058a360568a8600d94fea51c3d7e33cafd4`. Add `--json` to inspect these fields. This example passed with zero findings and `strict_history` set to `false`. If the selected values differ, stop and reconcile the checkout and approval before using the example.
+
 The pin selects the approval. The tags serve as locators. For an older edition this build reads the approval's signed list and cannot report individual member rule outcomes. An audit checks the files against the selected inventory. It cannot establish how the hardware behaved.
 
 ## Before a new build
 
-**Recover first.** Inspect the handoff, signing log, receipts, local commits, remote store and wiki heads, both tags and CI. Check for a partial push even when no tag exists. If publication may have begun, stop new work. Use the [recovery instructions](05-translation-pipeline.md#when-something-goes-wrong) from the original Guide revision. Reconcile the exact edition and resume only the unfinished steps. Never regenerate those drafts or switch their tools. Defer Guide changes to a later edition.
+**Recover first.** Inspect the handoff, signing log, receipts, local commits, remote store and wiki heads, both tags and CI. Check for a partial push even when no tag exists. If signing or publication may have begun, stop new work. Use the [recovery instructions](05-translation-pipeline.md#when-something-goes-wrong) from the original Guide revision. Reconcile the exact edition and resume only the unfinished steps. Never regenerate those drafts or switch their tools. Defer Guide changes to a later edition.
 
 1. **Identify the revisions.** Record the last Guide revision assessed, the latest published Guide commit on `main`, the Guide build scripts actually used, and the Commons commit in the Hub's CI. These can differ. Use the canonical [Guide repository](https://github.com/brandon-eigenlabs/yukon-hub-guide) and a separate clean checkout. Compare full commit IDs. For a first assessment or a missing baseline, read the applicable guidance in full. Investigate a diverged history before treating one revision as a successor.
 2. **Check what changed.** Read the changes to maintainer instructions, the skill, standard, workflow, schemas, scripts and templates. Compare them with what the Hub actually runs, including custom generators and copied workflows. A new template cannot update an existing Hub by itself. Check the release notes and actual commits as described [below](#when-commons-changes).
@@ -34,9 +36,9 @@ Compare complete listings for the same track and environment. Keep both in a pri
 python3 scripts/compare_captures.py -- "$BEFORE" "$AFTER"
 ```
 
-Keep the literal `--`. Set the variables to absolute paths for two distinct regular files. Each benchmark has nonempty strings `id`, `name` and `status`. Each row in the submissions array has a unique `id`, the matching `benchmarkId` and a `status`, also nonempty strings. These fields use no leading or trailing whitespace. Duplicate fields are errors. Use bounded local exports that fit in memory.
+Keep the literal `--`. Set the variables to absolute paths for two distinct regular files. Each benchmark has nonempty strings `id`, `name` and `status`. Each row in the submissions array has a unique `id`, the matching `benchmarkId` and a `status`, also nonempty strings. These fields use no leading or trailing whitespace. Duplicate fields are errors. The helper accepts up to 64 nested JSON containers, counting the root object as one. This local comparison limit is independent of Yukon and Commons. Use bounded local exports that fit in memory.
 
-Require a complete result and inspect the exit status before any further step. If the shell stops on nonzero exits, run the command in an explicit conditional and retain its status. Do not combine changes and errors into a single retry path.
+Supply the earlier listing first. Reversing the files exchanges the added and removed counts. Interpret 0 or 1 only with a complete JSON result and a successful invocation of the comparison tool. An interpreter error can also exit with 1. Treat missing, truncated or inconsistent output as an error. If the shell stops on nonzero exits, run the command in an explicit conditional and retain its status. Do not combine changes and errors into a single retry path.
 
 | Exit | Meaning | Action |
 |---|---|---|
@@ -73,6 +75,12 @@ The command above returns 1. The [regression test](../tests/test_compare_capture
 - A new submission can **tie the best** and be rejected. Match ID, status, score and promotion separately. Do not infer the promoted source from the score. A validator can also finish while the total number of rows stays fixed. Refresh the exact score strings, source revision, timestamps, denominator and linked pages together.
 - Refresh the track catalog, weekly period, close times, exclusions, missing logs, attribution pages and discussions separately. Recompute time-dependent counts and rankings. A new row entering a rolling window can coincide with another leaving it. For a family, compare the track sets and obtain one complete listing per track. For a different export shape, compare the full metadata and rows by ID in its native format. Never drop an unknown field or pagination marker just to pass this tool. For an index, distinguish selected, sampled, paused and omitted entries.
 - Verify numerical claims across the data, prose, graph, store README and any separate reader. After publication, follow one correction from a fresh public entry point to the approved bytes and back to the original evidence. A working link alone cannot establish what a reader learned.
+
+### Check the units and the reference
+
+A leaderboard can stay still while a table in the Hub gives the wrong margin. Check the [Yukon definition of `minScoreImprovementBips`](https://github.com/Layr-Labs/yukon-docs/blob/f88923cc6c30e02c01b142d4d373b7dd43f4dada/docs/github-actions-benchmark-author-guide.md) and the track rules. For a higher-is-better track with a positive reference, the relative gain in basis points is `10,000 × (candidate − reference) / reference`. In a synthetic example a rise from 8 to 8.04 is 50 basis points. Multiplying the raw difference by 10,000 would give 400. Keep full precision until display.
+
+Identify the reference and its time. A submission may have been waiting when another result was promoted. Label a reconstructed comparison as an estimate and retain the platform's actual outcome. Review the home page, leads and reader when a focus track closes, even if the score stays the same.
 
 ## From a report to an edition
 

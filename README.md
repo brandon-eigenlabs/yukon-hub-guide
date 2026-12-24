@@ -19,7 +19,7 @@ A citation is not a dependency: a prior Yukon submission you reused still goes i
 
 ---
 
-**Updating an existing Hub?** [Review the latest guidance and field reports](docs/maintainer-feedback.md) before starting an unsigned edition. Record privately which changes apply and compare captures, even if the headline result looks unchanged.
+**Updating an existing Hub?** Recover any partially signed or pushed edition with its original drafts and tools first. [Review the latest guidance and field reports](docs/maintainer-feedback.md) before starting an unsigned edition. Record privately which changes apply and compare captures, even if the headline result looks unchanged.
 
 ## What Research Commons Is — and Why Use It for Yukon Competitions
 

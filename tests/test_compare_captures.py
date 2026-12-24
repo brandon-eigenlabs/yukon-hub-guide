@@ -160,7 +160,36 @@ class CaptureComparison(unittest.TestCase):
         for patch_data in ({"benchmark": []}, {"submissions": {}},
                            {"submissions": [None]}, {"submissions": [{"id": "a"}]}):
             self.check(dict(self.data, **patch_data), 2)
-        self.check("[" * 10000 + "]" * 10000, 2)
+        envelope = json.dumps(self.data).replace('"PRIVATE_SENTINEL"', 'DEPTH')
+        def nested(n):
+            return envelope.replace("DEPTH", "[" * n + "0" + "]" * n)
+        self.assertEqual(self.check(nested(4), 1)["changed"], 1)
+        # The root, submission list and row occupy three of the 64 levels.
+        self.assertEqual(self.check(nested(61), 1)["changed"], 1)
+        self.check(nested(62), 2)
+        self.check(nested(10000), 2)
+
+    def test_separator_and_absolute_paths_for_existing_files(self):
+        self.b.write_bytes(self.a.read_bytes())
+        for args in (["?", str(self.a), str(self.b)], ["--", self.a.name, self.b.name],
+                     ["--", str(self.a), self.b.name], ["--", self.a.name, str(self.b)]):
+            result = subprocess.run(
+                [sys.executable, str(SCRIPT), *args], cwd=self.root,
+                capture_output=True, text=True, timeout=15,
+            )
+            self.assertEqual(result.returncode, 2)
+            self.assertFalse(result.stdout)
+            self.assertIn("Cannot compare", result.stderr)
+            self.assertNotIn(str(self.root), result.stderr)
+
+    def test_reversing_the_capture_order(self):
+        short = copy.deepcopy(self.data)
+        short["submissions"].pop()
+        forward = self.check(short, 1)
+        self.a.write_text(json.dumps(short), encoding="utf-8")
+        reverse = self.check(self.data, 1)
+        self.assertEqual((forward["added"], forward["removed"]), (0, 1))
+        self.assertEqual((reverse["added"], reverse["removed"]), (1, 0))
 
     def test_read_and_write_errors(self):
         main = runpy.run_path(str(SCRIPT))["main"]

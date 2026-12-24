@@ -38,6 +38,16 @@ def text(obj, key):
     return value
 
 
+def check_depth(value, level=1):
+    # Python versions differ on nesting accepted by the JSON decoder.
+    # Bound container comparisons independently of the parser.
+    if isinstance(value, (dict, list)):
+        if level > 64:
+            raise ValueError("listing nested too deeply")
+        for child in value.values() if isinstance(value, dict) else value:
+            check_depth(child, level + 1)
+
+
 def load(path):
     data = json.loads(
         path.read_text(encoding="utf-8"),
@@ -48,6 +58,7 @@ def load(path):
     )
     if not isinstance(data, dict) or set(data) != {"benchmark", "submissions"}:
         raise ValueError("unexpected listing envelope")
+    check_depth(data)
     benchmark = data["benchmark"]
     if not isinstance(benchmark, dict) or not isinstance(data["submissions"], list):
         raise ValueError("invalid listing")
