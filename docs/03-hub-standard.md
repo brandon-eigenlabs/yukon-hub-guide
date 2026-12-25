@@ -639,7 +639,7 @@ commons anchor upgrade --key "$COMMONS_KEY"
 `commons help anchor` is not a command: read `commons help anchor stamp` and `commons help anchor upgrade`. Checked against the `commons` source at `9acf988` and the help of the `1.0.0-rc.1` build at `60eab76`, the OpenTimestamps client, library, calendar server and aggregator sources, and one `GET /` of each URL named here on 2026-12-19 (UTC). The pool route and direct submission to Catallaxy have not been run end to end.
 
 ### 7.5 A browsable reader is a third branch, not the `wiki` branch
-A Hub may also publish a reader application on `gh-pages`. Tag its deployment commit `reader-NNN` for the same edition number. The site is an unsigned rendering. Say so on its front page and link to the signed edition and its matching wiki tag.
+A Hub may also publish a reader application on `gh-pages`. Create an annotated `reader-NNN` tag on the site commit for that edition. The site is an unsigned rendering. Tell readers on the front page to use the signed edition as evidence. Link to it and to its matching wiki tag.
 
 - `wiki` / `wiki-NNN`: the byte-identical reading copy of the edition. This is what the tag stanza's `Reader` line names and what `verify_hub_and_wiki.py` checks.
 - `gh-pages` / `reader-NNN`: an optional rendered site. It may contain generated HTML, scripts and indexes that are in no inventory.

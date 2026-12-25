@@ -381,6 +381,7 @@ class PerTrackTests(unittest.TestCase):
             inventory = json.loads((blobs / inv.removeprefix("sha256:")).read_bytes())
             entry, = [item for item in inventory["files"] if item["path"] == hd.SUBMISSIONS_PATH]
             stored = json.loads((blobs / entry["content"].removeprefix("sha256:")).read_bytes())
+            self.assertEqual(len(stored["nodes"]), 2)
             self.assertEqual({row["id"]: row["verified_parents"] for row in stored["nodes"]},
                              {self.node["id"]: [], failed: None})
             rc, out, err = T.run_audit("--store", str(root / "store"), "--inventory-digest", inv, "--json")
