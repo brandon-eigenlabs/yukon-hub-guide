@@ -8,7 +8,7 @@ checks those of a signed edition. The schema reader is hub_negatives.schema_prob
 The files, each at its path in the edition and in the format of its schema in schemas/:
 
   * inventory.json (yukon-commons-inventory/1);
-  * data/frontier.json (yukon-commons-frontier/1), data/submissions.json (yukon-commons-submissions/1),
+  * data/frontier.json (yukon-commons-frontier/1 or /2), data/submissions.json (yukon-commons-submissions/1 or /2),
     data/leads.json (yukon-commons-leads/1) and data/bibliography.json (yukon-commons-bibliography/1).
 
 Each file declares its schema version in `schema` and is read against that version, formats included.
@@ -53,8 +53,14 @@ DATA_PATHS = (FRONTIER_PATH, SUBMISSIONS_PATH, LEADS_PATH, BIBLIOGRAPHY_PATH)
 # the version it declares.
 SCHEMAS = {
     INVENTORY_PATH: {"yukon-commons-inventory/1": "inventory.schema.json"},
-    FRONTIER_PATH: {"yukon-commons-frontier/1": "frontier.schema.json"},
-    SUBMISSIONS_PATH: {"yukon-commons-submissions/1": "submissions.schema.json"},
+    FRONTIER_PATH: {
+        "yukon-commons-frontier/1": "frontier.schema.json",
+        "yukon-commons-frontier/2": "frontier-v2.schema.json",
+    },
+    SUBMISSIONS_PATH: {
+        "yukon-commons-submissions/1": "submissions.schema.json",
+        "yukon-commons-submissions/2": "submissions-v2.schema.json",
+    },
     LEADS_PATH: {"yukon-commons-leads/1": "leads.schema.json"},
     BIBLIOGRAPHY_PATH: {"yukon-commons-bibliography/1": "bibliography.schema.json"},
 }
@@ -80,6 +86,34 @@ def _row_of(problem: str, doc: dict[str, Any]) -> str:
     if problem.startswith(shortened):
         return f"{m.group(0)}.path: {path} {problem[len(shortened):]}"
     return problem if path in problem else f"{problem} (the row of {path})"
+
+
+def _track_problems(doc: dict[str, Any]) -> list[str]:
+    """Check relationships inside an already well-typed /2 frontier."""
+    problems = []
+    tracks = {}
+    benchmarks = set()
+    modes = set()
+    for pos, track in enumerate(doc["tracks"]):
+        name, benchmark = track["name"], track["benchmark_id"]
+        if name in tracks:
+            problems.append(f"$.tracks[{pos}].name: repeated track")
+        if benchmark in benchmarks:
+            problems.append(f"$.tracks[{pos}].benchmark_id: repeated benchmark")
+        tracks[name] = benchmark
+        benchmarks.add(benchmark)
+        modes.add("pareto" if track["direction"] == "pareto" else "scalar")
+    expected = "mixed" if len(modes) > 1 else next(iter(modes))
+    if doc["mode"] != expected:
+        problems.append(f"$.mode: the track directions require {expected!r}")
+    seen = set()
+    for pos, row in enumerate(doc["accepted_submissions"]):
+        if tracks.get(row["track"]) != row["benchmark_id"]:
+            problems.append(f"$.accepted_submissions[{pos}]: unknown track and benchmark pair")
+        if row["submission_id"] in seen:
+            problems.append(f"$.accepted_submissions[{pos}].submission_id: repeated submission")
+        seen.add(row["submission_id"])
+    return problems
 
 
 def file_findings(path: str, raw: bytes, strict: bool = False) -> tuple[list[Finding], str | None]:
@@ -109,6 +143,14 @@ def file_findings(path: str, raw: bytes, strict: bool = False) -> tuple[list[Fin
         )], said
     try:
         problems = schema_problems(load_schema(path, declared), doc)
+        if not problems and declared == "yukon-commons-frontier/2":
+            problems = _track_problems(doc)
+        if not problems and declared == "yukon-commons-submissions/2":
+            seen = set()
+            for pos, row in enumerate(doc["nodes"]):
+                if row["id"] in seen:
+                    problems.append(f"$.nodes[{pos}].id: repeated submission")
+                seen.add(row["id"])
     except RecursionError:
         return [("data-json-invalid", f"{path} is nested too deeply to be checked", {"path": path})], None
     if path == INVENTORY_PATH:

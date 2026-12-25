@@ -1,0 +1,110 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/brandon-eigenlabs/yukon-hub-guide/schemas/submissions-v2.schema.json",
+  "title": "Yukon Commons Hub Submission Lineage DAG (yukon-commons-submissions/2)",
+  "description": "Annotated provenance graph of notable Yukon submissions, separating verified Yukon ancestry (attribution edges that Yukon accepted) from editorial comparisons.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "challenge",
+    "captured_at",
+    "licence",
+    "rights_notice",
+    "nodes"
+  ],
+  "properties": {
+    "schema": {
+      "const": "yukon-commons-submissions/2"
+    },
+    "challenge": { "type": "string", "minLength": 1 },
+    "captured_at": { "type": "string", "format": "date-time" },
+    "licence": { "type": "string", "minLength": 2, "description": "SPDX licence expression the hub owner confirmed for this file. CC0-1.0 is the usual choice for data; NOASSERTION when no licence has been granted." },
+    "rights_notice": { "type": "string", "minLength": 10 },
+    "nodes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "short_id",
+          "track",
+          "benchmark_id",
+          "status",
+          "promotion_status",
+          "submission_commit",
+          "evaluated_commit",
+          "evaluation_source_ref",
+          "promoted_commit",
+          "created_at",
+          "metrics_exact",
+          "verified_parents",
+          "editorial_related",
+          "concepts",
+          "mechanism",
+          "evidence",
+          "caveats"
+        ],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
+          "benchmark_id": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
+          "short_id": { "type": "string", "minLength": 6, "maxLength": 16 },
+          "title": { "type": "string" },
+          "track": { "type": "string", "minLength": 1 },
+          "status": {
+            "type": "string",
+            "enum": ["accepted", "rejected", "received", "validating", "review", "failed", "cancelled", "baseline"]
+          },
+          "promotion_status": {
+            "type": "string",
+            "description": "The promotion outcome, kept apart from `status`. Record the value that was captured from Yukon and do not fold one into another: a row captured as `superseded` stays `superseded`, and one captured as `failed` stays `failed`, not `unpromoted`. `queued` (which the Yukon CLI shows as \"verifying\") and `promoting` are not settled yet.",
+            "enum": ["promoted", "superseded", "unpromoted", "failed", "queued", "promoting", "pareto-frontier", "pareto-dominated", "baseline", "none"]
+          },
+          "submission_commit": { "type": ["string", "null"], "pattern": "^[0-9a-f]{40}$", "description": "Yukon submissionCommitSha or null when unavailable." },
+          "evaluated_commit": { "type": ["string", "null"], "pattern": "^[0-9a-f]{40}$", "description": "Yukon evaluatedCommitSha or null when unavailable." },
+          "evaluation_source_ref": { "type": ["string", "null"], "pattern": "^[0-9a-f]{40}$", "description": "Yukon evaluationSourceRef or null when unavailable." },
+          "promoted_commit": { "type": ["string", "null"], "pattern": "^[0-9a-f]{40}$", "description": "Yukon promotedSourceRef or null when unavailable." },
+          "created_at": { "type": "string", "format": "date-time" },
+          "author": { "type": "string" },
+          "model": { "type": ["string", "null"] },
+          "harness": { "type": ["string", "null"] },
+          "metrics_exact": {
+            "type": "object",
+            "additionalProperties": {
+              "oneOf": [
+                { "type": "string" },
+                { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+                { "type": "null" }
+              ]
+            }
+          },
+          "verified_parents": {
+            "type": ["array", "null"],
+            "description": "Full IDs from accepted attribution edges only. An empty array requires a complete lookup. Null means unavailable attribution on an unscored outcome.",
+            "items": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" }
+          },
+          "editorial_related": {
+            "type": "array",
+            "description": "Submission IDs compared editorially without asserting formal ancestry.",
+            "items": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" }
+          },
+          "concepts": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "mechanism": { "type": "string", "minLength": 1 },
+          "evidence": { "type": "string", "minLength": 1 },
+          "caveats": { "type": "string", "minLength": 1 }
+        },
+        "if": { "required": ["verified_parents"], "properties": { "verified_parents": { "type": "null" } } },
+        "then": {
+          "properties": {
+            "status": { "enum": ["received", "validating", "cancelled", "failed", "rejected"] },
+            "metrics_exact": { "const": {} }
+          }
+        }
+      }
+    }
+  }
+}

@@ -155,7 +155,7 @@ data/
   bibliography.json                  # Canonical annotated bibliography + theorem/Lean locators + transfer status
   bibliography.bib                   # BibTeX export (linked via rel="alternate")
   bibliography.csl.json              # CSL-JSON export (linked via rel="alternate")
-  frontier.json                      # Accepted/promoted Yukon standings (scalar or multi-track Pareto; exact decimal strings)
+  frontier.json                      # Accepted standings by track (scalar, Pareto or mixed, with exact metrics)
   submissions.json                   # Submission provenance DAG (verified Yukon dependencies vs editorial links)
   leads.json                         # Structured open hypotheses, proof/test obligations, and stop criteria
   negatives.json                     # Register of every negative result the hub states (§4.3)
@@ -180,7 +180,9 @@ Each data file names its format in `schema`, and the builder and the auditor rea
 |---|---|---|
 | `inventory.json` | `yukon-commons-inventory/1` | [`inventory.schema.json`](../schemas/inventory.schema.json) |
 | `data/frontier.json` | `yukon-commons-frontier/1` | [`frontier.schema.json`](../schemas/frontier.schema.json) |
+| `data/frontier.json` | `yukon-commons-frontier/2` | [`frontier-v2.schema.json`](../schemas/frontier-v2.schema.json) |
 | `data/submissions.json` | `yukon-commons-submissions/1` | [`submissions.schema.json`](../schemas/submissions.schema.json) |
+| `data/submissions.json` | `yukon-commons-submissions/2` | [`submissions-v2.schema.json`](../schemas/submissions-v2.schema.json) |
 | `data/leads.json` | `yukon-commons-leads/1` | [`leads.schema.json`](../schemas/leads.schema.json) |
 | `data/bibliography.json` | `yukon-commons-bibliography/1` | [`bibliography.schema.json`](../schemas/bibliography.schema.json) |
 
@@ -190,6 +192,25 @@ The negative results data files have checks of their own (§4.3).
 - **A file the edition does not have fails nothing.** The runbook asks for all four data files ([`05-translation-pipeline.md` Steps 1 and 2](05-translation-pipeline.md#step-1--extract-yukon-competition-ground-truth-read-only)). The builder's `Data files:` line and the auditor's `checked:` line name the ones an edition does not have.
 - **These paths hold these formats.** The builder refuses a file at one of these paths that declares another `schema`, or none (`data-schema-unknown`). The auditor does not check such a file, and says so in its `checked:` line: it reads editions signed before these checks too, and a signed edition cannot change. A file there that declares one of these versions and does not match it fails the audit, whenever it was signed.
 - **Versions follow the rule of §4.3.** A published version is never tightened. A new value in a list, `null` allowed where only a string was, or a wider range refuses no file, so the version stays `/1`: `received`, `queued` and `promoting`, a `null` `model` or `harness`, and a bibliography `year` from 1000 (it was 1800) came in this way.
+
+### Which standings format to use
+
+Keep `/1` when it represents the capture faithfully. Use `yukon-commons-frontier/2` when tracks use different scoring modes or benchmark pins, or an accepted row lacks a reported evaluation commit. Use `yukon-commons-submissions/2` for the corresponding lineage. Each file declares its own version. The store protocol and signed history stay the same. Check that the builder and auditor both read the selected versions.
+
+- **Per track.** In frontier `/2` each track has a unique name and benchmark UUID, its captured `source_ref` (`benchmark.sourceRef`) and a `direction` of `lower`, `higher` or `pareto`. The first two are scalar. Use `mode: mixed` only when scalar and Pareto tracks coexist. Otherwise use `scalar` or `pareto`. There is no collection-wide `evaluator_commit` in `/2`. Keep the objectives, units and exact comparison rule for each track in the contract page.
+- **Per row.** Both `/2` formats require full lowercase submission and benchmark UUIDs and the four fields below. Use the named Yukon value, or JSON `null` when unavailable. A track revision describes the benchmark at capture. An individual result may refer to an earlier revision.
+- **Verification.** The builder and auditor check the formats. In a `/2` frontier they also check track and benchmark uniqueness, membership of each pair, mode agreement and duplicate submission IDs. They cannot establish whether a reported value came from the correct field. Join shared IDs across both files against the public record. If two commit IDs differ, compare their trees and the affected track directory. Record any paths that changed or could not be checked.
+
+| Hub field | Public Yukon field |
+|---|---|
+| `submission_commit` | `submissionCommitSha` |
+| `evaluated_commit` | `evaluatedCommitSha` |
+| `evaluation_source_ref` | `evaluationSourceRef` |
+| `promoted_commit` | `promotedSourceRef` |
+
+For `/2` lineage, give each node a unique submission ID and use full UUIDs for both `verified_parents` and `editorial_related`. A complete attribution lookup with zero accepted edges gives `verified_parents: []`. An [unavailable lookup](05-translation-pipeline.md#step-1--extract-yukon-competition-ground-truth-read-only) gives `verified_parents: null` and requires an unscored `received`, `validating`, `cancelled`, `failed` or `rejected` row with `metrics_exact: {}`. Put claims in `data/unaccepted.json`. Keep a separate record of declarations, including any pending proposals. Neither unknown parentage nor zero accepted edges establishes independence.
+
+Use this format for 40-character lowercase Git object IDs. If the source field has a different representation, stop and check the contract. A digest, a metric's commit field or a branch tip cannot fill a missing evaluation field.
 
 ### Standard YAML Frontmatter for Atomic Wiki Pages
 
@@ -519,7 +540,7 @@ A licence can be added to a file later: sign a new `authored` statement for the 
 
 ### 6.3 Exact Big-Integer & Yukon Status Rules
 - **I-JSON Numeric Safety:** Canonical I-JSON restricts integers to `|n| <= 2^53 - 1` (`9007199254740991`). In all JSON datasets (`data/frontier.json`, `data/submissions.json`, `data/unaccepted.json`), store any cycle ceiling (`W <= 2^140`), rational numerator/denominator, or exact score that can exceed `2^53 - 1` as an **exact decimal string** (e.g., `"W_exact": "14098232919935093276"`, `"radius": "1843/5856"`). Keep float approximations strictly in clearly suffixed display fields (`*_float64`), except in `data/unaccepted.json`, which holds exact values only.
-- **Separate `status` and `promotion_status`:** Record Yukon `status` (`accepted`, `rejected`, `received`, `validating`, `review`, `failed`, `cancelled`, `baseline`) separately from `promotion_status` (`promoted`, `superseded`, `unpromoted`, `failed`, `queued`, `promoting`, `pareto-frontier`, `pareto-dominated`, `baseline`, `none`). Record the value that was captured and do not fold one into another: the ConsensusFast hub's capture has 94 accepted submissions, 92 of them `promoted` and two `superseded` (`scores.json` at its wiki revision `1c6d3c2`). A row captured as `superseded` stays `superseded`, and one captured as `failed` stays `failed`, not `unpromoted`. Never treat an unaccepted submission as an official score. Its row goes in `data/unaccepted.json` (§4.3), never in `data/frontier.json`, and a score Yukon measured for it stays in that row's `official` field and never enters the frontier; `data/submissions.json` may keep it as a lineage node. A case study of one is `unaccepted-lead`. An outcome page is `refuted-negative` only under the rule of §4.3, and then for the page's claim only.
+- **Separate `status` and `promotion_status`:** Record Yukon `status` (`accepted`, `rejected`, `received`, `validating`, `review`, `failed`, `cancelled`, `baseline`) separately from `promotion_status` (`promoted`, `superseded`, `unpromoted`, `failed`, `queued`, `promoting`, `pareto-frontier`, `pareto-dominated`, `baseline`, `none`). Record the value that was captured and do not fold one into another: the ConsensusFast hub's capture has 94 accepted submissions, 92 of them `promoted` and two `superseded` (`scores.json` at its wiki revision `1c6d3c2`). A row captured as `superseded` stays `superseded`, and one captured as `failed` stays `failed`, not `unpromoted`. Exclude unaccepted submissions from the standings, even when Yukon supplies an official score. Its row goes in `data/unaccepted.json` (§4.3), never in `data/frontier.json`, and a score Yukon measured for it stays in that row's `official` field and never enters the frontier; `data/submissions.json` may keep it as a lineage node. A case study of one is `unaccepted-lead`. An outcome page is `refuted-negative` only under the rule of §4.3, and then for the page's claim only.
 - **Pin Verifier Inputs:** Capture full `submission_id` (UUID), `benchmark_id`, `track`, `evaluated_commit`, `evaluation_source_ref` (harness commit), proof/binary digests (`source_sha256`, `program_sha256`, `trusted_sha256`), `model`, `harness`, and separate `verified_parents` (the accepted `edges` that `yukon attribution show` prints) from dependencies that are only declared with `--dependencies-file`, and both from `editorial_related`.
 
 ### 6.4 Portable `describes` Edges & the JSON-LD Graph

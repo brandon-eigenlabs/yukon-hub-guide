@@ -50,7 +50,7 @@ Reading a hub **never requires a signing key**.
 
 Before basing an experiment or submission on anything in a hub:
 
-1. **Check snapshot freshness.** Read `COMMONS.md` (look at `captured_at`, `shelf_life_days`, and R1–R14 open items) and `data/frontier.json` (`captured_at`, `evaluator_commit`). While a competition is open, standings go stale quickly (typical shelf life is 7 days).
+1. **Check snapshot freshness.** Read `COMMONS.md` (look at `captured_at`, `shelf_life_days`, and R1–R14 open items) and `data/frontier.json` (`captured_at` and either the `/1` `evaluator_commit` or each `/2` track’s `source_ref`). While a competition is open, standings go stale quickly (typical shelf life is 7 days).
 2. **Reconcile against live Yukon.** Run:
    ```bash
    yukon benchmark show <benchmark-id>
@@ -78,7 +78,11 @@ Rather than reading the whole wiki linearly, walk the hub in this order:
 
 ### 2.2 Inspecting Structured Data Quickly (`jq`)
 
-From a local `wiki` checkout, you can filter open leads and recent frontier rows immediately:
+**Start with all accepted rows in one track.** Promotion records describe what happened to submissions. They can be absent on Pareto tracks and can include many earlier winners on scalar tracks. In [Recursion.fast `wiki-001`](https://github.com/brandon-eigenlabs/recursion-fast-commons-hub/blob/wiki-001/overview/02-reproduce.md), a filter for `promoted` or `pareto-frontier` returns zero rows. The two tracks have 548 and 399 accepted rows, with 18 and 29 nondominated entries respectively.
+
+Decide which results qualify first. Compare rows within a common contract, including units and objective directions, and retain every tied submission ID. Under a [140,000-byte budget](https://github.com/brandon-eigenlabs/recursion-fast-commons-hub/blob/wiki-001/concepts/measurement-history.md), the fastest maximum-size result changes from `7045977d` to `64522518` when only native measurements qualify. Filtering the already computed frontier would lose that second result.
+
+From one pinned `wiki-NNN` checkout, inspect the available labels before deciding how to rank results.
 
 ```bash
 # Rank actionable open leads (excluding already-refuted negatives)
@@ -87,12 +91,12 @@ jq -r '.leads[] | select(.state != "refuted-negative") | "\(.state)\t\(.id)\t\(.
 # Inspect full test protocol, obligations, and stop criteria for one lead
 jq '.leads[] | select(.id == "<lead-slug>")' data/leads.json
 
-# Check snapshot age, evaluator commit, and promoted/Pareto frontier rows
-jq '{captured_at, evaluator_commit, mode, tracks: [.tracks[].name]}' data/frontier.json
-jq -r '.accepted_submissions[] | select(.promotion_status == "promoted" or .promotion_status == "pareto-frontier") | [.track, .submission_id[0:8], .promotion_status, (.metrics_exact | tojson)] | @tsv' data/frontier.json
+# Check snapshot age, track pins and accepted counts, including missing promotion labels
+jq '{schema, captured_at, mode, evaluator_commit, tracks: [.tracks[] | {name, direction, source_ref}]}' data/frontier.json
+jq -r '.accepted_submissions | map(select(.status == "accepted")) | group_by(.track)[] | [.[0].track, length, (map(.promotion_status) | unique | join(","))] | @tsv' data/frontier.json
 
 # Inspect verified ancestry vs. editorial comparisons in lineage data
-jq -r '.nodes[] | [.short_id, .status, .promotion_status, ("parents=" + (.verified_parents | join(","))), .mechanism] | @tsv' data/submissions.json
+jq -r '.nodes[] | [.short_id, .status, .promotion_status, ("parents=" + (if .verified_parents == null then "unknown" elif .verified_parents == [] then "no accepted edges" else (.verified_parents | join(",")) end)), .mechanism] | @tsv' data/submissions.json
 
 # Everything the hub rules out, with its kind and status
 jq -r '.negatives[] | [.kind, .status, .id, .claim_ruled_out] | @tsv' data/negatives.json
