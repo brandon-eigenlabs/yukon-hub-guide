@@ -45,6 +45,7 @@ import unicodedata
 import urllib.parse
 from collections import defaultdict
 from dataclasses import dataclass, field
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
@@ -58,7 +59,7 @@ MAX_SAFE_INT = 9007199254740991  # 2^53 - 1 (I-JSON / RFC 7493)
 HEX64_RE = re.compile(r"^[0-9a-f]{64}\Z")
 DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}\Z")
 GITHUB_WIKI_ID_RE = re.compile(r"https?://github\.com/[^/]+/[^/]+/blob/wiki")
-MD_LINK_RE = re.compile(r"(?<!!)\[[^\]]*\]\(([^)]+)\)")
+MD_LINK_RE = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 SHORTENED_UUID_RE = re.compile(r"^[0-9a-f]{8}[0-9a-f-]{0,28}$")  # a UUID, or its first eight characters or more
 ABSOLUTE_REL_RE = re.compile(r"^(https?://|urn:)\S+$")
@@ -1105,14 +1106,31 @@ def _misplaced_frontmatter(lines: list[str]) -> str | None:
     that begins with a key the builder reads are not taken for frontmatter, and
     are left alone.
     """
+    def fence(line: str) -> bool:
+        visible = "".join(c for c in line if unicodedata.category(c) != "Cf")
+        return bool(re.fullmatch(r"-{3,}", visible.strip()))
+
     first = next((idx for idx, line in enumerate(lines) if line.strip()), None)
-    if first is None or lines[first].strip() != "---" or (first == 0 and lines[0].rstrip() == "---"):
+    if first is None:
         return None
-    close = next((idx for idx in range(first + 1, len(lines)) if lines[idx].strip() == "---"), None)
+    # Allow a single stray line immediately above the block. Leave Markdown
+    # examples in code fences and rules following a paragraph break alone.
+    prefix = not fence(lines[first])
+    if prefix:
+        top = lines[first].lstrip()
+        if top.startswith(("```", "~~~")) or (top.startswith("<!--") and "-->" not in top):
+            return None
+        first += 1
+        if first >= len(lines) or not fence(lines[first]):
+            return None
+    close = next((idx for idx in range(first + 1, len(lines)) if fence(lines[idx])), None)
     if close is None or not any(
-        line[:1] not in (" ", "\t") and _named(line.strip(WS)) in READ_KEYS for line in lines[first + 1 : close]
+        line[:1] not in (" ", "\t") and _named(line.strip(WS)) in (*READ_KEYS, "license")
+        for line in lines[first + 1 : close]
     ):
         return None
+    if prefix or lines[first].strip() != "---":
+        return f"frontmatter must start on line 1 with exactly `---` (check the delimiter on line {first + 1})"
     where = f"the first `---` is on line {first + 1}"
     fixes = []
     if first:
@@ -1706,6 +1724,8 @@ def _read_frontmatter(text: str) -> tuple[Frontmatter, str]:
                 # a value is open, its lines are read at the top of the loop, and this is set again where it closes.)
                 after_value = key not in READ_KEYS and has_value and not header and not opened
                 as_read = _named(raw)
+                if as_read == "license":
+                    problems.append(f"line {i + 2}: use `licence:` instead of `license:` and declare it only once")
                 if key not in READ_KEYS and as_read in READ_KEYS:
                     problems.append(_key_not_read(i + 2, written_key, as_read))
                 if written_key.startswith("*"):
@@ -1907,6 +1927,8 @@ def classify_path(rel_path: str, meta: dict[str, Any]) -> tuple[str, str, str, s
         role = meta["role"]
     if isinstance(meta.get("licence"), str) and meta["licence"].strip():
         lic = meta["licence"].strip()
+    if mtype == "text/markdown":
+        atype = "report" if role in ("contract", "report") else "synthesis"
     return role, atype, mtype, lic
 
 
@@ -1930,41 +1952,100 @@ def check_ijson_bounds(value: Any, loc: str, errors: list[str]) -> None:
             check_ijson_bounds(v, f"{loc}.{k}", errors)
 
 
-def strip_fenced_code(md_text: str) -> str:
-    out: list[str] = []
-    in_fence = False
-    for line in md_text.splitlines():
-        if line.strip().startswith("```"):
-            in_fence = not in_fence
-            continue
-        if not in_fence:
-            out.append(line)
-    return "\n".join(out)
+# Read spans in source order. A comment opener in inline code is literal,
+# and backticks inside an HTML comment cannot open a code span.
+MD_EXAMPLE_RE = re.compile(
+    r"^ {0,3}(?P<fence>`{3,}|~{3,})[^\n]*"
+    r"|^(?P<indent> {4}|\t)[^\n]*"
+    r"|(?P<comment><!--)"
+    r"|(?<!`)(?P<ticks>`+)(?!`)(?:(?!\n[ \t]*\n).)*?(?<!`)(?P=ticks)(?!`)",
+    re.M | re.S,
+)
+REF_START_RE = re.compile(r" {0,3}\[[^\]\n]+\]:[ \t]*")
 
 
-def validate_markdown_links(staging_dir: Path, rel_path: str, text: str, errors: list[str]) -> None:
-    root = staging_dir.resolve()
-    parent = (staging_dir / rel_path).parent.resolve()
-    clean = strip_fenced_code(text)
+def visible_markdown(text: str) -> str:
+    """Skip examples and comments before collecting destinations from a page."""
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    visible = []
+    pos = 0
+    while match := MD_EXAMPLE_RE.search(text, pos):
+        visible.append(text[pos:match.start()])
+        pos = match.end()
+        if fence := match["fence"]:
+            close = re.compile(r"^ {0,3}" + fence + fence[0] + r"*[ \t]*$", re.M).search(text, pos)
+            if not close:
+                break
+            pos = close.end()
+        elif match["comment"]:
+            # An unmatched opener alone must not hide every subsequent link.
+            end = text.find("-->", pos)
+            if end != -1:
+                pos = end + 3
+        elif match["indent"] and match.start():
+            # A reference destination can be indented on the following line.
+            end = match.start() - 1
+            previous = text[text.rfind("\n", 0, end) + 1:end]
+            if REF_START_RE.fullmatch(previous):
+                visible.append(match[0].lstrip(" \t"))
+    else:
+        visible.append(text[pos:])
+    return "".join(visible)
+
+
+def srcset_targets(value: str) -> list[str]:
+    """Read image candidates, keeping commas inside data URLs."""
+    urls = []
+    while parts := value.lstrip(" \t\n\r\f,").split(None, 1):
+        urls.append(parts[0].rstrip(","))
+        if len(parts) == 1:
+            break
+        value = parts[1] if parts[0].endswith(",") else parts[1].partition(",")[2]
+    return urls
+
+
+class HTMLTargets(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.targets: list[str] = []
+
+    def handle_starttag(self, tag, attrs):
+        keys = {"a": ("href",), "area": ("href",), "img": ("src", "srcset"),
+                "audio": ("src",), "video": ("src", "poster"), "source": ("src", "srcset")}
+        for name, value in attrs:
+            if value and name in keys.get(tag, ()):
+                self.targets.extend(srcset_targets(value) if name == "srcset" else [value.strip()])
+
+
+def markdown_targets(text: str) -> list[str]:
+    clean = visible_markdown(text)
+    html = HTMLTargets()
+    html.feed(clean)
+    html.close()
+    targets = html.targets
     for match in MD_LINK_RE.finditer(clean):
-        raw_target = match.group(1).strip()
-        if not raw_target or raw_target.startswith(("#", "http://", "https://", "mailto:")):
+        target = match[1].strip()
+        if target:
+            targets.append(target[1:].partition(">")[0] if target.startswith("<") else target.split()[0])
+    # A reference definition can put its destination on the following line.
+    for match in re.finditer(r"^ {0,3}\[[^\]\n]+\]:[ \t]*(?:\n[ \t]*)?(?:<([^>\n]+)>|(\S+))", clean, re.M):
+        targets.append(match[1] or match[2])
+    return targets
+
+
+def validate_markdown_links(targets: set[str], rel_path: str, text: str, errors: list[str]) -> None:
+    """Resolve against the edition tree, including generated files and their parent directories."""
+    parent = Path(rel_path).parent
+    for raw_target in markdown_targets(text):
+        if not raw_target or raw_target.lower().startswith(("#", "http://", "https://", "mailto:", "data:")):
             continue
-        # Strip optional title (`path "title"`), anchor, and query
-        target_path = raw_target.split()[0].split("#", 1)[0].split("?", 1)[0]
+        target_path = raw_target.split("#", 1)[0].split("?", 1)[0]
         if not target_path:
             continue
-        resolved = (parent / target_path).resolve()
-        try:
-            resolved.relative_to(root)
-        except ValueError:
+        target = Path(os.path.normpath(parent / urllib.parse.unquote(target_path)))
+        if target.is_absolute() or ".." in target.parts:
             errors.append(f"{rel_path}: link '{raw_target}' escapes staging root")
-            continue
-        if not resolved.exists():
-            # inventory.json and data/semantic-graph.jsonld are written by this script
-            # after link validation, so a clean staging directory does not hold them yet.
-            if resolved in (root / rel for rel in GENERATED_PATHS):
-                continue
+        elif target.as_posix() not in targets:
             errors.append(f"{rel_path}: broken relative link '{raw_target}'")
 
 
@@ -4189,6 +4270,10 @@ def main(argv: list[str] | None = None) -> int:
             errors.append(f"data/semantic-graph.jsonld: invalid JSON ({exc})")
 
     rel_paths = collect_staged_files(staging_dir)
+    edition_paths = [*rel_paths, *GENERATED_PATHS]
+    errors.extend(message for _, message, _ in hub_inventory.path_set_findings(edition_paths))
+    targets = set(edition_paths)
+    targets.update(parent.as_posix() for path in edition_paths for parent in Path(path).parents)
     if not rel_paths:
         print(f"error: no files found in staging directory {staging_dir}", file=sys.stderr)
         return stopped(args.out_drafts)
@@ -4230,7 +4315,7 @@ def main(argv: list[str] | None = None) -> int:
                     f"{rel}: `role: {fm['role']}` is the role of a data file, not of a page: use one of "
                     f"{', '.join(sorted(PAGE_ROLES))}, or leave `role:` out"
                 )
-            validate_markdown_links(staging_dir, rel, body, errors)
+            validate_markdown_links(targets, rel, body, errors)
         elif rel.endswith((".json", ".jsonld")):
             reported = len(errors)
             try:
@@ -4354,6 +4439,11 @@ def main(argv: list[str] | None = None) -> int:
         licence=args.licence_data,
         references=references,
     )
+    check_ijson_bounds(graph_obj, "data/semantic-graph.jsonld", errors)
+    if errors:
+        for err in errors:
+            print(f"validation error: {err}", file=sys.stderr)
+        return stopped(args.out_drafts)
     graph_bytes = canonical_json_bytes(graph_obj)
     graph_path = staging_dir / "data" / "semantic-graph.jsonld"
     graph_digest = sha256_bytes(graph_bytes)

@@ -260,7 +260,8 @@ class FrontmatterReaderTests(BuilderCase):
                 self.assertEqual((meta.get(key), problems), ("x", []), written)
             self.assertEqual(read(page(f"{key}: x"))[2], [], key)
         # A key the builder does not read may be written in any way.
-        self.assertEqual(read(page("Tags: [a, b]", "Author: Someone", '"reviewed by": nobody', "License: CC0-1.0"))[2], [])
+        self.assertEqual(read(page("Tags: [a, b]", "Author: Someone", '"reviewed by": nobody'))[2], [])
+        self.assertIn("use `licence:`", read(page("License: CC0-1.0"))[2][0])
 
         self.refused(
             page("Cites: [Demo2026]", "Status: verified"),
