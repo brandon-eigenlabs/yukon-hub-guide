@@ -80,14 +80,14 @@
             }
           },
           "verified_parents": {
-            "type": "array",
-            "description": "Parent submission IDs from the accepted edges that yukon attribution show prints. A dependency declared with --dependencies-file that Yukon has not accepted is not a verified parent.",
-            "items": { "type": "string", "minLength": 6 }
+            "type": ["array", "null"],
+            "description": "Full IDs from accepted attribution edges only. An empty array requires a complete lookup. Null means unavailable attribution on an unscored outcome.",
+            "items": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" }
           },
           "editorial_related": {
             "type": "array",
             "description": "Submission IDs compared editorially without asserting formal ancestry.",
-            "items": { "type": "string", "minLength": 6 }
+            "items": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" }
           },
           "concepts": {
             "type": "array",
@@ -96,6 +96,13 @@
           "mechanism": { "type": "string", "minLength": 1 },
           "evidence": { "type": "string", "minLength": 1 },
           "caveats": { "type": "string", "minLength": 1 }
+        },
+        "if": { "required": ["verified_parents"], "properties": { "verified_parents": { "type": "null" } } },
+        "then": {
+          "properties": {
+            "status": { "enum": ["received", "validating", "cancelled", "failed", "rejected"] },
+            "metrics_exact": { "const": {} }
+          }
         }
       }
     }

@@ -145,6 +145,12 @@ def file_findings(path: str, raw: bytes, strict: bool = False) -> tuple[list[Fin
         problems = schema_problems(load_schema(path, declared), doc)
         if not problems and declared == "yukon-commons-frontier/2":
             problems = _track_problems(doc)
+        if not problems and declared == "yukon-commons-submissions/2":
+            seen = set()
+            for pos, row in enumerate(doc["nodes"]):
+                if row["id"] in seen:
+                    problems.append(f"$.nodes[{pos}].id: repeated submission")
+                seen.add(row["id"])
     except RecursionError:
         return [("data-json-invalid", f"{path} is nested too deeply to be checked", {"path": path})], None
     if path == INVENTORY_PATH:

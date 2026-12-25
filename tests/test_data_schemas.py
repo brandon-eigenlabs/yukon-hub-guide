@@ -369,6 +369,33 @@ class PerTrackTests(unittest.TestCase):
             root = Path(tmp)
             rc, _out, err = N.build(staged(root, docs), root / "drafts")
             self.assertEqual(rc, 0, err)
+            inv = T.populate_synthetic_store(root / "store", root / "staging", root / "drafts")
+            rc, out, err = T.run_audit("--store", str(root / "store"), "--inventory-digest", inv, "--json")
+            self.assertEqual(rc, 0, err)
+            self.assertTrue(any("data/frontier.json, data/submissions.json checked against their schemas" in note
+                                for note in json.loads(out)["checked"]), out)
+
+    def test_unknown_parentage_differs_from_no_accepted_edges(self) -> None:
+        self.node.update(submission_commit=None, promoted_commit=None, promotion_status="none", verified_parents=None)
+        for state in ("accepted", "review", "baseline"):
+            self.node.update(status=state, metrics_exact={})
+            self.assert_problem(self.nodes, ".status")
+        for state in ("failed", "rejected", "received", "validating", "cancelled"):
+            self.node.update(status=state, metrics_exact={})
+            self.assertEqual(hd.file_findings(hd.SUBMISSIONS_PATH, raw(self.nodes), strict=True), ([], None))
+            self.node.update(metrics_exact={"score": 222})
+            self.assert_problem(self.nodes, "metrics_exact")
+        self.node.update(status="rejected", verified_parents=[])
+        self.assertEqual(hd.file_findings(hd.SUBMISSIONS_PATH, raw(self.nodes)), ([], None))
+
+    def test_lineage_uses_distinct_full_ids(self) -> None:
+        for key in ("verified_parents", "editorial_related"):
+            self.node[key] = [UID[:8]]
+            self.assert_problem(self.nodes, key)
+            self.node[key] = [UID]
+        self.assertEqual(hd.file_findings(hd.SUBMISSIONS_PATH, raw(self.nodes)), ([], None))
+        self.nodes["nodes"].append(self.node)
+        self.assert_problem(self.nodes, "repeated submission")
 
     def test_old_schemas_still_require_an_evaluated_commit(self) -> None:
         docs = samples()

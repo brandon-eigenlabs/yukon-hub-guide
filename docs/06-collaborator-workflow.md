@@ -96,7 +96,7 @@ jq '{schema, captured_at, mode, evaluator_commit, tracks: [.tracks[] | {name, di
 jq -r '.accepted_submissions | map(select(.status == "accepted")) | group_by(.track)[] | [.[0].track, length, (map(.promotion_status) | unique | join(","))] | @tsv' data/frontier.json
 
 # Inspect verified ancestry vs. editorial comparisons in lineage data
-jq -r '.nodes[] | [.short_id, .status, .promotion_status, ("parents=" + (.verified_parents | join(","))), .mechanism] | @tsv' data/submissions.json
+jq -r '.nodes[] | [.short_id, .status, .promotion_status, ("parents=" + (if .verified_parents == null then "unknown" elif .verified_parents == [] then "no accepted edges" else (.verified_parents | join(",")) end)), .mechanism] | @tsv' data/submissions.json
 
 # Everything the hub rules out, with its kind and status
 jq -r '.negatives[] | [.kind, .status, .id, .claim_ruled_out] | @tsv' data/negatives.json

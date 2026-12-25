@@ -208,6 +208,8 @@ Keep `/1` when it represents the capture faithfully. Use `yukon-commons-frontier
 | `evaluation_source_ref` | `evaluationSourceRef` |
 | `promoted_commit` | `promotedSourceRef` |
 
+For `/2` lineage, give each node a unique submission ID and use full UUIDs for both `verified_parents` and `editorial_related`. A complete attribution lookup with zero accepted edges gives `verified_parents: []`. An [unavailable lookup](05-translation-pipeline.md#step-1--extract-yukon-competition-ground-truth-read-only) gives `verified_parents: null` and requires an unscored `received`, `validating`, `cancelled`, `failed` or `rejected` row with `metrics_exact: {}`. Put claims in `data/unaccepted.json`. Keep a separate record of declarations, including any pending proposals. Neither unknown parentage nor zero accepted edges establishes independence.
+
 Use this format for 40-character lowercase Git object IDs. If the source field has a different representation, stop and check the contract. A digest, a metric's commit field or a branch tip cannot fill a missing evaluation field.
 
 ### Standard YAML Frontmatter for Atomic Wiki Pages
