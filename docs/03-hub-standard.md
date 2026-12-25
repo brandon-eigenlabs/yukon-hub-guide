@@ -48,7 +48,7 @@ Rules for the stanza:
 - One line per key: the key, one space, the value. No colon. A reader's script splits each line on the first space, so `Collection: <id>` breaks it.
 - **A tag is a locator, not evidence.** Tags can be moved and their messages are unsigned text. They tell a reader which IDs to ask `commons` about. Whether the edition is authorized, and which inventory it selects, come from `commons verify`, never from the tag.
 - The `Approval` line matters most to a reader of an older edition. Until [research-commons PR #338](https://github.com/research-common/research-commons/pull/338) is in their build, `commons` does not list the members of an edition that is no longer current ([`#325`](https://github.com/research-common/research-commons/issues/325)), and the approval statement's signed body is where that list is. `verify_hub_and_wiki.py --pin <approval id>` reads it for them.
-- `Reader` is the `wiki` commit. A hub that also publishes a browsable reader application (see §7.5) tags that commit `reader-NNN` separately; it is not part of the stanza.
+- `Reader` names the `wiki` commit. If the Hub offers a reader application (§7.5), put `reader-NNN` on the separate site commit. The stanza has no field for that commit.
 
 ---
 
@@ -639,9 +639,14 @@ commons anchor upgrade --key "$COMMONS_KEY"
 `commons help anchor` is not a command: read `commons help anchor stamp` and `commons help anchor upgrade`. Checked against the `commons` source at `9acf988` and the help of the `1.0.0-rc.1` build at `60eab76`, the OpenTimestamps client, library, calendar server and aggregator sources, and one `GET /` of each URL named here on 2026-12-19 (UTC). The pool route and direct submission to Catallaxy have not been run end to end.
 
 ### 7.5 A browsable reader is a third branch, not the `wiki` branch
-Three hubs also publish a reader application on a `gh-pages` branch, tagged `reader-NNN`. It is generated from the edition and is not signed content: nothing on it is evidence, and it should say so on its front page and link to the store tag. Keep the names apart:
+A Hub may also publish a reader application on `gh-pages`. Tag its deployment commit `reader-NNN` for the same edition number. The site is an unsigned rendering. Say so on its front page and link to the signed edition and its matching wiki tag.
+
 - `wiki` / `wiki-NNN`: the byte-identical reading copy of the edition. This is what the tag stanza's `Reader` line names and what `verify_hub_and_wiki.py` checks.
 - `gh-pages` / `reader-NNN`: an optional rendered site. It may contain generated HTML, scripts and indexes that are in no inventory.
+
+**Check the public reader before advertising it.** Build it from the wiki you verified against the counted approval. Check that the annotated `reader-NNN` tag points to the intended site commit. Wait for the deployment of that commit. Without signing in, open the current and numbered pages where available. Compare the downloaded files with the reviewed build and check that a result, its credit and its evidence links match the pinned wiki. A successful HTTP response alone cannot establish that the right edition is live.
+
+If you use the repository homepage for the reader, set it to the verified site root and follow that link signed out. Keep numbered links for earlier editions. When reporting a result, cite `wiki-NNN` and `edition-NNN` so the evidence remains identifiable as the homepage changes.
 
 Do not put generated site files on `wiki`: the auditor fails a `wiki` tree that holds anything the inventory does not list.
 
