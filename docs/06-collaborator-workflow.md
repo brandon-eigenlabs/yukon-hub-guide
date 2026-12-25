@@ -82,10 +82,32 @@ Rather than reading the whole wiki linearly, walk the hub in this order:
 
 Decide which results qualify first. Compare rows within a common contract, including units and objective directions, and retain every tied submission ID. Under a [140,000-byte budget](https://github.com/brandon-eigenlabs/recursion-fast-commons-hub/blob/wiki-001/concepts/measurement-history.md), the fastest maximum-size result changes from `7045977d` to `64522518` when only native measurements qualify. Filtering the already computed frontier would lose that second result.
 
+**Keep the official track statuses in summaries.** A track can be terminal for different reasons. At [MLX.fast `wiki-015`](https://github.com/brandon-eigenlabs/mlxfast-commons-hub/blob/wiki-015/data/track-scope.json), all 12 tracks were terminal. Ten were `closed` and two were `failed` with no submissions. Count each status before grouping tracks together. A track status, a submission verdict and a Hub lead state answer different questions. Check the live listing before acting on an archived result.
+
+The following example uses that Hub’s optional `data/track-scope.json` file.
+
+```bash
+jq -r '.tracks | group_by(.status)[] | [.[0].status, length, (map(.submissions) | add)] | @tsv' data/track-scope.json
+```
+
+The columns are the recorded status, number of tracks and number of submissions.
+
+**Check what a score measures.** A claimed value and an official score can have different units. In [Commit Golf `wiki-001`](https://github.com/brandon-eigenlabs/commit-golf-commons-hub/blob/wiki-001/overview/03-evidence.md#check-the-unit-on-a-claim), two claims equal cycles multiplied by bytes. On their Pareto tracks the official scalar is cycles and the judgment reports cycles and bytes separately. Check the full official vector against the track contract before comparing records. Keep the claim in its own field.
+
+**Check which lineage format you have.** In `yukon-commons-submissions/2`, `null` means attribution was unavailable and `[]` means a completed lookup found no accepted edges. Version 1 cannot encode that distinction with a null. Read the capture notes in `COMMONS.md` and the row’s `caveats` before interpreting an empty list. If the lookup is undocumented, leave it unknown. A declared dependency alone does not establish an accepted edge. Check which submissions the index covers, too. [Commit Golf’s lineage table](https://github.com/brandon-eigenlabs/commit-golf-commons-hub/blob/wiki-001/overview/03-evidence.md#follow-the-credit) covers the 788 accepted submissions. Its 53 unavailable attribution lookups were all on other outcomes.
+
+In [MLX.fast `wiki-015`](https://github.com/brandon-eigenlabs/mlxfast-commons-hub/blob/wiki-015/COMMONS.md), all 910 accepted rows have `verified_parents: []`. Only 908 lookups returned an empty list. The other two returned HTTP 404. Both submissions were accepted and their promotions failed. Their parentage is unknown. Use the short IDs at this tag to print the full IDs, both statuses and the caveats.
+
+```bash
+jq -r '.nodes[] | select(.short_id == "80f77e8a" or .short_id == "b9a1d70c") | [.id, .status, .promotion_status, .caveats] | @tsv' data/submissions.json
+```
+
+**Separate score order from ancestry.** [Commit Golf’s `cfff5595`](https://github.com/brandon-eigenlabs/commit-golf-commons-hub/blob/wiki-001/submissions/cfff5595.md) was submitted before [`4fc1fdc6`](https://github.com/brandon-eigenlabs/commit-golf-commons-hub/blob/wiki-001/submissions/4fc1fdc6.md), yet its score appeared later. When writing a note about one submission, put its full UUID in `submissions`. For a second result used only as a comparison, add a `related` entry under `relations` with the public submission URL as its target. The graph describes the note’s sources. Check Yukon attribution separately for accepted dependencies.
+
 From one pinned `wiki-NNN` checkout, inspect the available labels before deciding how to rank results.
 
 ```bash
-# Rank actionable open leads (excluding already-refuted negatives)
+# List open leads and their states
 jq -r '.leads[] | select(.state != "refuted-negative") | "\(.state)\t\(.id)\t\(.title)"' data/leads.json
 
 # Inspect full test protocol, obligations, and stop criteria for one lead
@@ -95,10 +117,10 @@ jq '.leads[] | select(.id == "<lead-slug>")' data/leads.json
 jq '{schema, captured_at, mode, evaluator_commit, tracks: [.tracks[] | {name, direction, source_ref}]}' data/frontier.json
 jq -r '.accepted_submissions | map(select(.status == "accepted")) | group_by(.track)[] | [.[0].track, length, (map(.promotion_status) | unique | join(","))] | @tsv' data/frontier.json
 
-# Inspect verified ancestry vs. editorial comparisons in lineage data
-jq -r '.nodes[] | [.short_id, .status, .promotion_status, ("parents=" + (if .verified_parents == null then "unknown" elif .verified_parents == [] then "no accepted edges" else (.verified_parents | join(",")) end)), .mechanism] | @tsv' data/submissions.json
+# Check whether the lookup established any accepted parents
+jq -r '.schema as $schema | .nodes[] | [.short_id, .status, .promotion_status, ("parents=" + (if .verified_parents == null then "unknown" elif .verified_parents == [] then (if $schema == "yukon-commons-submissions/2" then "no accepted edges" else "none listed (check capture notes)" end) else (.verified_parents | join(",")) end)), .mechanism] | @tsv' data/submissions.json
 
-# Everything the hub rules out, with its kind and status
+# Separate refuted claims from unsettled outcomes and limits on open leads
 jq -r '.negatives[] | [.kind, .status, .id, .claim_ruled_out] | @tsv' data/negatives.json
 
 # Submissions Yukon did not accept, counted by outcome class, and the rows of one class

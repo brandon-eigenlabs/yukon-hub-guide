@@ -362,6 +362,13 @@ class PerTrackTests(unittest.TestCase):
             self.assertTrue(any(text in msg for rule, msg, _ in findings if rule == "data-schema-invalid"), findings)
 
     def test_both_files_build_and_audit_reads_both_versions(self) -> None:
+        # The two lookup results must remain distinct in the stored data.
+        failed = "4a4a0000-0000-4aaa-8bbb-000000000991"
+        self.nodes["nodes"].append(dict(
+            self.node, id=failed, short_id=failed[:8],
+            status="failed", submission_commit=None, promoted_commit=None, promotion_status="none",
+            metrics_exact={}, verified_parents=None, caveats="Attribution was unavailable on repeated lookup.",
+        ))
         docs = {hd.FRONTIER_PATH: self.doc, hd.SUBMISSIONS_PATH: self.nodes}
         for path, doc in [*docs.items(), *samples().items()]:
             self.assertEqual(hd.file_findings(path, raw(doc)), ([], None))
@@ -370,6 +377,13 @@ class PerTrackTests(unittest.TestCase):
             rc, _out, err = N.build(staged(root, docs), root / "drafts")
             self.assertEqual(rc, 0, err)
             inv = T.populate_synthetic_store(root / "store", root / "staging", root / "drafts")
+            blobs = root / "store" / "blobs" / "sha256"
+            inventory = json.loads((blobs / inv.removeprefix("sha256:")).read_bytes())
+            entry, = [item for item in inventory["files"] if item["path"] == hd.SUBMISSIONS_PATH]
+            stored = json.loads((blobs / entry["content"].removeprefix("sha256:")).read_bytes())
+            self.assertEqual(len(stored["nodes"]), 2)
+            self.assertEqual({row["id"]: row["verified_parents"] for row in stored["nodes"]},
+                             {self.node["id"]: [], failed: None})
             rc, out, err = T.run_audit("--store", str(root / "store"), "--inventory-digest", inv, "--json")
             self.assertEqual(rc, 0, err)
             self.assertTrue(any("data/frontier.json, data/submissions.json checked against their schemas" in note
